@@ -4,16 +4,20 @@
 
 插件商店首版对接 GitHub：
 
-- 搜索 `topic:live-recorder-plugin`，按最近更新排序；支持附加关键词（仓库名、简介、README）。
+- 打开插件商店即自动加载列表，不需要先输入关键词或点击搜索；支持附加关键词过滤（仓库名、简介、README）。
+- 公开仓库（`topic:live-recorder-plugin is:public`）按每页 20 个分页展示；私有仓库（`topic:live-recorder-plugin is:private`，需要 Token 可访问）置顶显示在公开分页区域上方，不参与分页。
+- 有 Token 时通过 GitHub GraphQL 只读查询各仓库 Release 中 `live-recorder-plugin.zip` 资产的累计 `download_count`（最多取最新 100 个 Release），公开和私有仓库均按“下载数降序、Star 降序”排序；无 Token 时无法使用 GraphQL，公开仓库回退为 Star 降序并隐藏下载数。
+- 每次搜索最多取前 100 个公开候选仓库和前 100 个私有仓库参与排序；超过时界面会提示仅对前 100 个结果排序。
 - 过滤 archived / fork 仓库（搜索结果层面）。
-- 直接输入 `owner/repo` 或 `https://github.com/owner/repo` 可查看/安装单个仓库。
+- 直接输入 `owner/repo`、`github.com/owner/repo` 或 `https://github.com/owner/repo` 会跳过 topic 搜索，直接查询单个仓库；未添加 topic 的私有仓库也可以通过这种方式安装。
 - 请求由 Rust 后端发起，不经过 WebView，避免 CORS 暴露 Token。
 
-公开仓库可通过 topic 搜索发现；私有仓库取决于当前 Token 对该仓库的可见性与 GitHub 搜索行为。私有仓库最可靠的方式是直接输入 `owner/repo` 或完整仓库网址，并在应用中配置具备读取权限的 Token。
+私有仓库要出现在商店搜索结果中，需要同时满足：Token 对该仓库有读取权限、仓库添加了 `live-recorder-plugin` topic、仓库发布了包含 `live-recorder-plugin.zip` 的 Release。只缺 topic 时，直接输入 `owner/repo` 或仓库网址即可查看和安装；保存或清除 Token 后商店会立即重新执行当前搜索并回到第 1 页。
 
 ## 安装与更新
 
 - 读取仓库最新 Release（`/releases/latest`），查找资产名 `live-recorder-plugin.zip`。
+- 仓库可访问但没有发布 Release 时返回 `STORE_NO_RELEASE`，提示先发布包含该资产的 Release；Release 存在但缺少资产时返回 `STORE_NO_ASSET`。
 - 公开仓库下载浏览器资产地址；配置 Token 时，公开与私有仓库都优先通过 GitHub API Release Asset 端点（`/repos/{owner}/{repo}/releases/assets/{asset_id}`，`Accept: application/octet-stream`）下载，以兼容私有仓库。
 - 私有仓库的 API 资源请求携带 `Authorization: Bearer <Token>`。GitHub 随后返回重定向到短期签名存储地址，应用会使用**不含任何认证头**的独立请求跟随该重定向，避免 Token 外泄。
 - 下载后进入与本地安装相同的暂存、体积/路径校验、清单校验和 QuickJS 冒烟加载流程。
@@ -30,9 +34,9 @@
 - 公开仓库无需 Token；访问私有仓库需要读取权限：
   - classic PAT：授予 `repo` scope。
   - fine-grained PAT：将该仓库授权给该 Token，并授予 `Contents: Read`；创建 fine-grained Token 时还需 `Metadata: Read`。
-- 应用只调用只读接口（搜索、仓库/Release 信息、资产下载），不会调用写入接口。
-- 应用 API 请求使用 `X-GitHub-Api-Version: 2022-11-28` 与原生 User-Agent。
-- 缺少权限时会显示可操作的错误提示，例如提示更换 Token 或确认 Contents 读取权限。
+- 应用只调用只读接口（搜索、GraphQL 下载数、仓库/Release 信息、资产下载），不会调用写入接口。
+- 应用 API 请求使用 `X-GitHub-Api-Version: 2022-11-28` 与原生 User-Agent；Token 仅发送给 GitHub API/GraphQL，不会发送到签名存储地址或插件。
+- 缺少权限时会显示可操作的错误提示，例如提示更换 Token 或确认 Contents 读取权限；GraphQL 下载数查询失败时商店自动降级为按 Star 排序，不影响搜索结果展示。
 
 ## 商店信任模型
 

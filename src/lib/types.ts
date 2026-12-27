@@ -290,6 +290,7 @@ export interface StoreListing {
   owner: string;
   description?: string | null;
   stars: number;
+  downloads?: number | null;
   updatedAt?: string | null;
   url: string;
   avatarUrl?: string | null;
@@ -302,10 +303,16 @@ export interface StoreListing {
 }
 
 export interface StoreSearchResult {
+  privateItems: StoreListing[];
+  privateTotal: number;
   items: StoreListing[];
   total: number;
   page: number;
+  pageSize: number;
+  totalPages: number;
   hasMore: boolean;
+  downloadsRanked: boolean;
+  limited: boolean;
 }
 
 export interface StoreUpdate {

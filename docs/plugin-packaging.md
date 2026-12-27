@@ -59,9 +59,9 @@ dist/index.js
 
 1. 把 zip 作为 GitHub Release 资产上传，资产名必须精确为 `live-recorder-plugin.zip`。
 2. 给仓库添加 topic `live-recorder-plugin`。
-3. 在应用的 设置 → 插件 → 插件商店 中搜索仓库，或直接粘贴 `https://github.com/owner/repo` 安装。
+3. 在应用的 设置 → 插件 → 插件商店 中搜索仓库，或直接粘贴 `owner/repo` / `https://github.com/owner/repo` 安装。
 
-公开仓库可被 topic 搜索发现；私有仓库不会作为公共结果展示，仍可直接粘贴 `owner/repo` 或仓库网址。访问私有仓库需要在设置中配置对该仓库有读取权限的 GitHub Token（classic PAT 需 `repo` scope，fine-grained PAT 需该仓库的 `Contents: Read`）。
+公开仓库可通过 topic 搜索发现。私有仓库同样需要 topic 和 Release 才会出现在配置 Token 后的搜索结果中；如果私有仓库只缺 topic，仍可直接粘贴 `owner/repo` 或仓库网址。访问私有仓库需要在设置中配置对该仓库有读取权限的 GitHub Token（classic PAT 需 `repo` scope，fine-grained PAT 需该仓库的 `Contents: Read`）。
 
 应用只读取最新 Release；不会克隆仓库、运行 npm、执行构建脚本。因此发布前必须在本地或 CI 构建好 zip。
 

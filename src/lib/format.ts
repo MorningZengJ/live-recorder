@@ -33,6 +33,17 @@ export function formatBytes(bytes: number, digits = 1): string {
   return `${value.toFixed(idx === 0 ? 0 : digits)} ${units[idx]}`;
 }
 
+export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (value >= 10_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return Math.round(value).toLocaleString("zh-CN");
+}
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);

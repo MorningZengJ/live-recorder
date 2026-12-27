@@ -5,6 +5,7 @@ import {
   Boxes,
   Check,
   ChevronDown,
+  Download,
   DownloadCloud,
   ExternalLink,
   Eye,
@@ -33,7 +34,7 @@ import type {
   StoreUpdate,
 } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
-import { formatBytes, formatRelative, pluginSourceLabel } from "../lib/format";
+import { formatBytes, formatCompactNumber, formatRelative, pluginSourceLabel } from "../lib/format";
 import {
   Badge,
   Button,
@@ -701,10 +702,15 @@ function StoreTab({
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [loading, setLoading] = useState(false);
+  const [privateItems, setPrivateItems] = useState<StoreListing[]>([]);
+  const [privateTotal, setPrivateTotal] = useState(0);
   const [items, setItems] = useState<StoreListing[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalPages, setTotalPages] = useState(0);
+  const [downloadsRanked, setDownloadsRanked] = useState(false);
+  const [limited, setLimited] = useState(false);
   const [error, setError] = useState<AppErrorShape | null>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [installError, setInstallError] = useState<AppErrorShape | null>(null);
@@ -723,6 +729,36 @@ function StoreTab({
     window.setTimeout(() => tokenInputRef.current?.focus(), 0);
   };
 
+  const load = useCallback(
+    async (q: string, nextPage: number) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await api.storeSearch(q, nextPage);
+        setPrivateItems(result.privateItems);
+        setPrivateTotal(result.privateTotal);
+        setItems(result.items);
+        setTotal(result.total);
+        setPage(result.page);
+        setPageSize(result.pageSize);
+        setTotalPages(result.totalPages);
+        setDownloadsRanked(result.downloadsRanked);
+        setLimited(result.limited);
+      } catch (e) {
+        setError(normalizeError(e));
+        setPrivateItems([]);
+        setPrivateTotal(0);
+        setItems([]);
+        setTotal(0);
+        setPage(1);
+        setTotalPages(0);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
   const saveToken = async (clear = false) => {
     setSavingToken(true);
     try {
@@ -731,6 +767,9 @@ function StoreTab({
       setToken("");
       notify("success", hasToken ? "GitHub Token 已保存" : "已清除 GitHub Token");
       onRefresh();
+      // The token changes which private repositories GitHub returns and enables
+      // download-count ranking; refresh the current query from page 1 immediately.
+      await load(submittedQuery, 1);
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -738,35 +777,22 @@ function StoreTab({
     }
   };
 
-  const load = useCallback(
-    async (q: string, nextPage: number, append: boolean) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const result = await api.storeSearch(q, nextPage);
-        setItems((prev) => (append ? [...prev, ...result.items] : result.items));
-        setTotal(result.total);
-        setPage(result.page);
-        setHasMore(result.hasMore);
-      } catch (e) {
-        setError(normalizeError(e));
-        if (!append) setItems([]);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
-    load("", 1, false);
+    // Load the full store list immediately; searching is optional.
+    void load("", 1);
   }, [load]);
 
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const q = query.trim();
     setSubmittedQuery(q);
-    load(q, 1, false);
+    void load(q, 1);
+  };
+
+  const goToPage = (nextPage: number) => {
+    if (loading) return;
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    void load(submittedQuery, nextPage);
   };
 
   const checkUpdates = async () => {
@@ -821,7 +847,7 @@ function StoreTab({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索插件名称、说明，或粘贴 GitHub 仓库网址"
+              placeholder="搜索插件名称、说明，或粘贴 owner/repo / GitHub 仓库网址"
               className="input-base h-10 pl-9"
               spellCheck={false}
             />
@@ -851,7 +877,7 @@ function StoreTab({
               onClick={openTokenConfig}
               className="text-paper/55 underline decoration-white/15 underline-offset-2 hover:text-paper"
             >
-              遇到限流？配置 GitHub Token
+              遇到限流？配置 GitHub Token（私有仓库与按下载数排序）
             </button>
           )}
         </div>
@@ -869,7 +895,7 @@ function StoreTab({
                 {tokenSaved && <Badge tone="ok">已保存</Badge>}
               </div>
               <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                公开仓库无需 Token；私有仓库需要 Token 对该仓库有读取权限（classic PAT 需 repo scope，fine-grained PAT 需 Contents: Read）。Token 保存在 Windows 凭据管理器，不写入配置文件；仅发送给 GitHub API，不会转发给插件。
+                公开仓库无需 Token；私有仓库需要 Token 对该仓库有读取权限（classic PAT 需 repo scope；fine-grained PAT 需授权该仓库并授予 Contents: Read）。私有仓库同样需要添加 topic <code className="font-mono text-paper/65">live-recorder-plugin</code> 并发布包含 <code className="font-mono text-paper/65">live-recorder-plugin.zip</code> 的 Release 才会出现在搜索结果中；未加 topic 的私有仓库可直接粘贴 owner/repo。有 Token 时按 Release 资产累计下载数与 Star 排序，无 Token 时按 Star 排序。Token 保存在 Windows 凭据管理器，不写入配置文件；仅发送给 GitHub API，不会转发给插件。
               </div>
             </div>
           </div>
@@ -961,7 +987,7 @@ function StoreTab({
             code={error.code}
             action={
               <>
-                <Button size="sm" variant="secondary" onClick={() => load(submittedQuery, 1, false)}>
+                <Button size="sm" variant="secondary" onClick={() => load(submittedQuery, 1)}>
                   重试
                 </Button>
                 {(error.code === "GITHUB_RATE_LIMIT" ||
@@ -976,7 +1002,7 @@ function StoreTab({
             }
           />
         </div>
-      ) : loading && items.length === 0 ? (
+      ) : loading && privateItems.length === 0 && items.length === 0 ? (
         <div className="grid gap-3 lg:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="panel flex gap-4 p-4">
@@ -989,19 +1015,27 @@ function StoreTab({
             </div>
           ))}
         </div>
-      ) : items.length === 0 ? (
+      ) : privateItems.length === 0 && items.length === 0 ? (
         <div className="panel">
           <EmptyState
             icon={<Store size={25} />}
             title={submittedQuery ? "没有找到匹配的插件" : "商店还没有收录插件"}
             description={
               submittedQuery
-                ? `没有仓库同时匹配“${submittedQuery}”与 topic live-recorder-plugin。私有仓库需要配置有读取权限的 Token；也可以直接粘贴 owner/repo 或仓库网址安装。`
-                : "当一个 GitHub 仓库添加 live-recorder-plugin topic 并在 Release 中附带 live-recorder-plugin.zip 后，就会出现在这里。配置有权限的 Token 后，可访问私有仓库；也可直接粘贴 owner/repo 或仓库网址安装。"
+                ? `没有仓库同时匹配“${submittedQuery}”与 topic live-recorder-plugin。私有仓库同样需要添加该 topic 并发布 Release，配置有读取权限的 Token 后才会出现在搜索结果中；也可以直接粘贴 owner/repo 或仓库网址检查。`
+                : "当一个 GitHub 仓库添加 live-recorder-plugin topic 并在 Release 中附带 live-recorder-plugin.zip 后，就会出现在这里。私有仓库也需要 topic 与 Release，并配置有读取权限的 Token；未加 topic 的仓库可直接粘贴 owner/repo 或仓库网址安装。"
             }
             action={
               submittedQuery ? (
-                <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSubmittedQuery(""); load("", 1, false); }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setQuery("");
+                    setSubmittedQuery("");
+                    void load("", 1);
+                  }}
+                >
                   查看全部
                 </Button>
               ) : (
@@ -1014,88 +1048,279 @@ function StoreTab({
         </div>
       ) : (
         <>
-          <div className="flex items-center justify-between px-1 text-[11.5px] text-muted">
-            <span>{total} 个结果</span>
-            <span>第三方插件 · 安装前请确认来源与权限</span>
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {items.map((item) => {
-              const update = updates[item.repo];
-              const hasUpdate = update?.updateAvailable ?? false;
-              const installed = installedRepos.has(item.repo) || item.installed;
-              return (
-                <div key={item.repo} className="panel flex flex-col p-4 transition-colors hover:border-white/[0.12]">
-                  <div className="flex items-start gap-3.5">
-                    <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.04]">
-                      {item.avatarUrl ? (
-                        <img src={item.avatarUrl} alt="" className="h-full w-full object-cover" />
-                      ) : (
-                        <Package size={19} className="text-paper/45" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="truncate font-display text-[13.5px] font-semibold text-paper">{item.name}</span>
-                        <span className="truncate font-mono text-[10px] text-muted">{item.owner}</span>
-                        {item.isPrivate && (
-                          <Badge tone="info">私有仓库</Badge>
-                        )}
-                        {installed && (
-                          <Badge tone={hasUpdate ? "warn" : "ok"}>
-                            {hasUpdate ? `可更新 ${update?.latestTag ?? ""}` : "已安装"}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="mt-1 line-clamp-2 min-h-[34px] text-[11.5px] leading-relaxed text-muted">
-                        {item.description || "这个仓库还没有填写说明。"}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted/80">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="text-warn-400">★</span>
-                      {item.stars}
-                    </span>
-                    {item.updatedAt && <span>更新于 {formatRelative(item.updatedAt)}</span>}
-                    <span className="truncate font-mono">{item.repo}</span>
-                    {update?.error && <span className="text-rec-400/80">检查更新失败</span>}
-                  </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-white/[0.055] pt-2.5">
-                    <span className="truncate font-mono text-[10.5px] text-muted/60">{item.repo}</span>
-                    <div className="flex items-center gap-1.5">
-                      {installed && item.installedVersion && (
-                        <span className="font-mono text-[10.5px] text-muted">v{item.installedVersion}</span>
-                      )}
-                      <Button
-                        size="sm"
-                        variant={hasUpdate ? "primary" : installed ? "ghost" : "secondary"}
-                        onClick={() => inspect(item.repo)}
-                        loading={inspecting === item.repo}
-                        disabled={inspecting !== null || (installed && !hasUpdate)}
-                        icon={!hasUpdate && !installed ? <DownloadCloud size={12} /> : undefined}
-                      >
-                        {hasUpdate ? "更新" : installed ? "已安装" : "安装"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          {hasMore && (
-            <div className="flex justify-center pt-2">
-              <Button
-                variant="secondary"
-                loading={loading}
-                onClick={() => load(submittedQuery, page + 1, true)}
-                icon={<ChevronDown size={14} />}
-              >
-                加载更多
-              </Button>
-            </div>
+          {privateItems.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] text-muted">
+                <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-paper/80">
+                    <KeyRound size={12} />
+                    私有仓库
+                  </span>
+                  <Badge tone="info">置顶</Badge>
+                  <span>{privateTotal} 个</span>
+                </span>
+                <span>{downloadsRanked ? "按下载数与 Star 排序" : "按 Star 排序"}</span>
+              </div>
+              <div className="grid gap-3 lg:grid-cols-2">
+                {privateItems.map((item) => (
+                  <StoreCard
+                    key={item.repo}
+                    item={item}
+                    update={updates[item.repo]}
+                    installed={installedRepos.has(item.repo)}
+                    inspecting={inspecting === item.repo}
+                    disabled={inspecting !== null}
+                    onInspect={inspect}
+                  />
+                ))}
+              </div>
+            </section>
           )}
+
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] text-muted">
+              <span>公开仓库 · {total} 个</span>
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <span>{downloadsRanked ? "按下载数与 Star 排序" : "按 Star 排序"}</span>
+                <span className="text-muted/50">·</span>
+                <span>第三方插件 · 安装前请确认来源与权限</span>
+              </span>
+            </div>
+            {limited && (
+              <div className="px-1 text-[10.5px] text-warn-400/90">
+                GitHub 返回的结果较多，当前仅对前 100 个仓库排序并分页。
+              </div>
+            )}
+            {items.length === 0 ? (
+              <div className="panel">
+                <EmptyState
+                  icon={<Store size={25} />}
+                  title="没有匹配的公开仓库"
+                  description={
+                    submittedQuery
+                      ? `没有公开仓库同时匹配“${submittedQuery}”与 topic live-recorder-plugin。可以查看全部公开仓库，或直接粘贴 owner/repo / 仓库网址。`
+                      : "当前没有可展示的公开插件仓库。"
+                  }
+                  action={
+                    submittedQuery ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setQuery("");
+                          setSubmittedQuery("");
+                          void load("", 1);
+                        }}
+                      >
+                        查看全部
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {items.map((item) => (
+                    <StoreCard
+                      key={item.repo}
+                      item={item}
+                      update={updates[item.repo]}
+                      installed={installedRepos.has(item.repo)}
+                      inspecting={inspecting === item.repo}
+                      disabled={inspecting !== null}
+                      onInspect={inspect}
+                    />
+                  ))}
+                </div>
+                <Pagination
+                  page={page}
+                  totalPages={totalPages}
+                  pageSize={pageSize}
+                  loading={loading}
+                  onChange={goToPage}
+                />
+              </>
+            )}
+          </section>
         </>
       )}
+    </div>
+  );
+}
+
+function StoreCard({
+  item,
+  update,
+  installed,
+  inspecting,
+  disabled,
+  onInspect,
+}: {
+  item: StoreListing;
+  update?: StoreUpdate;
+  installed: boolean;
+  inspecting: boolean;
+  disabled: boolean;
+  onInspect: (repo: string) => void;
+}) {
+  const hasUpdate = update?.updateAvailable ?? false;
+  const isInstalled = installed || item.installed;
+
+  return (
+    <div className="panel flex flex-col p-4 transition-colors hover:border-white/[0.12]">
+      <div className="flex items-start gap-3.5">
+        <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.04]">
+          {item.avatarUrl ? (
+            <img src={item.avatarUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <Package size={19} className="text-paper/45" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate font-display text-[13.5px] font-semibold text-paper">{item.name}</span>
+            <span className="truncate font-mono text-[10px] text-muted">{item.owner}</span>
+            {item.isPrivate && <Badge tone="info">私有仓库</Badge>}
+            {isInstalled && (
+              <Badge tone={hasUpdate ? "warn" : "ok"}>
+                {hasUpdate ? `可更新 ${update?.latestTag ?? ""}` : "已安装"}
+              </Badge>
+            )}
+          </div>
+          <div className="mt-1 line-clamp-2 min-h-[34px] text-[11.5px] leading-relaxed text-muted">
+            {item.description || "这个仓库还没有填写说明。"}
+          </div>
+          {!item.topics.includes("live-recorder-plugin") && (
+            <div className="mt-1 text-[10.5px] leading-relaxed text-warn-400/90">
+              未添加 topic live-recorder-plugin，不会出现在商店搜索结果中
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted/80">
+        <span className="inline-flex items-center gap-1">
+          <span className="text-warn-400">★</span>
+          {item.stars}
+        </span>
+        {item.downloads != null && (
+          <span className="inline-flex items-center gap-1" title="插件 Release 资产累计下载数">
+            <Download size={11} />
+            下载 {formatCompactNumber(item.downloads)}
+          </span>
+        )}
+        {item.updatedAt && <span>更新于 {formatRelative(item.updatedAt)}</span>}
+        <span className="truncate font-mono">{item.repo}</span>
+        {update?.error && <span className="text-rec-400/80">检查更新失败</span>}
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t border-white/[0.055] pt-2.5">
+        <span className="truncate font-mono text-[10.5px] text-muted/60">{item.repo}</span>
+        <div className="flex items-center gap-1.5">
+          {isInstalled && item.installedVersion && (
+            <span className="font-mono text-[10.5px] text-muted">v{item.installedVersion}</span>
+          )}
+          <Button
+            size="sm"
+            variant={hasUpdate ? "primary" : isInstalled ? "ghost" : "secondary"}
+            onClick={() => onInspect(item.repo)}
+            loading={inspecting}
+            disabled={disabled || (isInstalled && !hasUpdate)}
+            icon={!hasUpdate && !isInstalled ? <DownloadCloud size={12} /> : undefined}
+          >
+            {hasUpdate ? "更新" : isInstalled ? "已安装" : "安装"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function pageWindow(page: number, totalPages: number): Array<number | "ellipsis"> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = new Set<number>([1, totalPages, page, page - 1, page + 1]);
+  if (page <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+  }
+  if (page >= totalPages - 2) {
+    pages.add(totalPages - 1);
+    pages.add(totalPages - 2);
+    pages.add(totalPages - 3);
+  }
+  const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+  const result: Array<number | "ellipsis"> = [];
+  let prev = 0;
+  for (const p of sorted) {
+    if (prev > 0 && p - prev > 1) result.push("ellipsis");
+    result.push(p);
+    prev = p;
+  }
+  return result;
+}
+
+function Pagination({
+  page,
+  totalPages,
+  pageSize,
+  loading,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  pageSize: number;
+  loading: boolean;
+  onChange: (page: number) => void;
+}) {
+  if (totalPages <= 0) return null;
+  const pages = pageWindow(page, totalPages);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-1 pt-3">
+      <span className="text-[11px] text-muted">
+        第 {page} / {totalPages} 页 · 每页 {pageSize} 个
+      </span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => onChange(page - 1)}
+          disabled={loading || page <= 1}
+        >
+          上一页
+        </Button>
+        {pages.map((p, idx) =>
+          p === "ellipsis" ? (
+            <span key={`ellipsis-${idx}`} className="px-1 text-[11px] text-muted">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onChange(p)}
+              disabled={loading}
+              aria-current={p === page ? "page" : undefined}
+              className={
+                p === page
+                  ? "h-7 min-w-7 rounded-md border border-white/15 bg-white/[0.09] px-2 font-mono text-[11px] text-paper disabled:opacity-60"
+                  : "h-7 min-w-7 rounded-md border border-transparent px-2 font-mono text-[11px] text-muted transition-colors hover:border-white/10 hover:bg-white/[0.04] hover:text-paper disabled:opacity-60"
+              }
+            >
+              {p}
+            </button>
+          ),
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => onChange(page + 1)}
+          disabled={loading || page >= totalPages}
+        >
+          下一页
+        </Button>
+      </div>
     </div>
   );
 }

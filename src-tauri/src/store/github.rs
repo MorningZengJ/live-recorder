@@ -6,6 +6,7 @@ use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
 
@@ -14,6 +15,9 @@ pub const RELEASE_ASSET_NAME: &str = "live-recorder-plugin.zip";
 const KEYRING_SERVICE: &str = "live-recorder";
 const KEYRING_USER: &str = "github-token";
 const MAX_ASSET_BYTES: u64 = 40 * 1024 * 1024;
+const SEARCH_PAGE_SIZE: u32 = 20;
+const MAX_SEARCH_CANDIDATES: usize = 100;
+const GRAPHQL_BATCH_SIZE: usize = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +27,8 @@ pub struct StoreListing {
     pub owner: String,
     pub description: Option<String>,
     pub stars: u64,
+    #[serde(default)]
+    pub downloads: Option<u64>,
     pub updated_at: Option<String>,
     pub url: String,
     pub avatar_url: Option<String>,
@@ -102,6 +108,7 @@ impl ApiRepo {
             owner,
             description: self.description,
             stars: self.stargazers_count,
+            downloads: None,
             updated_at: self.pushed_at.or(self.updated_at),
             topics: self.topics,
             is_private: self.is_private,
@@ -164,10 +171,61 @@ pub struct ReleaseInfo {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreSearchResult {
+    /// Private repositories accessible to the configured token, pinned above the public list.
+    pub private_items: Vec<StoreListing>,
+    pub private_total: u64,
+    /// Current page of public repositories.
     pub items: Vec<StoreListing>,
     pub total: u64,
     pub page: u32,
+    pub page_size: u32,
+    pub total_pages: u32,
     pub has_more: bool,
+    /// Whether public/private items are ordered by release asset download count.
+    pub downloads_ranked: bool,
+    /// True when the candidate pool hit the per-search cap and ordering may omit older matches.
+    pub limited: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct GraphqlResponse {
+    #[serde(default)]
+    data: Option<HashMap<String, Option<GraphqlRepo>>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlRepo {
+    #[serde(default)]
+    releases: GraphqlReleases,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+struct GraphqlReleases {
+    #[serde(default)]
+    nodes: Vec<GraphqlRelease>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlRelease {
+    #[serde(default)]
+    release_assets: GraphqlAssets,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+struct GraphqlAssets {
+    #[serde(default)]
+    nodes: Vec<GraphqlAsset>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlAsset {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    download_count: u64,
 }
 
 pub struct StoreService {
@@ -325,55 +383,187 @@ impl StoreService {
         ))
     }
 
-    pub fn search(&self, query: &str, page: u32) -> AppResult<StoreSearchResult> {
-        let page = page.clamp(1, 50);
-        let q = query.trim();
-        // Accept a direct repository URL.
-        if let Some((owner, repo)) = parse_repo_url(q) {
-            let listing = self.repo_listing(&format!("{owner}/{repo}"))?;
-            return Ok(StoreSearchResult {
-                items: vec![listing],
-                total: 1,
-                page: 1,
-                has_more: false,
-            });
-        }
-        let mut terms = vec![format!("topic:{PLUGIN_TOPIC}")];
-        if !q.is_empty() {
-            let sanitized: String = q
-                .chars()
-                .filter(|c| !matches!(c, '"' | '\\' | '\n' | '\r'))
-                .collect();
-            if !sanitized.trim().is_empty() {
-                terms.push(format!(
-                    "\"{}\" in:name,description,readme",
-                    sanitized.trim()
-                ));
-            }
+    fn search_repos(&self, visibility: &str, keyword: &str) -> AppResult<ApiSearch> {
+        let mut terms = vec![format!("topic:{PLUGIN_TOPIC}"), format!("is:{visibility}")];
+        if !keyword.is_empty() {
+            terms.push(format!("\"{keyword}\" in:name,description,readme"));
         }
         let url = format!(
-            "{}/search/repositories?q={}&sort=updated&order=desc&per_page=20&page={}",
+            "{}/search/repositories?q={}&sort=stars&order=desc&per_page={MAX_SEARCH_CANDIDATES}&page=1",
             self.api_base,
             urlencode(&terms.join(" ")),
-            page
         );
         let resp = self.api_get(&url)?;
-        let parsed: ApiSearch = resp
-            .json()
-            .map_err(|e| AppError::new("GITHUB_API", format!("解析 GitHub 搜索结果失败: {e}")))?;
-        let items: Vec<StoreListing> = parsed
+        resp.json()
+            .map_err(|e| AppError::new("GITHUB_API", format!("解析 GitHub 搜索结果失败: {e}")))
+    }
+
+    fn graphql_download_counts(
+        &self,
+        repos: &[String],
+        token: &str,
+    ) -> Option<HashMap<String, u64>> {
+        if repos.is_empty() {
+            return Some(HashMap::new());
+        }
+        let mut fields = String::new();
+        for (idx, repo) in repos.iter().enumerate() {
+            let (owner, name) = repo.split_once('/')?;
+            fields.push_str(&format!(
+                " r{idx}: repository(owner: \"{}\", name: \"{}\") {{ releases(first: 100) {{ nodes {{ releaseAssets(first: 10, name: \"{}\") {{ nodes {{ name downloadCount }} }} }} }} }}",
+                graphql_escape(owner),
+                graphql_escape(name),
+                RELEASE_ASSET_NAME,
+            ));
+        }
+        let query = format!("query {{ {fields} }}");
+        let client = build_client().ok()?;
+        let resp = client
+            .post(format!("{}/graphql", self.api_base))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({ "query": query }))
+            .send()
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let parsed: GraphqlResponse = resp.json().ok()?;
+        let data = parsed.data?;
+        let mut counts = HashMap::with_capacity(repos.len());
+        for (idx, repo) in repos.iter().enumerate() {
+            let mut total = 0u64;
+            if let Some(Some(repo_data)) = data.get(&format!("r{idx}")) {
+                for release in &repo_data.releases.nodes {
+                    for asset in &release.release_assets.nodes {
+                        if asset.name == RELEASE_ASSET_NAME {
+                            total = total.saturating_add(asset.download_count);
+                        }
+                    }
+                }
+            }
+            counts.insert(repo.clone(), total);
+        }
+        Some(counts)
+    }
+
+    fn fetch_download_counts(&self, repos: &[String], token: &str) -> Option<HashMap<String, u64>> {
+        let mut counts = HashMap::with_capacity(repos.len());
+        for chunk in repos.chunks(GRAPHQL_BATCH_SIZE) {
+            let batch = self.graphql_download_counts(chunk, token)?;
+            counts.extend(batch);
+        }
+        Some(counts)
+    }
+
+    pub fn search(&self, query: &str, page: u32) -> AppResult<StoreSearchResult> {
+        let q = query.trim();
+        // Accept a direct repository URL or owner/repo identifier.
+        if let Some((owner, repo)) = parse_repo_url(q) {
+            let listing = self.repo_listing(&format!("{owner}/{repo}"))?;
+            let is_private = listing.is_private;
+            return Ok(StoreSearchResult {
+                private_items: if is_private {
+                    vec![listing.clone()]
+                } else {
+                    Vec::new()
+                },
+                private_total: u64::from(is_private),
+                items: if is_private {
+                    Vec::new()
+                } else {
+                    vec![listing]
+                },
+                total: u64::from(!is_private),
+                page: 1,
+                page_size: SEARCH_PAGE_SIZE,
+                total_pages: u32::from(!is_private),
+                has_more: false,
+                downloads_ranked: false,
+                limited: false,
+            });
+        }
+
+        let keyword: String = q
+            .chars()
+            .filter(|c| !matches!(c, '"' | '\\' | '\n' | '\r'))
+            .collect();
+        let keyword = keyword.trim();
+        let token = self.token.read().clone();
+
+        let public_raw = self.search_repos("public", keyword)?;
+        let public_raw_total = public_raw.total_count;
+        let mut public_all: Vec<StoreListing> = public_raw
             .items
             .into_iter()
             .filter(|r| !r.archived && !r.fork)
-            .map(|r| r.into_listing())
+            .map(ApiRepo::into_listing)
             .collect();
-        let total = parsed.total_count;
-        let has_more = (page as u64) * 20 < total && !items.is_empty();
+        public_all.truncate(MAX_SEARCH_CANDIDATES);
+
+        let (mut private_all, private_raw_total) = if token.is_some() {
+            let private_raw = self.search_repos("private", keyword)?;
+            let raw_total = private_raw.total_count;
+            let mut all: Vec<StoreListing> = private_raw
+                .items
+                .into_iter()
+                .filter(|r| !r.archived && !r.fork)
+                .map(ApiRepo::into_listing)
+                .collect();
+            all.truncate(MAX_SEARCH_CANDIDATES);
+            (all, raw_total)
+        } else {
+            (Vec::new(), 0)
+        };
+
+        let mut downloads_ranked = false;
+        if let Some(token) = token.as_deref() {
+            let mut repos: Vec<String> = public_all
+                .iter()
+                .chain(private_all.iter())
+                .map(|item| item.repo.clone())
+                .collect();
+            repos.sort_unstable();
+            repos.dedup();
+            if repos.is_empty() {
+                downloads_ranked = true;
+            } else if let Some(counts) = self.fetch_download_counts(&repos, token) {
+                for item in public_all.iter_mut().chain(private_all.iter_mut()) {
+                    item.downloads = counts.get(&item.repo).copied();
+                }
+                downloads_ranked = true;
+            }
+        }
+
+        sort_listings(&mut public_all, downloads_ranked);
+        sort_listings(&mut private_all, downloads_ranked);
+
+        let total = public_all.len() as u64;
+        let total_pages = total.div_ceil(SEARCH_PAGE_SIZE as u64) as u32;
+        let page = page.clamp(1, total_pages.max(1));
+        let start = ((page - 1) * SEARCH_PAGE_SIZE) as usize;
+        let end = (start + SEARCH_PAGE_SIZE as usize).min(public_all.len());
+        let items = if start < public_all.len() {
+            public_all[start..end].to_vec()
+        } else {
+            Vec::new()
+        };
+        let has_more = page < total_pages;
+        let private_total = private_all.len() as u64;
+        let limited = public_raw_total > MAX_SEARCH_CANDIDATES as u64
+            || private_raw_total > MAX_SEARCH_CANDIDATES as u64;
+
         Ok(StoreSearchResult {
+            private_items: private_all,
+            private_total,
             items,
             total,
             page,
+            page_size: SEARCH_PAGE_SIZE,
+            total_pages,
             has_more,
+            downloads_ranked,
+            limited,
         })
     }
 
@@ -388,7 +578,24 @@ impl StoreService {
 
     pub fn latest_release(&self, repo: &str) -> AppResult<ReleaseInfo> {
         let repo = normalize_repo(repo)?;
-        let resp = self.api_get(&format!("/repos/{repo}/releases/latest"))?;
+        let resp = match self.api_get(&format!("/repos/{repo}/releases/latest")) {
+            Ok(resp) => resp,
+            Err(err) if err.code == "GITHUB_NOT_FOUND" => {
+                // `/releases/latest` returns 404 both for an inaccessible repository and for a
+                // repository that simply has no published release. Distinguish the two so an
+                // empty private repository gets an actionable message.
+                if self.repo_listing(&repo).is_ok() {
+                    return Err(AppError::new(
+                        "STORE_NO_RELEASE",
+                        format!(
+                            "仓库 {repo} 可访问，但尚未发布 Release。请先发布包含 {RELEASE_ASSET_NAME} 资产的 Release。"
+                        ),
+                    ));
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         let release: ApiRelease = resp
             .json()
             .map_err(|e| AppError::new("GITHUB_API", format!("解析 Release 失败: {e}")))?;
@@ -579,6 +786,28 @@ impl StoreService {
     }
 }
 
+fn sort_listings(items: &mut [StoreListing], by_downloads: bool) {
+    items.sort_by(|a, b| {
+        let primary = if by_downloads {
+            b.downloads
+                .unwrap_or(0)
+                .cmp(&a.downloads.unwrap_or(0))
+                .then_with(|| b.stars.cmp(&a.stars))
+        } else {
+            b.stars.cmp(&a.stars)
+        };
+        primary.then_with(|| {
+            a.repo
+                .to_ascii_lowercase()
+                .cmp(&b.repo.to_ascii_lowercase())
+        })
+    });
+}
+
+fn graphql_escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 fn read_limited_asset(mut resp: reqwest::blocking::Response) -> AppResult<Vec<u8>> {
     if let Some(len) = resp.content_length() {
         if len > MAX_ASSET_BYTES {
@@ -660,10 +889,34 @@ pub fn normalize_repo(input: &str) -> AppResult<String> {
 
 pub fn parse_repo_url(input: &str) -> Option<(String, String)> {
     let s = input.trim();
-    if !(s.starts_with("https://github.com/") || s.starts_with("http://github.com/")) {
+    if s.is_empty() {
         return None;
     }
-    let normalized = normalize_repo(s).ok()?;
+    const URL_PREFIXES: [&str; 6] = [
+        "https://github.com/",
+        "http://github.com/",
+        "https://www.github.com/",
+        "http://www.github.com/",
+        "github.com/",
+        "www.github.com/",
+    ];
+    let candidate = if let Some(rest) = URL_PREFIXES
+        .iter()
+        .find_map(|prefix| s.strip_prefix(prefix))
+    {
+        rest
+    } else if !s.contains("://")
+        && !s.chars().any(char::is_whitespace)
+        && s.matches('/').count() == 1
+    {
+        // Also accept a bare `owner/repo` (and `owner/repo.git`) so users can paste a
+        // repository identifier without the full URL. Requiring exactly one slash and no
+        // whitespace keeps normal search keywords from being mistaken for a repository.
+        s
+    } else {
+        return None;
+    };
+    let normalized = normalize_repo(candidate).ok()?;
     let (owner, repo) = normalized.split_once('/')?;
     Some((owner.to_string(), repo.to_string()))
 }
@@ -701,7 +954,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::HashMap;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
@@ -711,6 +964,8 @@ mod tests {
         method: String,
         path: String,
         headers: HashMap<String, String>,
+        #[allow(dead_code)]
+        body: String,
     }
 
     struct MockResponse {
@@ -781,10 +1036,19 @@ mod tests {
                             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
                         }
                     }
+                    let content_length = headers
+                        .get("content-length")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let mut body = vec![0u8; content_length];
+                    if content_length > 0 {
+                        let _ = reader.read_exact(&mut body);
+                    }
                     let request = RecordedRequest {
                         method,
                         path,
                         headers,
+                        body: String::from_utf8_lossy(&body).into_owned(),
                     };
                     recorded.lock().unwrap().push(request.clone());
                     let response = handler(port, &request);
@@ -821,6 +1085,51 @@ mod tests {
         fn requests(&self) -> Vec<RecordedRequest> {
             self.requests.lock().unwrap().clone()
         }
+    }
+
+    fn repo_json(full_name: &str, is_private: bool, stars: u64, fork: bool) -> serde_json::Value {
+        let (owner, name) = full_name.split_once('/').unwrap();
+        json!({
+            "full_name": full_name,
+            "name": name,
+            "private": is_private,
+            "fork": fork,
+            "description": format!("{name} description"),
+            "stargazers_count": stars,
+            "topics": [PLUGIN_TOPIC],
+            "owner": { "login": owner }
+        })
+    }
+
+    fn graphql_downloads(repos: &[(u64, u64)]) -> String {
+        let mut data = serde_json::Map::new();
+        for (idx, (first, second)) in repos.iter().enumerate() {
+            data.insert(
+                format!("r{idx}"),
+                json!({
+                    "releases": {
+                        "nodes": [
+                            {
+                                "releaseAssets": {
+                                    "nodes": [
+                                        { "name": RELEASE_ASSET_NAME, "downloadCount": first },
+                                        { "name": "other-asset.zip", "downloadCount": 9999 }
+                                    ]
+                                }
+                            },
+                            {
+                                "releaseAssets": {
+                                    "nodes": [
+                                        { "name": RELEASE_ASSET_NAME, "downloadCount": second }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }),
+            );
+        }
+        json!({ "data": serde_json::Value::Object(data) }).to_string()
     }
 
     #[test]
@@ -914,7 +1223,7 @@ mod tests {
 
     #[test]
     fn private_repo_without_token_returns_actionable_error() {
-        let server = MockServer::start(1, |_port, _req| {
+        let server = MockServer::start(2, |_port, _req| {
             MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
         });
         let service = StoreService::with_api(&server.base_url(), None);
@@ -924,7 +1233,44 @@ mod tests {
         assert_eq!(err.code, "GITHUB_NOT_FOUND");
         assert!(err.message.contains("私有仓库"));
         assert!(err.message.contains("GitHub Token"));
-        assert_eq!(server.requests().len(), 1);
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization")));
+    }
+
+    #[test]
+    fn accessible_repo_without_release_returns_actionable_error() {
+        let server = MockServer::start(2, |_port, req| match req.path.as_str() {
+            "/repos/acme/private-plugin/releases/latest" => {
+                MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
+            }
+            "/repos/acme/private-plugin" => MockResponse::json(
+                200,
+                json!({
+                    "full_name": "acme/private-plugin",
+                    "name": "private-plugin",
+                    "private": true,
+                    "owner": { "login": "acme" }
+                })
+                .to_string(),
+            ),
+            _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
+        });
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let err = service
+            .download_latest_plugin("acme/private-plugin")
+            .unwrap_err();
+        assert_eq!(err.code, "STORE_NO_RELEASE");
+        assert!(err.message.contains("尚未发布 Release"));
+        assert!(err.message.contains(RELEASE_ASSET_NAME));
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs
+            .iter()
+            .all(|r| r.headers.get("authorization").map(String::as_str)
+                == Some("Bearer secret-token")));
     }
 
     #[test]
@@ -983,9 +1329,13 @@ mod tests {
         let result = service
             .search("https://github.com/acme/private-plugin", 1)
             .expect("private repo lookup");
-        assert_eq!(result.items.len(), 1);
-        assert!(result.items[0].is_private);
-        assert_eq!(result.items[0].repo, "acme/private-plugin");
+        assert!(result.items.is_empty());
+        assert_eq!(result.private_items.len(), 1);
+        assert!(result.private_items[0].is_private);
+        assert_eq!(result.private_items[0].repo, "acme/private-plugin");
+        assert_eq!(result.private_total, 1);
+        assert_eq!(result.total, 0);
+        assert_eq!(result.total_pages, 0);
         assert_eq!(
             server.requests()[0]
                 .headers
@@ -993,6 +1343,209 @@ mod tests {
                 .map(String::as_str),
             Some("Bearer secret-token")
         );
+    }
+
+    #[test]
+    fn authenticated_search_splits_private_and_public_and_ranks_downloads() {
+        let server = MockServer::start(3, |_port, req| {
+            if req.method == "POST" && req.path == "/graphql" {
+                assert_eq!(
+                    req.headers.get("authorization").map(String::as_str),
+                    Some("Bearer secret-token")
+                );
+                assert!(req.body.contains("releases(first: 100)"));
+                assert!(req.body.contains(RELEASE_ASSET_NAME));
+                // Repos are queried in alphabetical order:
+                // r0 acme/high-downloads, r1 acme/low-downloads,
+                // r2 acme/private-a, r3 acme/private-b.
+                return MockResponse::json(
+                    200,
+                    graphql_downloads(&[(60, 40), (5, 0), (50, 0), (10, 0)]),
+                );
+            }
+            if req.path.contains("is%3Apublic") {
+                assert!(req.path.contains("%22demo%22"));
+                return MockResponse::json(
+                    200,
+                    json!({
+                        "total_count": 3,
+                        "items": [
+                            repo_json("acme/low-downloads", false, 50, false),
+                            repo_json("acme/high-downloads", false, 10, false),
+                            repo_json("acme/forked", false, 999, true)
+                        ]
+                    })
+                    .to_string(),
+                );
+            }
+            if req.path.contains("is%3Aprivate") {
+                assert!(req.path.contains("%22demo%22"));
+                return MockResponse::json(
+                    200,
+                    json!({
+                        "total_count": 2,
+                        "items": [
+                            repo_json("acme/private-b", true, 100, false),
+                            repo_json("acme/private-a", true, 2, false)
+                        ]
+                    })
+                    .to_string(),
+                );
+            }
+            MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
+        });
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let result = service.search("demo", 1).expect("store search");
+
+        assert!(result.downloads_ranked);
+        assert!(!result.limited);
+        assert_eq!(result.total, 2);
+        assert_eq!(result.total_pages, 1);
+        assert_eq!(result.page, 1);
+        assert_eq!(result.page_size, 20);
+        assert_eq!(result.items.len(), 2);
+        assert_eq!(result.items[0].repo, "acme/high-downloads");
+        assert_eq!(result.items[0].downloads, Some(100));
+        assert_eq!(result.items[1].repo, "acme/low-downloads");
+        assert_eq!(result.items[1].downloads, Some(5));
+
+        // Private repos are pinned outside public pagination and sorted by downloads/stars too.
+        assert_eq!(result.private_total, 2);
+        assert_eq!(result.private_items.len(), 2);
+        assert_eq!(result.private_items[0].repo, "acme/private-a");
+        assert_eq!(result.private_items[0].downloads, Some(50));
+        assert_eq!(result.private_items[1].repo, "acme/private-b");
+        assert_eq!(result.private_items[1].downloads, Some(10));
+
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs.iter().filter(|r| r.method == "GET").all(|r| r
+            .headers
+            .get("authorization")
+            .map(String::as_str)
+            == Some("Bearer secret-token")));
+        assert!(reqs.iter().filter(|r| r.method == "GET").any(|r| r
+            .path
+            .contains("q=topic%3Alive-recorder-plugin%20is%3Apublic")));
+        assert!(reqs.iter().filter(|r| r.method == "GET").any(|r| r
+            .path
+            .contains("q=topic%3Alive-recorder-plugin%20is%3Aprivate")));
+    }
+
+    #[test]
+    fn search_without_token_sorts_public_by_stars_and_paginates() {
+        let items: Vec<serde_json::Value> = (0..25)
+            .map(|i| repo_json(&format!("acme/plugin-{i:02}"), false, i, false))
+            .collect();
+        let server = MockServer::start(2, move |_port, req| {
+            assert!(req.path.contains("is%3Apublic"));
+            assert!(!req.headers.contains_key("authorization"));
+            MockResponse::json(
+                200,
+                json!({ "total_count": 25, "items": items }).to_string(),
+            )
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+
+        let first = service.search("", 1).expect("first page");
+        assert!(!first.downloads_ranked);
+        assert!(first.private_items.is_empty());
+        assert_eq!(first.private_total, 0);
+        assert_eq!(first.total, 25);
+        assert_eq!(first.total_pages, 2);
+        assert_eq!(first.page, 1);
+        assert_eq!(first.items.len(), 20);
+        assert!(first.has_more);
+        assert_eq!(first.items[0].repo, "acme/plugin-24");
+        assert_eq!(first.items[0].downloads, None);
+        assert_eq!(first.items[19].stars, 5);
+
+        let second = service.search("", 2).expect("second page");
+        assert_eq!(second.page, 2);
+        assert_eq!(second.items.len(), 5);
+        assert!(!second.has_more);
+        assert_eq!(second.items[0].repo, "acme/plugin-04");
+        assert_eq!(second.items[4].stars, 0);
+
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs
+            .iter()
+            .all(|r| r.method == "GET" && r.path.contains("sort=stars")));
+    }
+
+    #[test]
+    fn graphql_failure_falls_back_to_star_sort() {
+        let server = MockServer::start(3, |_port, req| {
+            if req.method == "POST" && req.path == "/graphql" {
+                return MockResponse::json(500, r#"{"message":"boom"}"#.into());
+            }
+            if req.path.contains("is%3Aprivate") {
+                return MockResponse::json(
+                    200,
+                    json!({
+                        "total_count": 1,
+                        "items": [repo_json("acme/private-plugin", true, 3, false)]
+                    })
+                    .to_string(),
+                );
+            }
+            MockResponse::json(
+                200,
+                json!({
+                    "total_count": 2,
+                    "items": [
+                        repo_json("acme/low", false, 1, false),
+                        repo_json("acme/high", false, 99, false)
+                    ]
+                })
+                .to_string(),
+            )
+        });
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let result = service.search("", 1).expect("search with graphql failure");
+
+        assert!(!result.downloads_ranked);
+        assert!(result.items.iter().all(|item| item.downloads.is_none()));
+        assert!(result
+            .private_items
+            .iter()
+            .all(|item| item.downloads.is_none()));
+        assert_eq!(result.items[0].repo, "acme/high");
+        assert_eq!(result.items[1].repo, "acme/low");
+        assert_eq!(result.private_items[0].repo, "acme/private-plugin");
+    }
+
+    #[test]
+    fn bare_owner_repo_input_does_direct_lookup() {
+        let server = MockServer::start(2, |_port, _req| {
+            MockResponse::json(
+                200,
+                json!({
+                    "full_name": "acme/private-plugin",
+                    "name": "private-plugin",
+                    "private": true,
+                    "description": "Internal plugin",
+                    "topics": [],
+                    "owner": { "login": "acme" }
+                })
+                .to_string(),
+            )
+        });
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let bare = service
+            .search("acme/private-plugin", 1)
+            .expect("bare repo lookup");
+        assert!(bare.items.is_empty());
+        assert_eq!(bare.private_items.len(), 1);
+        assert_eq!(bare.private_items[0].repo, "acme/private-plugin");
+        let url = service
+            .search("https://www.github.com/acme/private-plugin", 1)
+            .expect("www repo URL lookup");
+        assert_eq!(url.private_items[0].repo, "acme/private-plugin");
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs.iter().all(|r| r.path == "/repos/acme/private-plugin"));
     }
 
     #[test]
@@ -1009,7 +1562,13 @@ mod tests {
         assert!(normalize_repo("not a repo").is_err());
         assert!(normalize_repo("owner/repo/extra").is_err());
         assert!(parse_repo_url("https://github.com/foo/bar").is_some());
-        assert!(parse_repo_url("foo/bar").is_none());
+        assert!(parse_repo_url("https://www.github.com/foo/bar").is_some());
+        assert!(parse_repo_url("github.com/foo/bar").is_some());
+        assert!(parse_repo_url("foo/bar").is_some());
+        assert!(parse_repo_url("foo/bar.git").is_some());
+        assert!(parse_repo_url("foo/bar baz").is_none());
+        assert!(parse_repo_url("topic:live-recorder-plugin").is_none());
+        assert!(parse_repo_url("live-recorder-plugin").is_none());
     }
 
     #[test]

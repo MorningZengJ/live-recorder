@@ -595,7 +595,11 @@ pub async fn store_search(
     run_blocking(move || {
         let mut result = state.store.search(&query, page.unwrap_or(1))?;
         let views = state.plugins.list_views();
-        for item in &mut result.items {
+        for item in result
+            .items
+            .iter_mut()
+            .chain(result.private_items.iter_mut())
+        {
             if let Some(v) = views.iter().find(|v| {
                 v.source.kind == "store" && v.source.repo.as_deref() == Some(item.repo.as_str())
             }) {
