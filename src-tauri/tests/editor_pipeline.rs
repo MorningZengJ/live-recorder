@@ -47,7 +47,7 @@ fn run_ffmpeg(ffmpeg: &Path, args: &[&str]) {
     );
 }
 
-fn generate_video(ffmpeg: &Path, dest: &Path, source: &str, fps: u32, color: &str, freq: u32) {
+fn generate_video(ffmpeg: &Path, dest: &Path, _source: &str, fps: u32, color: &str, freq: u32) {
     let video = format!("testsrc2=size=640x360:rate={fps},{color}");
     let audio = format!("sine=frequency={freq}:sample_rate=48000");
     let gop = fps.to_string();
@@ -224,7 +224,7 @@ struct TestEnv {
     recordings_dir: PathBuf,
     library: Arc<Library>,
     manager: Arc<EditorManager>,
-    ffmpeg: PathBuf,
+    _ffmpeg: PathBuf,
     ffprobe: PathBuf,
 }
 
@@ -270,7 +270,7 @@ fn setup() -> Option<TestEnv> {
         recordings_dir,
         library,
         manager,
-        ffmpeg,
+        _ffmpeg: ffmpeg,
         ffprobe,
     })
 }

@@ -364,7 +364,7 @@ fn normalize_url(raw: &str) -> AppResult<String> {
 fn default_title(url: &str) -> String {
     if let Ok(parsed) = url::Url::parse(url) {
         if let Some(segments) = parsed.path_segments() {
-            if let Some(last) = segments.filter(|s| !s.is_empty()).last() {
+            if let Some(last) = segments.rev().find(|s| !s.is_empty()) {
                 let title: String = last.chars().take(80).collect();
                 if !title.trim().is_empty() {
                     return title;

@@ -44,8 +44,7 @@ pub fn rewrite_media_playlist(
         if line.is_empty() {
             continue;
         }
-        if line.starts_with("#EXT-X-MOUFLON:PSCH:") {
-            let rest = &line["#EXT-X-MOUFLON:PSCH:".len()..];
+        if let Some(rest) = line.strip_prefix("#EXT-X-MOUFLON:PSCH:") {
             if let Some((_scheme, pkey)) = rest.split_once(':') {
                 let pkey = pkey.trim();
                 if !pkey.is_empty() {

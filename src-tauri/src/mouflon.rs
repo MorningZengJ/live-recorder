@@ -94,11 +94,7 @@ impl MouflonStore {
         // Never fail startup on a partially invalid file; normalize invalid key entries away.
         data.keys.retain(|pkey, key| {
             valid_token(pkey)
-                && (key
-                    .pdkey
-                    .as_deref()
-                    .map(|v| valid_pdkey(v))
-                    .unwrap_or(false)
+                && (key.pdkey.as_deref().map(valid_pdkey).unwrap_or(false)
                     || key
                         .keystream
                         .as_deref()
