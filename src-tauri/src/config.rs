@@ -1,0 +1,189 @@
+use crate::error::{AppError, AppResult};
+use crate::util;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct AppPaths {
+    pub data_dir: PathBuf,
+    pub plugins_dir: PathBuf,
+    pub staging_dir: PathBuf,
+    pub managed_ffmpeg_dir: PathBuf,
+    pub thumbnails_dir: PathBuf,
+    pub covers_dir: PathBuf,
+    pub editor_tmp_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub settings_path: PathBuf,
+    pub plugins_registry_path: PathBuf,
+    pub mouflon_keys_path: PathBuf,
+    pub logs_dir: PathBuf,
+    pub default_output_dir: PathBuf,
+}
+
+impl AppPaths {
+    pub fn new(data_dir: PathBuf, default_output_dir: PathBuf) -> Self {
+        Self {
+            plugins_dir: data_dir.join("plugins"),
+            staging_dir: data_dir.join("staging"),
+            managed_ffmpeg_dir: data_dir.join("ffmpeg"),
+            thumbnails_dir: data_dir.join("thumbnails"),
+            covers_dir: data_dir.join("covers"),
+            editor_tmp_dir: data_dir.join("editor_tmp"),
+            db_path: data_dir.join("library.db"),
+            settings_path: data_dir.join("settings.json"),
+            plugins_registry_path: data_dir.join("plugins.json"),
+            mouflon_keys_path: data_dir.join("mouflon_keys.json"),
+            logs_dir: data_dir.join("logs"),
+            data_dir,
+            default_output_dir,
+        }
+    }
+
+    pub fn ensure_dirs(&self) -> AppResult<()> {
+        for dir in [
+            &self.data_dir,
+            &self.plugins_dir,
+            &self.staging_dir,
+            &self.managed_ffmpeg_dir,
+            &self.thumbnails_dir,
+            &self.covers_dir,
+            &self.editor_tmp_dir,
+            &self.logs_dir,
+        ] {
+            fs::create_dir_all(dir)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub output_dir: String,
+    pub filename_template: String,
+    pub max_concurrent: usize,
+    pub auto_reconnect: bool,
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub start_minimized: bool,
+    pub notifications: bool,
+    pub prevent_sleep: bool,
+    pub ffmpeg_custom_path: Option<String>,
+    pub active_managed_ffmpeg: Option<String>,
+    pub segment_seconds: u32,
+    pub proxy: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            output_dir: String::new(),
+            filename_template: "{date}-{time}-{title}".to_string(),
+            max_concurrent: 3,
+            auto_reconnect: true,
+            close_to_tray: true,
+            autostart: false,
+            start_minimized: false,
+            notifications: true,
+            prevent_sleep: true,
+            ffmpeg_custom_path: None,
+            active_managed_ffmpeg: None,
+            segment_seconds: 4,
+            proxy: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn validate_and_normalize(&mut self) -> AppResult<()> {
+        self.output_dir = self.output_dir.trim().to_string();
+        if self.output_dir.is_empty() {
+            return Err(AppError::invalid_input("输出目录不能为空"));
+        }
+        if self.filename_template.trim().is_empty() {
+            self.filename_template = Settings::default().filename_template;
+        }
+        self.max_concurrent = self.max_concurrent.clamp(1, 8);
+        self.segment_seconds = self.segment_seconds.clamp(2, 10);
+        self.proxy = self.proxy.trim().trim_end_matches('/').to_string();
+        if !self.proxy.is_empty() {
+            if !self.proxy.starts_with("http://") && !self.proxy.starts_with("https://") {
+                return Err(AppError::invalid_input(
+                    "代理地址必须是以 http:// 或 https:// 开头的 URL（例如 http://127.0.0.1:7897）",
+                ));
+            }
+            let Ok(parsed) = url::Url::parse(&self.proxy) else {
+                return Err(AppError::invalid_input(
+                    "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）",
+                ));
+            };
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+                return Err(AppError::invalid_input(
+                    "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn load_settings(paths: &AppPaths) -> Settings {
+    let mut settings: Settings = util::read_json(&paths.settings_path).unwrap_or_default();
+    if settings.output_dir.trim().is_empty() {
+        settings.output_dir = paths.default_output_dir.to_string_lossy().to_string();
+    }
+    let _ = settings.validate_and_normalize();
+    settings
+}
+
+pub fn save_settings(paths: &AppPaths, settings: &Settings) -> AppResult<()> {
+    util::write_json(&paths.settings_path, settings)
+}
+
+/// Create the recording directory for an output path, creating the folder when missing.
+pub fn ensure_output_dir(path: &str) -> AppResult<PathBuf> {
+    let dir = Path::new(path);
+    if path.trim().is_empty() {
+        return Err(AppError::invalid_input("输出目录不能为空"));
+    }
+    fs::create_dir_all(dir)
+        .map_err(|e| AppError::invalid_input(format!("无法创建输出目录 {path}: {e}")))?;
+    Ok(dir.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let mut s = Settings {
+            output_dir: "C:/tmp".into(),
+            max_concurrent: 99,
+            ..Settings::default()
+        };
+        s.validate_and_normalize().unwrap();
+        assert_eq!(s.max_concurrent, 8);
+        assert_eq!(s.segment_seconds, 4);
+    }
+
+    #[test]
+    fn validates_proxy_setting() {
+        let mut s = Settings {
+            output_dir: "C:/tmp".into(),
+            proxy: "http://127.0.0.1:7897/".into(),
+            ..Settings::default()
+        };
+        s.validate_and_normalize().unwrap();
+        assert_eq!(s.proxy, "http://127.0.0.1:7897".to_string());
+        for bad in ["127.0.0.1:7897", "socks://127.0.0.1:7897", "http://"] {
+            let mut s = Settings {
+                output_dir: "C:/tmp".into(),
+                proxy: bad.into(),
+                ..Settings::default()
+            };
+            assert!(s.validate_and_normalize().is_err());
+        }
+    }
+}

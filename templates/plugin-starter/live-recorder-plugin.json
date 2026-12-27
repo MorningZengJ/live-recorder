@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.myplugin",
+  "name": "My Live Plugin",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": "dist/index.js",
+  "description": "解析 Example Live 的直播地址。",
+  "author": "your-name",
+  "homepage": "https://github.com/your-name/your-plugin",
+  "match": ["https://example.com/*"],
+  "permissions": {
+    "network": ["example.com", "api.example.com", "*.cdn.example.com"]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@live-recorder/plugin-sdk",
+  "version": "0.1.0",
+  "description": "TypeScript types and helper for Live Recorder plugins",
+  "type": "module",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": ["src"],
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3"
+  }
+}

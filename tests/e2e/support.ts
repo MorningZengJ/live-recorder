@@ -1,0 +1,504 @@
+import { expect, type Page } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import type { Bootstrap, MediaInfo, Recording, Settings } from "../../src/lib/types";
+
+/**
+ * Shared browser-E2E harness.
+ *
+ * Safety: nothing here launches the Tauri backend or touches the user's app data,
+ * library database, thumbnails or recordings. Tests run the React frontend in a
+ * browser with a mocked Tauri IPC bridge and synthetic media generated into a
+ * throwaway temp directory.
+ */
+
+export const VISUAL_DIR = path.join(process.cwd(), "test-results", "visual");
+
+export interface VideoVariant {
+  name: string;
+  source: string;
+}
+
+export const BASE_VARIANTS: VideoVariant[] = [
+  { name: "v1", source: "testsrc2=size=640x360:rate=24" },
+  { name: "v2", source: "testsrc2=size=640x360:rate=24,hue=h=100" },
+  { name: "v3", source: "testsrc2=size=640x360:rate=24,hue=h=200" },
+  { name: "v4", source: "testsrc2=size=640x360:rate=24,hue=h=300" },
+];
+
+export function runFfmpeg(args: string[]) {
+  const result = spawnSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", ...args], {
+    encoding: "utf8",
+  });
+  if (result.status !== 0) {
+    throw new Error(`ffmpeg failed (${result.status}): ${result.stderr || result.stdout}`);
+  }
+}
+
+export interface FixtureOptions {
+  variants?: VideoVariant[];
+  /** Also generate `mix.mp4` (+ `mix.jpg`): 4s 640x360@24 video with an AAC audio track. */
+  withMix?: boolean;
+  /** Also generate `song.m4a`: 6s 44.1 kHz stereo AAC audio-only file. */
+  withAudio?: boolean;
+}
+
+export function prepareFixtures(dir: string, options: FixtureOptions = {}) {
+  const variants = options.variants ?? BASE_VARIANTS;
+  fs.mkdirSync(VISUAL_DIR, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
+
+  for (const variant of variants) {
+    const mp4 = path.join(dir, `${variant.name}.mp4`);
+    runFfmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      variant.source,
+      "-t",
+      "4",
+      "-r",
+      "24",
+      "-g",
+      "24",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      "-an",
+      mp4,
+    ]);
+    const jpg = path.join(dir, `${variant.name}.jpg`);
+    runFfmpeg(["-ss", "1", "-i", mp4, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", jpg]);
+  }
+
+  if (options.withMix) {
+    const mix = path.join(dir, "mix.mp4");
+    runFfmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=640x360:rate=24",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=48000",
+      "-t",
+      "4",
+      "-r",
+      "24",
+      "-g",
+      "24",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "96k",
+      "-ac",
+      "2",
+      "-movflags",
+      "+faststart",
+      "-shortest",
+      mix,
+    ]);
+    const jpg = path.join(dir, "mix.jpg");
+    runFfmpeg(["-ss", "1", "-i", mix, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", jpg]);
+  }
+
+  if (options.withAudio) {
+    const song = path.join(dir, "song.m4a");
+    runFfmpeg([
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=660:sample_rate=44100:duration=6",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "96k",
+      "-ac",
+      "2",
+      song,
+    ]);
+  }
+}
+
+export interface MediaEntry {
+  file: string;
+  contentType: string;
+}
+
+export interface MediaFixtureServer {
+  mediaBase: string;
+  close: () => Promise<void>;
+}
+
+function serveMediaFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  filePath: string | undefined,
+  contentType: string,
+) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("not found");
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  const total = stat.size;
+  const rangeHeader = req.headers.range;
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+  };
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (match) {
+      const start = match[1] === "" ? 0 : Number(match[1]);
+      const end = match[2] === "" ? total - 1 : Math.min(Number(match[2]), total - 1);
+      if (start <= end && start < total) {
+        headers["Content-Range"] = `bytes ${start}-${end}/${total}`;
+        headers["Content-Length"] = String(end - start + 1);
+        res.writeHead(206, headers);
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(416, { "Content-Range": `bytes */${total}` });
+      res.end();
+      return;
+    }
+  }
+
+  headers["Content-Length"] = String(total);
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  fs.createReadStream(filePath).pipe(res);
+}
+
+export async function startMediaServer(fixtures: {
+  media: Map<string, MediaEntry>;
+  thumbs: Map<string, string>;
+}): Promise<MediaFixtureServer> {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const mediaMatch = /^\/media\/([^/]+)$/.exec(url.pathname);
+    if (mediaMatch) {
+      const entry = fixtures.media.get(mediaMatch[1]);
+      serveMediaFile(req, res, entry?.file, entry?.contentType ?? "video/mp4");
+      return;
+    }
+    const thumbMatch = /^\/thumb\/([^/]+)$/.exec(url.pathname);
+    if (thumbMatch) {
+      serveMediaFile(req, res, fixtures.thumbs.get(thumbMatch[1]), "image/jpeg");
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("not found");
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("failed to bind media server");
+
+  return {
+    mediaBase: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+export function dateLabel(daysAgo: number): string {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap {
+  const settings: Settings = {
+    outputDir: "C:/lr-e2e-temp/output",
+    filenameTemplate: "{date}-{time}-{title}",
+    maxConcurrent: 3,
+    autoReconnect: true,
+    closeToTray: true,
+    autostart: false,
+    startMinimized: false,
+    notifications: true,
+    preventSleep: true,
+    ffmpegCustomPath: null,
+    activeManagedFfmpeg: null,
+    segmentSeconds: 4,
+    proxy: "",
+  };
+
+  return {
+    settings,
+    plugins: [],
+    sessions: [],
+    recoveries: [],
+    ffmpeg: {
+      available: true,
+      ffmpegPath: "C:/lr-e2e-temp/bin/ffmpeg.exe",
+      ffprobePath: "C:/lr-e2e-temp/bin/ffprobe.exe",
+      version: "8.1.0-e2e",
+      source: "system",
+      customPath: null,
+      activeManaged: null,
+      managedVersions: [],
+      message: null,
+    },
+    library,
+    follows: [],
+    mediaBase: baseUrl,
+    githubTokenSet: false,
+    appVersion: "0.1.0-e2e",
+    dataDir: "C:/lr-e2e-temp/data",
+  };
+}
+
+export interface MockAppOptions {
+  bootstrap: Bootstrap;
+  /** Per-recording probe results returned by `editor_probe_source`. */
+  mediaInfo?: Record<string, MediaInfo>;
+}
+
+export async function setupMockApp(page: Page, options: MockAppOptions) {
+  await page.addInitScript(
+    ({ bootstrap: initialBootstrap, mediaInfo }) => {
+      const w = window as any;
+      const state = {
+        bootstrap: JSON.parse(JSON.stringify(initialBootstrap)),
+        bootstrapCalls: 0,
+        deleted: [] as string[],
+        opened: [] as string[],
+        revealed: [] as string[],
+        jobs: [] as any[],
+        trimRequests: [] as any[],
+        exportRequests: [] as any[],
+        cancelledJobs: [] as string[],
+      };
+      w.__E2E_STATE__ = state;
+
+      let nextCallbackId = 1;
+      let nextEventId = 1;
+      let nextJobSeq = 1;
+      const callbacks = new Map<number, unknown>();
+      const eventListeners = new Map<string, Array<{ eventId: number; handlerId: number }>>();
+      const clone = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+      const createJob = (kind: "trim" | "timeline", request: any) => {
+        const job = {
+          id: `job-e2e-${nextJobSeq++}`,
+          kind,
+          title: request?.title || (kind === "trim" ? "裁剪" : request?.project?.name || "未命名剪辑"),
+          status: "queued",
+          progress: 0,
+          speed: null,
+          message: null,
+          error: null,
+          recordingId: null,
+          replaced: false,
+          usedFallback: false,
+          createdAt: new Date().toISOString(),
+          finishedAt: null,
+        };
+        state.jobs.unshift(job);
+        return clone(job);
+      };
+
+      w.__E2E_EMIT__ = (event: string, payload: unknown) => {
+        for (const listener of eventListeners.get(event) ?? []) {
+          const handler = callbacks.get(listener.handlerId);
+          if (typeof handler === "function") {
+            handler({ event, id: listener.eventId, payload });
+          }
+        }
+      };
+
+      w.__TAURI_INTERNALS__ = {
+        transformCallback(callback: unknown) {
+          const id = nextCallbackId++;
+          callbacks.set(id, callback);
+          return id;
+        },
+        unregisterCallback(id: number) {
+          callbacks.delete(id);
+        },
+        convertFileSrc(filePath: string) {
+          return filePath;
+        },
+        async invoke(cmd: string, args: Record<string, unknown> = {}) {
+          switch (cmd) {
+            case "get_bootstrap":
+              state.bootstrapCalls += 1;
+              return clone(state.bootstrap);
+            case "library_delete":
+              state.deleted.push(String(args.id));
+              state.bootstrap.library = state.bootstrap.library.filter(
+                (r: { id: string }) => r.id !== args.id,
+              );
+              return null;
+            case "library_open_file":
+              state.opened.push(String(args.id));
+              return null;
+            case "library_reveal_file":
+              state.revealed.push(String(args.id));
+              return null;
+            case "editor_list_jobs":
+              return clone(state.jobs);
+            case "editor_probe_source": {
+              const id = String(args.id);
+              if (mediaInfo && mediaInfo[id]) return clone(mediaInfo[id]);
+              const recording = state.bootstrap.library.find((r: { id: string }) => r.id === id);
+              return {
+                id,
+                durationMs: recording?.durationMs ?? 0,
+                hasVideo: true,
+                hasAudio: false,
+                videoCodec: "h264",
+                audioCodec: null,
+                width: 1280,
+                height: 720,
+                fps: 30,
+                sampleRate: null,
+                channels: null,
+              };
+            }
+            case "editor_start_trim":
+              state.trimRequests.push(clone(args.request));
+              return createJob("trim", args.request);
+            case "editor_start_export":
+              state.exportRequests.push(clone(args.request));
+              return createJob("timeline", args.request);
+            case "editor_cancel_job":
+              state.cancelledJobs.push(String(args.id));
+              return null;
+            case "plugin:event|listen": {
+              const event = String(args.event);
+              const eventId = nextEventId++;
+              const list = eventListeners.get(event) ?? [];
+              list.push({ eventId, handlerId: Number(args.handler) });
+              eventListeners.set(event, list);
+              return eventId;
+            }
+            case "plugin:event|unlisten": {
+              const event = String(args.event);
+              const list = eventListeners.get(event) ?? [];
+              eventListeners.set(
+                event,
+                list.filter((listener) => listener.eventId !== Number(args.eventId)),
+              );
+              return null;
+            }
+            default:
+              return null;
+          }
+        },
+      };
+      w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener() {},
+      };
+    },
+    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {} },
+  );
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+}
+
+/** Patch a job in the mocked job list and deliver it as an `editor://job` event. */
+export async function emitEditorJob(page: Page, id: string, patch: Record<string, unknown>) {
+  await page.evaluate(
+    ({ id, patch }) => {
+      const w = window as any;
+      const state = w.__E2E_STATE__;
+      const current = state.jobs.find((job: any) => job.id === id) ?? { id };
+      const next = { ...current, ...patch, id };
+      let found = false;
+      state.jobs = state.jobs.map((job: any) => {
+        if (job.id !== id) return job;
+        found = true;
+        return next;
+      });
+      if (!found) state.jobs.unshift(next);
+      w.__E2E_EMIT__("editor://job", next);
+    },
+    { id, patch },
+  );
+}
+
+/** Insert a recording at the top of the mocked bootstrap library (what `get_bootstrap` returns next). */
+export async function prependLibraryRecording(page: Page, recording: Recording) {
+  await page.evaluate((rec) => {
+    const state = (window as any).__E2E_STATE__;
+    state.bootstrap.library = [rec, ...state.bootstrap.library];
+  }, recording);
+}
+
+export async function openLibrary(page: Page) {
+  await page.goto("/");
+  const navButton = page.locator("nav button").filter({ hasText: "资料库" });
+  await expect(navButton).toBeVisible();
+  await navButton.click();
+  await expect(page.getByRole("heading", { level: 1, name: "资料库" })).toBeVisible();
+}
+
+export function sectionByLabel(page: Page, label: string) {
+  return page.locator(`section[aria-label="${label}"]`);
+}
+
+/** Build a completed library recording fixture. */
+export function makeRecording(
+  baseUrl: string,
+  input: {
+    id: string;
+    title: string;
+    author: string | null;
+    startedAt: string;
+    durationMs: number;
+    sizeBytes: number;
+    quality?: string;
+    container?: string;
+    hasThumb?: boolean;
+  },
+): Recording {
+  const hasThumb = input.hasThumb !== false;
+  return {
+    id: input.id,
+    title: input.title,
+    author: input.author,
+    sourceUrl: `https://example.invalid/live/${input.id}`,
+    pluginId: "com.example.demo",
+    pluginName: "Demo Live",
+    pluginVersion: "1.2.3",
+    qualityLabel: input.quality ?? "1080P60",
+    outputPath: `C:/lr-e2e-temp/output/${input.id}.${input.container ?? "mp4"}`,
+    container: input.container ?? "mp4",
+    durationMs: input.durationMs,
+    sizeBytes: input.sizeBytes,
+    startedAt: input.startedAt,
+    endedAt: input.startedAt,
+    status: "completed",
+    thumbnailPath: hasThumb ? `C:/lr-e2e-temp/thumbnails/${input.id}.jpg` : null,
+    error: null,
+    createdAt: input.startedAt,
+    thumbnailUrl: hasThumb ? `${baseUrl}/thumb/${input.id}` : null,
+  };
+}

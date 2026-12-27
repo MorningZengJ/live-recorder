@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+!tests/fixtures/plugins/demo-live/dist/
+*.tsbuildinfo
+src-tauri/target/
+src-tauri/gen/schemas/
+templates/plugin-starter/live-recorder-plugin.zip
+
+# Local dev / test artifacts
+.tmp/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+src-tauri/init.mp4
+
+# Logs
+*.log
+
+# Local environment files
+.env
+.env.*
+!.env.example
+*.local
+
+# Local tooling state
+.codegraph/
+.claude/settings.local.json
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.iml
+.vscode/
