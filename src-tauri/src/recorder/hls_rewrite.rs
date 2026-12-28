@@ -1,6 +1,6 @@
 use crate::error::{AppError, AppResult};
 use crate::media::MediaServer;
-use crate::mouflon::{append_mouflon_pair, decrypt_mouflon_url, MouflonStore};
+use crate::mouflon::{append_mouflon_pair, decrypt_mouflon_url, parse_keystream_hex};
 use crate::plugins::models::{SegmentDecryptPair, StreamQuality};
 use parking_lot::Mutex;
 use reqwest::blocking::Client;
@@ -15,13 +15,9 @@ const REWRITE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Rewrite a Mouflon-protected media playlist into a plain HLS playlist with decrypted,
 /// absolute segment URLs and no Mouflon tags. `base_url` is the final URL of the upstream
-/// playlist (after redirects) and is used to resolve relative URIs.
-pub fn rewrite_media_playlist(
-    text: &str,
-    base_url: &str,
-    store: &MouflonStore,
-    fallback_pkey: Option<&str>,
-) -> AppResult<String> {
+/// playlist (after redirects) and is used to resolve relative URIs. `keystream` is the
+/// key material supplied by the plugin for the selected pkey.
+pub fn rewrite_media_playlist(text: &str, base_url: &str, keystream: &[u8]) -> AppResult<String> {
     let base = url::Url::parse(base_url)
         .map_err(|_| AppError::new("MOULFON_PLAYLIST", "上游播放列表地址无效"))?;
     if text
@@ -35,7 +31,7 @@ pub fn rewrite_media_playlist(
     }
 
     let mut out: Vec<String> = Vec::new();
-    let mut current_pkey: Option<String> = fallback_pkey.map(|s| s.to_string());
+    let mut current_pkey: Option<String> = None;
     let mut skip_next_plain = false;
     let mut segment_count = 0usize;
 
@@ -55,21 +51,13 @@ pub fn rewrite_media_playlist(
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-MOUFLON:URI:") {
             let encoded_url = resolve_uri(&base, rest.trim())?;
-            let pkey = current_pkey.as_deref().ok_or_else(|| {
-                AppError::new(
+            if current_pkey.is_none() {
+                return Err(AppError::new(
                     "MOULFON_KEY_MISSING",
-                    "Mouflon 清单缺少 pkey，请在 设置 → 插件 配置密钥",
-                )
-            })?;
-            let keystream = store.key_stream(pkey).ok_or_else(|| {
-                AppError::new(
-                    "MOULFON_KEY_MISSING",
-                    format!(
-                        "缺少 Mouflon 解密密钥（pkey {pkey}），请在 设置 → 插件 同步或手动配置密钥"
-                    ),
-                )
-            })?;
-            let decrypted = decrypt_mouflon_url(&encoded_url, &keystream)?;
+                    "Mouflon 清单缺少 pkey，插件未声明可用的解密密钥",
+                ));
+            }
+            let decrypted = decrypt_mouflon_url(&encoded_url, keystream)?;
             let decrypted = normalize_http_url(&decrypted)?;
             out.push(decrypted);
             // The next plain URI line is a placeholder (`media.mp4`) for clients that do not
@@ -181,7 +169,6 @@ impl MouflonInputWorker {
     pub fn start(
         quality: &StreamQuality,
         pair: &SegmentDecryptPair,
-        store: Arc<MouflonStore>,
         media: Arc<MediaServer>,
     ) -> AppResult<Self> {
         let spec = quality.segment_decrypt.as_ref().ok_or_else(|| {
@@ -193,12 +180,31 @@ impl MouflonInputWorker {
                 format!("不支持的分片解密方案 `{}`", spec.scheme),
             ));
         }
+        let keystream = pair
+            .keystream
+            .as_deref()
+            .map(parse_keystream_hex)
+            .transpose()
+            .map_err(|e| {
+                AppError::new(
+                    "MOULFON_KEY_MISSING",
+                    format!("插件提供的 Mouflon 密钥流无效（pkey {}）：{e}", pair.pkey),
+                )
+            })?
+            .ok_or_else(|| {
+                AppError::new(
+                    "MOULFON_KEY_MISSING",
+                    format!(
+                        "插件未提供 Mouflon 解密密钥流（pkey {}），请检查插件配置",
+                        pair.pkey
+                    ),
+                )
+            })?;
         let upstream_url = append_mouflon_pair(&quality.url, &pair.psch, &pair.pkey)?;
         let headers = quality.headers.clone();
-        let fallback_pkey = pair.pkey.clone();
         let client = build_client()?;
 
-        let initial = fetch_and_rewrite(&client, &upstream_url, &headers, &store, &fallback_pkey)?;
+        let initial = fetch_and_rewrite(&client, &upstream_url, &headers, &keystream)?;
         let token = uuid::Uuid::new_v4().simple().to_string();
         let playlist_url = media.register_hls_rewrite(&token, &initial);
 
@@ -213,15 +219,8 @@ impl MouflonInputWorker {
             .name("mouflon-hls-rewrite".into())
             .spawn(move || {
                 let mut last_written = initial;
-                let mut last_refresh = Instant::now();
                 while !shared_for_thread.stop.load(Ordering::SeqCst) {
-                    match fetch_and_rewrite(
-                        &client,
-                        &upstream_url,
-                        &headers,
-                        &store,
-                        &fallback_pkey,
-                    ) {
+                    match fetch_and_rewrite(&client, &upstream_url, &headers, &keystream) {
                         Ok(rewritten) => {
                             *shared_for_thread.last_error.lock() = None;
                             if rewritten != last_written {
@@ -235,12 +234,6 @@ impl MouflonInputWorker {
                         }
                         Err(e) => {
                             *shared_for_thread.last_error.lock() = Some(e.message);
-                            if e.code == "MOULFON_KEY_MISSING"
-                                && last_refresh.elapsed() >= Duration::from_secs(30)
-                            {
-                                last_refresh = Instant::now();
-                                let _ = store.sync_now();
-                            }
                         }
                     }
                     let deadline = Instant::now() + REWRITE_INTERVAL;
@@ -295,8 +288,7 @@ fn fetch_and_rewrite(
     client: &Client,
     upstream_url: &str,
     headers: &BTreeMap<String, String>,
-    store: &MouflonStore,
-    fallback_pkey: &str,
+    keystream: &[u8],
 ) -> AppResult<String> {
     let mut request = client.get(upstream_url);
     for (name, value) in headers {
@@ -324,19 +316,12 @@ fn fetch_and_rewrite(
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| AppError::new("MOULFON_PLAYLIST", "Mouflon 播放列表不是 UTF-8"))?;
-    rewrite_media_playlist(text, &final_url, store, Some(fallback_pkey))
+    rewrite_media_playlist(text, &final_url, keystream)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn store_with_key(pkey: &str, pdkey: &str) -> (tempfile::TempDir, MouflonStore) {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = MouflonStore::new(tmp.path().join("mouflon_keys.json"));
-        store.add_key(pkey, Some(pdkey), None).unwrap();
-        (tmp, store)
-    }
 
     fn keystream(pdkey: &str) -> Vec<u8> {
         use sha2::{Digest, Sha256};
@@ -364,19 +349,13 @@ mod tests {
 
     #[test]
     fn rewrites_mouflon_playlist_and_keeps_other_tags() {
-        let (_tmp, store) = store_with_key("pkeyA", "pdkeyA");
         let ks = keystream("pdkeyA");
         let enc = encrypted_url("plainToken", &ks);
         let input = format!(
             "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MOUFLON:PSCH:v2:pkeyA\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:297\n#EXT-X-MAP:URI=\"https://media-hls.example/1/init.mp4\"\n#EXTINF:1.984,\n#EXT-X-MOUFLON:URI:{enc}\nhttps://media-hls.example/1/media.mp4\n#EXTINF:1.984,\n#EXT-X-MOUFLON:URI:{enc}\nhttps://media-hls.example/1/media.mp4\n"
         );
-        let out = rewrite_media_playlist(
-            &input,
-            "https://media-hls.example/1/live.m3u8",
-            &store,
-            Some("pkeyA"),
-        )
-        .unwrap();
+        let out =
+            rewrite_media_playlist(&input, "https://media-hls.example/1/live.m3u8", &ks).unwrap();
         assert!(!out.contains("MOUFLON"));
         assert!(!out.contains("media.mp4"));
         assert!(out.contains("#EXT-X-MAP:URI=\"https://media-hls.example/1/init.mp4\""));
@@ -387,42 +366,37 @@ mod tests {
 
     #[test]
     fn rejects_advert_and_missing_keys() {
-        let (_tmp, store) = store_with_key("pkeyA", "pdkeyA");
+        let ks = keystream("pdkeyA");
         let advert = "#EXTM3U\n#EXT-X-MOUFLON-ADVERT\n#EXT-X-VERSION:7\n";
-        let err = rewrite_media_playlist(
-            advert,
-            "https://media-hls.example/cpa/v4/stream.m3u8",
-            &store,
-            None,
-        )
-        .unwrap_err();
+        let err =
+            rewrite_media_playlist(advert, "https://media-hls.example/cpa/v4/stream.m3u8", &ks)
+                .unwrap_err();
         assert_eq!(err.code, "MOULFON_ADVERT");
 
-        let ks = keystream("pdkeyA");
         let enc = encrypted_url("plainToken", &ks);
         let input = format!("#EXTM3U\n#EXT-X-MOUFLON:PSCH:v2:missing\n#EXTINF:2.0,\n#EXT-X-MOUFLON:URI:{enc}\nhttps://x/media.mp4\n");
         let err = rewrite_media_playlist(
             &input,
             "https://media-hls.example/1/live.m3u8",
-            &store,
-            Some("pkeyA"),
+            &keystream("wrong-key"),
         )
         .unwrap_err();
+        assert_eq!(err.code, "MOULFON_DECRYPT_FAILED");
+
+        let no_pkey = "#EXTM3U\n#EXTINF:2.0,\n#EXT-X-MOUFLON:URI:{enc}\nhttps://x/media.mp4\n";
+        let err = rewrite_media_playlist(no_pkey, "https://media-hls.example/1/live.m3u8", &ks)
+            .unwrap_err();
         assert_eq!(err.code, "MOULFON_KEY_MISSING");
     }
 
     #[test]
     fn resolves_relative_plain_uris_to_absolute_http() {
-        let (_tmp, store) = store_with_key("pkeyA", "pdkeyA");
+        let ks = keystream("pdkeyA");
         let input = "#EXTM3U\n#EXTINF:2.0,\nseg_000.ts\n";
         let out =
-            rewrite_media_playlist(input, "https://media-hls.example/1/live.m3u8", &store, None)
-                .unwrap();
+            rewrite_media_playlist(input, "https://media-hls.example/1/live.m3u8", &ks).unwrap();
         assert!(out.contains("https://media-hls.example/1/seg_000.ts"));
         let bad = "#EXTM3U\n#EXTINF:2.0,\nfile:///etc/passwd\n";
-        assert!(
-            rewrite_media_playlist(bad, "https://media-hls.example/1/live.m3u8", &store, None)
-                .is_err()
-        );
+        assert!(rewrite_media_playlist(bad, "https://media-hls.example/1/live.m3u8", &ks).is_err());
     }
 }

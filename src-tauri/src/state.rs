@@ -5,7 +5,6 @@ use crate::ffmpeg::manager::FfmpegManager;
 use crate::follows::FollowService;
 use crate::library::Library;
 use crate::media::MediaServer;
-use crate::mouflon::MouflonStore;
 use crate::plugins::manager::PluginManager;
 use crate::recorder::manager::RecorderManager;
 use crate::store::github::StoreService;
@@ -28,7 +27,6 @@ pub struct AppState {
     pub follows: Arc<FollowService>,
     pub recorder: Arc<RecorderManager>,
     pub editor: Arc<EditorManager>,
-    pub mouflon: Arc<MouflonStore>,
     pub quitting: AtomicBool,
 }
 
@@ -55,7 +53,6 @@ impl AppState {
         let plugins = PluginManager::new(paths.clone(), true)?;
         let library = Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone())?);
         let media = MediaServer::start(library.clone())?;
-        let mouflon = Arc::new(MouflonStore::new(paths.mouflon_keys_path.clone()));
         let follows = Arc::new(FollowService::new(
             plugins.clone(),
             library.clone(),
@@ -76,7 +73,6 @@ impl AppState {
             ffmpeg.clone(),
             library.clone(),
             media.clone(),
-            mouflon.clone(),
         );
         Ok(Arc::new(Self {
             paths,
@@ -89,7 +85,6 @@ impl AppState {
             follows,
             recorder,
             editor,
-            mouflon,
             quitting: AtomicBool::new(false),
         }))
     }

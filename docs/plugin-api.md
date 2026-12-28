@@ -169,7 +169,7 @@ new URL("/api/live", u.origin).href; // 支持 base 参数
     };
     segmentDecrypt?: {       // 可选：HLS 分片文件名受 Mouflon 保护
       scheme: "mouflon-v2";
-      pairs: Array<{ psch: string; pkey: string }>; // 按 master 声明顺序
+      pairs: Array<{ psch: string; pkey: string; keystream?: string }>; // 按 master 声明顺序
     };
   }>;
   defaultQualityId?: string;
@@ -180,7 +180,7 @@ new URL("/api/live", u.origin).href; // 支持 base 参数
 - 流地址无法通过 ffmpeg 拉取时，应用会自动重试并最终提示中断；插件应尽量返回可直接访问的 CDN 地址。
 - `live: false` 的返回在录制解析中仍按 `NOT_LIVE` 处理，但「关注」功能会读取其中的 `title / author / avatarUrl` 来补全主播封面与状态（无需从 `qualities` 提供值），`message` 会作为原因提示（如“主播当前未开播”）。若插件直接 `ctx.fail("NOT_LIVE", ...)`，关注页只保留链接与已缓存的元数据。
 - `avatarUrl` 会用于录制结果卡片；若其主机位于该插件已批准的网络权限内，应用还会把它下载缓存为「关注」页的主播封面（单张 ≤ 2 MB 的 jpg / png / webp / gif），因此需要封面缓存的插件应在 `permissions.network` 中声明头像域名。
-- `segmentDecrypt` 用于 `url` 是不带保护参数的 HLS 变体清单、且媒体清单内分片 URI 由 Mouflon v2 加密的场景：插件只返回保护参数（`pairs`）与不含 `psch`/`pkey` 的画质 URL；应用在录制时从密钥库选择可用 pkey、附加查询参数、通过本地媒体服务提供重写后的清单，再把明文 http(s) 分片地址交给 ffmpeg。密钥由用户在「设置 → 插件 → Mouflon 分片解密密钥」中同步或手动配置，插件不能读取或上传密钥；缺少密钥时录制会以 `MOULFON_KEY_MISSING` 明确失败。该字段不会序列化给前端，应用也绝不会把 `#EXT-X-MOUFLON-ADVERT` 广告清单当成直播录制。
+- `segmentDecrypt` 用于 `url` 是不带保护参数的 HLS 变体清单、且媒体清单内分片 URI 由 Mouflon v2 加密的场景：插件返回保护参数（`pairs`）与不含 `psch`/`pkey` 的画质 URL，密钥由插件自行获取并在每个 pair 中通过 `keystream`（十六进制，至少 16 字节）提供（例如插件在 `resolve` 内通过 `ctx.fetch` 拉取密钥同步接口，并用 `ctx.crypto.sha256` 从 pdkey 派生密钥流）；应用只负责应用首个带可用 keystream 的 pair、附加查询参数、通过本地媒体服务提供重写后的清单，再把明文 http(s) 分片地址交给 ffmpeg。应用不内置任何 Mouflon 密钥存储或同步界面；缺少 keystream 时录制会以 `MOULFON_KEY_MISSING` 明确失败。该字段不会序列化给前端，应用也绝不会把 `#EXT-X-MOUFLON-ADVERT` 广告清单当成直播录制。
 - 不返回 DRM 加密的流；应用不做 DRM 内容解密。Mouflon 仅用于上述分片 URL 令牌，不等同于媒体内容 DRM。
 
 ## 调试点

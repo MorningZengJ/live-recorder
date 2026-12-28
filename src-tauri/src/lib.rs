@@ -46,8 +46,7 @@ pub fn run() {
             wire_callbacks(&handle, &state);
             setup_tray(&handle)?;
             crate::follows::spawn_scheduler(handle.clone(), state.clone());
-            let start_minimized = std::env::args().any(|a| a == "--minimized")
-                || state.settings.read().start_minimized;
+            let start_minimized = std::env::args().any(|a| a == "--minimized");
             if start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
@@ -116,12 +115,6 @@ pub fn run() {
             commands::store_inspect,
             commands::store_check_updates,
             commands::set_github_token,
-            commands::mouflon_get_status,
-            commands::mouflon_list_keys,
-            commands::mouflon_save_sync,
-            commands::mouflon_sync_now,
-            commands::mouflon_add_key,
-            commands::mouflon_remove_key,
             commands::ffmpeg_check_update,
             commands::ffmpeg_download_update,
             commands::ffmpeg_set_custom_path,

@@ -170,6 +170,11 @@ pub struct PluginSnapshot {
 pub struct SegmentDecryptPair {
     pub psch: String,
     pub pkey: String,
+    /// Hex keystream supplied by the plugin (at least 16 bytes). Optional: the plugin may
+    /// declare a pair without key material, in which case the recorder fails with
+    /// MOULFON_KEY_MISSING instead of consulting a built-in key store.
+    #[serde(default, skip_serializing)]
+    pub keystream: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

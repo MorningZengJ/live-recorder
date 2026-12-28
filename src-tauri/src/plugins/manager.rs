@@ -239,7 +239,8 @@ impl PluginManager {
         any_changed
     }
 
-    /// Manual reload command. `approved_network` lets the user approve newly requested domains.
+    /// Manual reload command. `approved_network` lets the user approve newly requested domains;
+    /// the passed list is merged with the domains that were already approved.
     pub fn reload_plugin(
         &self,
         id: &str,
@@ -249,7 +250,9 @@ impl PluginManager {
             return Err(AppError::not_found("插件"));
         };
         if let Some(approved) = approved_network {
-            reg.approved_network = normalize_permission_list(&approved);
+            let mut merged = reg.approved_network.clone();
+            merged.extend(approved);
+            reg.approved_network = normalize_permission_list(&merged);
             {
                 let mut store = self.registry.lock();
                 if let Some(r) = store.plugins.iter_mut().find(|p| p.id == id) {
@@ -1441,9 +1444,22 @@ fn parse_stream_result(
                             "segmentDecrypt.pairs 的 psch / pkey 格式无效",
                         ));
                     }
+                    let keystream = match po.get("keystream").and_then(|v| v.as_str()) {
+                        Some(raw) if !raw.trim().is_empty() => {
+                            crate::mouflon::parse_keystream_hex(raw).map_err(|e| {
+                                AppError::new(
+                                    "PLUGIN_RESULT",
+                                    format!("segmentDecrypt.pairs 的 keystream 无效：{e}"),
+                                )
+                            })?;
+                            Some(raw.trim().to_string())
+                        }
+                        _ => None,
+                    };
                     pairs.push(crate::plugins::models::SegmentDecryptPair {
                         psch: psch.to_string(),
                         pkey: pkey.to_string(),
+                        keystream,
                     });
                 }
                 Some(crate::plugins::models::SegmentDecryptSpec {

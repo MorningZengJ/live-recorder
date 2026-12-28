@@ -50,6 +50,7 @@ export interface PluginContext {
 export interface SegmentDecryptPair {
   psch: string;
   pkey: string;
+  keystream?: string;
 }
 
 export interface SegmentDecryptSpec {

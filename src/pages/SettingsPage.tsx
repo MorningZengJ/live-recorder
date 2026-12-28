@@ -41,7 +41,6 @@ import {
   Toggle,
 } from "../components/ui";
 import { PluginsPanel } from "./PluginsPanel";
-import { MouflonKeysCard } from "../components/MouflonKeysCard";
 
 interface SettingsPageProps {
   bootstrap: Bootstrap;
@@ -388,12 +387,6 @@ export function SettingsPage({
               onChange={(v) => set("autostart", v)}
             />
             <SettingRow
-              title="启动时隐藏到托盘"
-              description="手动启动应用时也不显示主窗口，可随时从托盘恢复。"
-              checked={draft.startMinimized}
-              onChange={(v) => set("startMinimized", v)}
-            />
-            <SettingRow
               title="录制完成或中断时通知"
               description="通过系统通知提示合成结果；点击通知可回到应用。"
               checked={draft.notifications}
@@ -605,7 +598,6 @@ export function SettingsPage({
       ) : (
         <div className="space-y-5">
           <PluginsPanel bootstrap={bootstrap} onRefresh={onRefresh} notify={notify} />
-          <MouflonKeysCard notify={notify} />
         </div>
       )}
 

@@ -239,7 +239,6 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     autoReconnect: true,
     closeToTray: true,
     autostart: false,
-    startMinimized: false,
     notifications: true,
     preventSleep: true,
     ffmpegCustomPath: null,

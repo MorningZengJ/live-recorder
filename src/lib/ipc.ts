@@ -10,8 +10,6 @@ import type {
   FollowMutationResult,
   LoadedPluginView,
   MediaInfo,
-  MouflonKeyView,
-  MouflonStatus,
   PluginReloadResult,
   Recording,
   RecoveryAction,
@@ -100,16 +98,6 @@ export const api = {
   storeInspect: (repo: string) => invoke<StagedPluginInfo>("store_inspect", { repo }),
   storeCheckUpdates: () => invoke<StoreUpdate[]>("store_check_updates"),
   setGithubToken: (token: string | null) => invoke<boolean>("set_github_token", { token }),
-
-  mouflonGetStatus: () => invoke<MouflonStatus>("mouflon_get_status"),
-  mouflonListKeys: () => invoke<MouflonKeyView[]>("mouflon_list_keys"),
-  mouflonSaveSync: (syncUrl: string, token: string | null, clearToken = false) =>
-    invoke<MouflonStatus>("mouflon_save_sync", { syncUrl, token, clearToken }),
-  mouflonSyncNow: () => invoke<MouflonStatus>("mouflon_sync_now"),
-  mouflonAddKey: (pkey: string, pdkey: string | null, keystream: string | null) =>
-    invoke<MouflonKeyView[]>("mouflon_add_key", { pkey, pdkey, keystream }),
-  mouflonRemoveKey: (pkey: string) =>
-    invoke<MouflonKeyView[]>("mouflon_remove_key", { pkey }),
 
   ffmpegCheckUpdate: () => invoke<FfmpegUpdateInfo>("ffmpeg_check_update"),
   ffmpegDownloadUpdate: () => invoke<FfmpegStatus>("ffmpeg_download_update"),

@@ -6,7 +6,6 @@ use crate::ffmpeg::manager::FfmpegStatus;
 use crate::ffmpeg::probe::probe_media;
 use crate::follows::FollowMutationResult;
 use crate::library::{Follow, Recording};
-use crate::mouflon::{MouflonKeyView, MouflonStatus};
 use crate::plugins::models::{LoadedPluginView, PluginReloadResult, StagedPluginInfo};
 use crate::recorder::models::{RecoveryAction, RecoveryItem, SessionView};
 use crate::state::{request_quit, AppState};
@@ -654,77 +653,6 @@ pub async fn set_github_token(
     run_blocking(move || {
         state.store.set_token(token.as_deref())?;
         Ok(state.store.has_token())
-    })
-    .await
-}
-
-// ---------------------------------------------------------------------------
-// Mouflon HLS segment-url decryption keys
-// ---------------------------------------------------------------------------
-
-#[tauri::command]
-pub fn mouflon_get_status(state: State<'_, Arc<AppState>>) -> MouflonStatus {
-    state.mouflon.status()
-}
-
-#[tauri::command]
-pub fn mouflon_list_keys(state: State<'_, Arc<AppState>>) -> Vec<MouflonKeyView> {
-    state.mouflon.list_keys()
-}
-
-#[tauri::command]
-pub async fn mouflon_save_sync(
-    state: State<'_, Arc<AppState>>,
-    sync_url: String,
-    token: Option<String>,
-    clear_token: bool,
-) -> AppResult<MouflonStatus> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        state
-            .mouflon
-            .set_sync_config(&sync_url, token.as_deref(), clear_token)?;
-        Ok(state.mouflon.status())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn mouflon_sync_now(state: State<'_, Arc<AppState>>) -> AppResult<MouflonStatus> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        state.mouflon.sync_now()?;
-        Ok(state.mouflon.status())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn mouflon_add_key(
-    state: State<'_, Arc<AppState>>,
-    pkey: String,
-    pdkey: Option<String>,
-    keystream: Option<String>,
-) -> AppResult<Vec<MouflonKeyView>> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        state
-            .mouflon
-            .add_key(&pkey, pdkey.as_deref(), keystream.as_deref())?;
-        Ok(state.mouflon.list_keys())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn mouflon_remove_key(
-    state: State<'_, Arc<AppState>>,
-    pkey: String,
-) -> AppResult<Vec<MouflonKeyView>> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        state.mouflon.remove_key(&pkey)?;
-        Ok(state.mouflon.list_keys())
     })
     .await
 }

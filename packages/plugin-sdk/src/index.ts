@@ -77,14 +77,20 @@ export type StreamProtocol = "hls" | "flv" | "auto";
 export interface SegmentDecryptPair {
   /** Mouflon protection scheme identifier advertised in the master playlist. */
   psch: string;
-  /** Key identifier used to pick locally stored key material. */
+  /** Key identifier declared in the master playlist. */
   pkey: string;
+  /**
+   * Hex-encoded XOR keystream (at least 16 bytes) for this pkey, obtained and derived by the
+   * plugin itself (e.g. from the Mouflon sync endpoint). Optional: when omitted the recorder
+   * fails with MOULFON_KEY_MISSING instead of consulting a built-in key store.
+   */
+  keystream?: string;
 }
 
 export interface SegmentDecryptSpec {
   /** URL-token decryption supported by the app's HLS playlist rewriter. */
   scheme: "mouflon-v2";
-  /** Pairs in master-playlist declaration order; the app picks the first one with usable keys. */
+  /** Pairs in master-playlist declaration order; the app picks the first one with a keystream. */
   pairs: SegmentDecryptPair[];
 }
 
@@ -104,8 +110,8 @@ export interface StreamQuality {
   headers?: Record<string, string>;
   /**
    * Present when the media playlist is returned without protection query parameters and
-   * the app must pick a pkey and rewrite the playlist for the recorder. The app never sends
-   * this field to the frontend.
+   * the app must rewrite the playlist for the recorder. The plugin supplies the key material
+   * (`keystream`) for the pkey it selects; the app never sends this field to the frontend.
    */
   segmentDecrypt?: SegmentDecryptSpec;
 }

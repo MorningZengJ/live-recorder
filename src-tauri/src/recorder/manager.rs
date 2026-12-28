@@ -3,7 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::ffmpeg::manager::{FfmpegManager, FfmpegTools};
 use crate::library::{generate_thumbnail, Library, Recording};
 use crate::media::MediaServer;
-use crate::mouflon::MouflonStore;
+use crate::mouflon::parse_keystream_hex;
 use crate::plugins::manager::PluginManager;
 use crate::plugins::models::{LoadedPlugin, ResolvedStream, SegmentDecryptPair, StreamQuality};
 use crate::recorder::ffmpeg::build_hls_command;
@@ -105,7 +105,6 @@ pub struct RecorderManager {
     ffmpeg: Arc<FfmpegManager>,
     library: Arc<Library>,
     media: Arc<MediaServer>,
-    mouflon: Arc<MouflonStore>,
     sessions: RwLock<Vec<Arc<SessionShared>>>,
     on_change: RwLock<Option<SimpleCallback>>,
     on_tick: RwLock<Option<TickCallback>>,
@@ -120,7 +119,6 @@ impl RecorderManager {
         ffmpeg: Arc<FfmpegManager>,
         library: Arc<Library>,
         media: Arc<MediaServer>,
-        mouflon: Arc<MouflonStore>,
     ) -> Arc<Self> {
         let _ = fs::create_dir_all(paths.data_dir.join(WORK_DIR_NAME));
         Arc::new(Self {
@@ -130,7 +128,6 @@ impl RecorderManager {
             ffmpeg,
             library,
             media,
-            mouflon,
             sessions: RwLock::new(Vec::new()),
             on_change: RwLock::new(None),
             on_tick: RwLock::new(None),
@@ -247,7 +244,7 @@ impl RecorderManager {
         let stream = self.plugins.resolve_with_plugin(&plugin, url)?;
         let quality = pick_quality(&stream, quality_id, false)?;
         if quality.segment_decrypt.is_some() {
-            prepare_mouflon_pair(&self.mouflon, &quality)?;
+            prepare_mouflon_pair(&quality)?;
         }
         let output_dir = ensure_output_dir(&settings.output_dir)?;
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -781,10 +778,8 @@ fn parse_stderr_reader(stderr: ChildStderr, shared: Arc<SessionShared>) {
     }
 }
 
-fn prepare_mouflon_pair(
-    store: &MouflonStore,
-    quality: &StreamQuality,
-) -> AppResult<Option<SegmentDecryptPair>> {
+/// Pick the first master-declared pair for which the plugin supplied a usable keystream.
+fn prepare_mouflon_pair(quality: &StreamQuality) -> AppResult<Option<SegmentDecryptPair>> {
     let Some(spec) = quality.segment_decrypt.as_ref() else {
         return Ok(None);
     };
@@ -794,23 +789,20 @@ fn prepare_mouflon_pair(
             format!("不支持的分片解密方案 `{}`", spec.scheme),
         ));
     }
-    if let Some(pair) = store.select_pair(&spec.pairs) {
-        return Ok(Some(pair));
+    let usable = spec.pairs.iter().find(|pair| {
+        pair.keystream
+            .as_deref()
+            .map(parse_keystream_hex)
+            .map(|result| result.is_ok())
+            .unwrap_or(false)
+    });
+    match usable {
+        Some(pair) => Ok(Some(pair.clone())),
+        None => Err(AppError::new(
+            "MOULFON_KEY_MISSING",
+            "插件未提供可用的 Mouflon 解密密钥流，无法录制该频道",
+        )),
     }
-    store.ensure_fresh();
-    if let Some(pair) = store.select_pair(&spec.pairs) {
-        return Ok(Some(pair));
-    }
-    let sync_hint = store
-        .status()
-        .last_sync_error
-        .filter(|e| !e.trim().is_empty())
-        .map(|e| format!("（上次同步失败：{e}）"))
-        .unwrap_or_default();
-    Err(AppError::new(
-        "MOULFON_KEY_MISSING",
-        format!("缺少 Mouflon 解密密钥，请在 设置 → 插件 中同步或手动配置密钥{sync_hint}"),
-    ))
 }
 
 fn run_session(
@@ -980,14 +972,9 @@ fn run_session(
         // Mouflon-protected qualities are rewritten to a local playlist before ffmpeg reads it.
         let mut input_worker: Option<MouflonInputWorker> = None;
         let mut input_error: Option<AppError> = None;
-        match prepare_mouflon_pair(&manager.mouflon, &quality) {
+        match prepare_mouflon_pair(&quality) {
             Ok(Some(pair)) => {
-                match MouflonInputWorker::start(
-                    &quality,
-                    &pair,
-                    manager.mouflon.clone(),
-                    manager.media.clone(),
-                ) {
+                match MouflonInputWorker::start(&quality, &pair, manager.media.clone()) {
                     Ok(worker) => input_worker = Some(worker),
                     Err(e) => input_error = Some(e),
                 }

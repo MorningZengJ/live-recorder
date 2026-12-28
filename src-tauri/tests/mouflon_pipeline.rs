@@ -6,7 +6,6 @@ use live_recorder_lib::config::{AppPaths, Settings};
 use live_recorder_lib::ffmpeg::manager::{hidden_command, probe_version, FfmpegManager};
 use live_recorder_lib::library::Library;
 use live_recorder_lib::media::MediaServer;
-use live_recorder_lib::mouflon::MouflonStore;
 use live_recorder_lib::plugins::manager::PluginManager;
 use live_recorder_lib::recorder::finalize::probe_media;
 use live_recorder_lib::recorder::manager::RecorderManager;
@@ -193,7 +192,7 @@ impl MockServer {
     }
 }
 
-fn write_test_plugin(dir: &Path) {
+fn write_test_plugin(dir: &Path, keystream_hex: Option<&str>) {
     fs::create_dir_all(dir.join("dist")).unwrap();
     fs::write(
         dir.join("live-recorder-plugin.json"),
@@ -209,28 +208,34 @@ fn write_test_plugin(dir: &Path) {
         }"#,
     )
     .unwrap();
+    let pair = match keystream_hex {
+        Some(ks) => format!(r#"{{ psch: "v2", pkey: "pkeyTest", keystream: "{ks}" }}"#),
+        None => r#"{ psch: "v2", pkey: "pkeyTest" }"#.to_string(),
+    };
     fs::write(
         dir.join("dist/index.js"),
-        r#"export default {
-            resolve(ctx, input) {
-                return {
+        format!(
+            r#"export default {{
+            resolve(ctx, input) {{
+                return {{
                     title: "Mouflon Live",
                     author: "Test Runner",
                     live: true,
-                    qualities: [{
+                    qualities: [{{
                         id: "source",
                         label: "Source",
                         url: input.url,
                         protocol: "hls",
-                        segmentDecrypt: {
+                        segmentDecrypt: {{
                             scheme: "mouflon-v2",
-                            pairs: [{ psch: "v2", pkey: "pkeyTest" }]
-                        }
-                    }],
+                            pairs: [{pair}]
+                        }}
+                    }}],
                     defaultQualityId: "source"
-                };
-            }
-        };"#,
+                }};
+            }}
+        }};"#
+        ),
     )
     .unwrap();
 }
@@ -240,7 +245,7 @@ fn setup(
     with_key: bool,
     source_dir: PathBuf,
     tmp: &tempfile::TempDir,
-) -> (Arc<RecorderManager>, Arc<Library>, Arc<MouflonStore>) {
+) -> (Arc<RecorderManager>, Arc<Library>) {
     let data_dir = tmp.path().join(if with_key {
         "appdata-key"
     } else {
@@ -268,20 +273,14 @@ fn setup(
     let media = MediaServer::start(library.clone()).expect("media server");
     let plugins = PluginManager::new(paths.clone(), false).expect("plugin manager");
     let plugin_source = tmp.path().join("test-plugin");
-    write_test_plugin(&plugin_source);
+    let keystream_hex = with_key.then(|| hex::encode(Sha256::digest(b"test-pdkey-123")));
+    write_test_plugin(&plugin_source, keystream_hex.as_deref());
     let staged = plugins
         .inspect_local_folder(&plugin_source)
         .expect("stage plugin");
     plugins
         .activate_staged(&staged.staging_id, staged.network_permissions.clone())
         .expect("activate plugin");
-    let mouflon = Arc::new(MouflonStore::new(paths.mouflon_keys_path.clone()));
-    mouflon.set_sync_config("", None, false).unwrap();
-    if with_key {
-        mouflon
-            .add_key("pkeyTest", Some("test-pdkey-123"), None)
-            .unwrap();
-    }
     let _ = source_dir;
     let recorder = RecorderManager::new(
         paths,
@@ -290,9 +289,8 @@ fn setup(
         ffmpeg_manager,
         library.clone(),
         media,
-        mouflon.clone(),
     );
-    (recorder, library, mouflon)
+    (recorder, library)
 }
 
 #[test]
@@ -314,7 +312,7 @@ fn records_and_finalizes_mouflon_playlist() {
     let server = MockServer::start(source_dir.clone());
     let keystream = Sha256::digest(b"test-pdkey-123").to_vec();
     server.set_playlist(build_mouflon_playlist(&source_dir, server.port, &keystream));
-    let (recorder, library, _mouflon) = setup(&ffmpeg, true, source_dir, &tmp);
+    let (recorder, library) = setup(&ffmpeg, true, source_dir, &tmp);
 
     let started = recorder
         .start_recording(&server.stream_url(), "dev.test.mouflon", Some("source"))
@@ -374,7 +372,7 @@ fn rejects_start_when_mouflon_key_is_missing() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let server = MockServer::start(tmp.path().to_path_buf());
-    let (recorder, _library, _store) = setup(&ffmpeg, false, tmp.path().to_path_buf(), &tmp);
+    let (recorder, _library) = setup(&ffmpeg, false, tmp.path().to_path_buf(), &tmp);
     let err = recorder
         .start_recording(&server.stream_url(), "dev.test.mouflon", Some("source"))
         .unwrap_err();

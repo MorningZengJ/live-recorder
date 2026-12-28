@@ -11,7 +11,6 @@ export interface Settings {
   autoReconnect: boolean;
   closeToTray: boolean;
   autostart: boolean;
-  startMinimized: boolean;
   notifications: boolean;
   preventSleep: boolean;
   ffmpegCustomPath: string | null;
@@ -228,24 +227,6 @@ export interface FollowMutationResult {
   follow: FollowItem;
   created: boolean;
   warning?: string | null;
-}
-
-export interface MouflonStatus {
-  syncUrl: string;
-  syncEnabled: boolean;
-  hasSyncToken: boolean;
-  keyCount: number;
-  autoSyncedAt?: string | null;
-  manualUpdatedAt?: string | null;
-  lastSyncError?: string | null;
-}
-
-export interface MouflonKeyView {
-  pkey: string;
-  hasPdkey: boolean;
-  hasKeystream: boolean;
-  source: string;
-  updatedAt?: string | null;
 }
 
 export interface Recording {

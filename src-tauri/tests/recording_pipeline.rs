@@ -225,9 +225,6 @@ fn records_live_hls_and_saves_mp4() {
         ffmpeg_manager,
         library.clone(),
         media,
-        Arc::new(live_recorder_lib::mouflon::MouflonStore::new(
-            paths.mouflon_keys_path.clone(),
-        )),
     );
 
     let started = recorder
