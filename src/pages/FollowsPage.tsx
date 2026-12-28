@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import {
   Clock3,
   Heart,
-  ImageOff,
   Puzzle,
   Radio,
   RefreshCw,
@@ -146,6 +145,38 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
       );
     });
   }, [follows, statusFilter, pluginFilter, query]);
+
+  const pluginOrder = useMemo(() => {
+    const order = new Map<string, number>();
+    pluginOptions.forEach((opt, index) => order.set(opt.id, index));
+    return order;
+  }, [pluginOptions]);
+
+  const groups = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; name: string; plugin?: LoadedPluginView; items: FollowItem[] }
+    >();
+    for (const follow of filtered) {
+      const id = pluginKeyOf(follow);
+      const existing = map.get(id);
+      if (existing) {
+        existing.items.push(follow);
+        continue;
+      }
+      const plugin = follow.pluginId ? plugins.find((p) => p.id === follow.pluginId) : undefined;
+      map.set(id, { id, name: pluginNameOf(follow, plugins, t), plugin, items: [follow] });
+    }
+    return [...map.values()].sort((a, b) => {
+      const aUnknown = a.id === UNKNOWN_PLUGIN_KEY;
+      const bUnknown = b.id === UNKNOWN_PLUGIN_KEY;
+      if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
+      return (
+        (pluginOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+        (pluginOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
+    });
+  }, [filtered, plugins, t, pluginOrder]);
 
   const filtersActive = statusFilter !== "all" || pluginFilter !== "all" || query.trim() !== "";
 
@@ -367,24 +398,54 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
               />
             </div>
           ) : (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {filtered.map((follow) => (
-                <FollowCard
-                  key={follow.id}
-                  follow={follow}
-                  plugins={plugins}
-                  refreshing={refreshingId === follow.id}
-                  starting={startingId === follow.id}
-                  recordBusy={startingId !== null}
-                  intervalBusy={intervalBusyId === follow.id}
-                  autoBusy={autoBusyId === follow.id}
-                  onRefresh={refreshFollow}
-                  onSetInterval={setIntervalFor}
-                  onSetAutoRecord={setAutoRecordFor}
-                  onRemove={setRemoveTarget}
-                  onRecord={startRecording}
-                  notify={notify}
-                />
+            <div className="mt-4 flex flex-col gap-5">
+              {groups.map((group) => (
+                <section key={group.id}>
+                  <div className="mb-2 flex items-center gap-2 px-0.5">
+                    {group.plugin?.iconDataUrl ? (
+                      <img
+                        src={group.plugin.iconDataUrl}
+                        alt=""
+                        className="h-4 w-4 shrink-0 rounded-sm object-cover"
+                      />
+                    ) : (
+                      <Puzzle size={13} className="shrink-0 text-paper/45" />
+                    )}
+                    <h2
+                      className="truncate font-display text-[13px] font-semibold text-paper/85"
+                      title={group.plugin?.id ?? group.id}
+                    >
+                      {group.name}
+                    </h2>
+                    <span className="shrink-0 rounded-full border border-white/[0.07] bg-white/[0.035] px-2 py-px font-mono text-[10px] text-paper/50">
+                      {group.items.length}
+                    </span>
+                    {group.plugin && !group.plugin.enabled && (
+                      <span className="shrink-0 text-[10.5px] text-warn-400/85">
+                        {t("common:disabled")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {group.items.map((follow) => (
+                      <FollowCard
+                        key={follow.id}
+                        follow={follow}
+                        refreshing={refreshingId === follow.id}
+                        starting={startingId === follow.id}
+                        recordBusy={startingId !== null}
+                        intervalBusy={intervalBusyId === follow.id}
+                        autoBusy={autoBusyId === follow.id}
+                        onRefresh={refreshFollow}
+                        onSetInterval={setIntervalFor}
+                        onSetAutoRecord={setAutoRecordFor}
+                        onRemove={setRemoveTarget}
+                        onRecord={startRecording}
+                        notify={notify}
+                      />
+                    ))}
+                  </div>
+                </section>
               ))}
             </div>
           )}
@@ -407,7 +468,6 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
 
 function FollowCard({
   follow,
-  plugins,
   refreshing,
   starting,
   recordBusy,
@@ -421,7 +481,6 @@ function FollowCard({
   notify,
 }: {
   follow: FollowItem;
-  plugins: LoadedPluginView[];
   refreshing: boolean;
   starting: boolean;
   recordBusy: boolean;
@@ -442,10 +501,6 @@ function FollowCard({
   const [customMinutes, setCustomMinutes] = useState(() =>
     String(Math.max(1, Math.round((follow.refreshIntervalSeconds > 0 ? follow.refreshIntervalSeconds : 1800) / 60))),
   );
-  const loadedPlugin = follow.pluginId
-    ? plugins.find((p) => p.id === follow.pluginId)
-    : undefined;
-  const pluginLabel = loadedPlugin?.name || follow.pluginName || t("plugin.unknown");
 
   useEffect(() => {
     setCoverFailed(false);
@@ -456,11 +511,11 @@ function FollowCard({
     setCustomOpen(!INTERVAL_PRESETS.some((p) => p.value === follow.refreshIntervalSeconds));
   }, [follow.refreshIntervalSeconds]);
 
-  const coverSrc =
-    follow.coverUrl && !coverFailed
-      ? follow.coverUrl
-      : follow.avatarUrl && !avatarFailed
-        ? follow.avatarUrl
+  const avatarSrc =
+    follow.avatarUrl && !avatarFailed
+      ? follow.avatarUrl
+      : follow.coverUrl && !coverFailed
+        ? follow.coverUrl
         : null;
 
   const applyCustom = () => {
@@ -473,130 +528,71 @@ function FollowCard({
   };
 
   const selectValue = customOpen || !isPreset ? "custom" : String(follow.refreshIntervalSeconds);
+  const autoRecordHint =
+    follow.refreshIntervalSeconds <= 0 && !follow.autoRecord
+      ? t("card.autoRecordNeedsInterval")
+      : t("card.autoRecordHint");
 
   return (
-    <article className="panel group flex flex-col overflow-hidden transition-colors hover:border-white/[0.13]">
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-ink-800">
-        {coverSrc ? (
+    <article className="panel group flex gap-3 p-3 transition-colors hover:border-white/[0.13]">
+      <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-ink-800">
+        {avatarSrc ? (
           <img
-            src={coverSrc}
+            src={avatarSrc}
             alt=""
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+            className="h-full w-full object-cover"
             onError={() => {
-              if (follow.coverUrl && !coverFailed) setCoverFailed(true);
-              else setAvatarFailed(true);
+              if (follow.avatarUrl && !avatarFailed) setAvatarFailed(true);
+              else setCoverFailed(true);
             }}
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[radial-gradient(ellipse_at_center,rgba(255,75,62,0.08),transparent_65%)] text-paper/25">
-            {follow.status === "live" ? <Radio size={30} /> : <UserRound size={30} />}
-            <span className="max-w-[80%] truncate font-mono text-[10px] uppercase tracking-widest text-paper/25">
-              {pluginLabel}
-            </span>
+          <div className="flex h-full w-full items-center justify-center text-paper/30">
+            {follow.status === "live" ? <Radio size={16} /> : <UserRound size={16} />}
           </div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
-        <div className="absolute left-2.5 top-2.5">
-          <StatusBadge follow={follow} />
-        </div>
-        {!coverSrc && (
-          <div className="absolute right-2.5 top-2.5 rounded-lg bg-black/45 p-1.5 text-white/50 backdrop-blur">
-            <ImageOff size={13} />
-          </div>
+        {follow.status === "live" && (
+          <span className="absolute bottom-0.5 right-0.5 h-2 w-2 rounded-full border border-ink-850 bg-rec-500" />
         )}
       </div>
 
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3
-              className="truncate font-display text-[15px] font-semibold text-paper"
-              title={follow.title}
-            >
-              {follow.title || t("card.untitled")}
-            </h3>
-            <div className="mt-0.5 truncate text-[11.5px] text-muted">
-              {follow.author || t("common:unknown.author")}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <span
-                title={follow.pluginId ? t("card.pluginId", { id: follow.pluginId }) : t("card.pluginMissing")}
-                className={cx(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium",
-                  loadedPlugin
-                    ? "border-violet-400/20 bg-violet-400/[0.08] text-violet-400"
-                    : "border-white/[0.08] bg-white/[0.035] text-paper/50",
-                )}
-              >
-                {loadedPlugin?.iconDataUrl ? (
-                  <img
-                    src={loadedPlugin.iconDataUrl}
-                    alt=""
-                    className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover"
-                  />
-                ) : (
-                  <Puzzle size={11} className="shrink-0" />
-                )}
-                <span className="truncate">{pluginLabel}</span>
-                {loadedPlugin && !loadedPlugin.enabled && (
-                  <span className="shrink-0 text-warn-400/85">{t("common:disabled")}</span>
-                )}
-              </span>
-            </div>
-          </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <h3
+            className="truncate font-display text-[13px] font-semibold text-paper"
+            title={follow.title}
+          >
+            {follow.title || t("card.untitled")}
+          </h3>
+          <StatusBadge follow={follow} />
         </div>
-        <div
-          className="selectable mt-2 truncate font-mono text-[10.5px] text-muted/70"
-          title={follow.url}
-        >
-          {follow.url}
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
+          <span className="max-w-[45%] shrink-0 truncate">
+            {follow.author || t("common:unknown.author")}
+          </span>
+          <span className="shrink-0 text-paper/20">·</span>
+          <span
+            className="selectable min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted/70"
+            title={follow.url}
+          >
+            {follow.url}
+          </span>
         </div>
         {follow.lastError && follow.status !== "live" && (
-          <div className="mt-1 line-clamp-1 text-[10.5px] text-warn-400/80" title={follow.lastError}>
+          <div className="mt-0.5 line-clamp-1 text-[10.5px] text-warn-400/80" title={follow.lastError}>
             {follow.lastError}
           </div>
         )}
 
-        <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 p-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11.5px] font-medium text-paper/85">
-                {t("card.autoRecord")}
-              </div>
-              <div className="mt-0.5 text-[10.5px] leading-snug text-muted">
-                {follow.refreshIntervalSeconds <= 0 && !follow.autoRecord
-                  ? t("card.autoRecordNeedsInterval")
-                  : t("card.autoRecordHint")}
-              </div>
-            </div>
-            <Toggle
-              checked={follow.autoRecord}
-              disabled={intervalBusy || autoBusy || (!follow.autoRecord && follow.refreshIntervalSeconds <= 0)}
-              onChange={(next) => onSetAutoRecord(follow, next)}
-              label={t("card.autoRecordAria", { title: follow.title })}
-            />
-          </div>
-          {follow.autoRecord && follow.autoRecordSuppressed && (
-            <div className="mt-2 rounded-lg border border-warn-400/20 bg-warn-400/[0.06] px-2.5 py-1.5 text-[10.5px] leading-snug text-warn-400">
-              {t("card.autoRecordSuppressed")}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
-              <Clock3 size={12} />
-              {formatInterval(follow.refreshIntervalSeconds, t)}
+        <div className="mt-2 flex flex-col gap-1.5 border-t border-white/[0.055] pt-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="inline-flex shrink-0 items-center text-muted"
+              title={formatInterval(follow.refreshIntervalSeconds, t)}
+            >
+              <Clock3 size={11} />
             </span>
-            <span className="text-[10.5px] text-muted/70">
-              {follow.lastCheckedAt
-                ? t("card.lastChecked", { time: formatRelative(follow.lastCheckedAt) })
-                : t("card.neverChecked")}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
             <select
               value={selectValue}
               disabled={intervalBusy}
@@ -614,7 +610,7 @@ function FollowCard({
                 setCustomOpen(false);
                 onSetInterval(follow, Number(value));
               }}
-              className="input-base h-8 min-w-0 flex-1 py-0 text-[11.5px]"
+              className="input-base h-7 min-w-0 flex-1 py-0 text-[11px]"
               aria-label={t("interval.intervalAria")}
             >
               {INTERVAL_PRESETS.map((preset) => (
@@ -636,25 +632,50 @@ function FollowCard({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !intervalBusy) applyCustom();
                   }}
-                  className="input-base h-8 w-[76px] py-0 font-mono text-[11.5px]"
+                  className="input-base h-7 w-[64px] py-0 font-mono text-[11px]"
                   aria-label={t("interval.customMinutesAria")}
                 />
-                <span className="text-[11px] text-muted">{t("interval.minutesUnit")}</span>
+                <span className="text-[10.5px] text-muted">{t("interval.minutesUnit")}</span>
                 <Button
                   size="sm"
                   variant="secondary"
                   loading={intervalBusy}
                   onClick={applyCustom}
-                  className="h-8"
+                  className="h-7"
                 >
                   {t("common:actions.apply")}
                 </Button>
               </>
             )}
+            <span className="ml-auto shrink-0 text-[10px] text-muted/70">
+              {follow.lastCheckedAt
+                ? t("card.lastChecked", { time: formatRelative(follow.lastCheckedAt) })
+                : t("card.neverChecked")}
+            </span>
           </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-paper/80">{t("card.autoRecord")}</div>
+              <div className="truncate text-[10px] text-muted" title={autoRecordHint}>
+                {autoRecordHint}
+              </div>
+            </div>
+            <Toggle
+              checked={follow.autoRecord}
+              disabled={intervalBusy || autoBusy || (!follow.autoRecord && follow.refreshIntervalSeconds <= 0)}
+              onChange={(next) => onSetAutoRecord(follow, next)}
+              label={t("card.autoRecordAria", { title: follow.title })}
+            />
+          </div>
+          {follow.autoRecord && follow.autoRecordSuppressed && (
+            <div className="rounded-md border border-warn-400/20 bg-warn-400/[0.06] px-2 py-1 text-[10px] leading-snug text-warn-400">
+              {t("card.autoRecordSuppressed")}
+            </div>
+          )}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/[0.055] pt-2.5">
+        <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.055] pt-2">
           <Button
             size="sm"
             variant="ghost"
