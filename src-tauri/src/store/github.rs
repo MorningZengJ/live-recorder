@@ -1106,7 +1106,10 @@ impl StoreService {
     /// Resolves plugin icons for store listings from the repository manifest on the default
     /// branch. Results are cached (including repositories without an icon) and fetched with
     /// bounded concurrency; per-repository failures are ignored.
-    pub fn icons_for(&self, repos: &[String]) -> HashMap<String, String> {
+    ///
+    /// When `force` is true, cached entries are ignored and every requested repository is
+    /// re-fetched; the fresh results still overwrite the cache (including negative entries).
+    pub fn icons_for(&self, repos: &[String], force: bool) -> HashMap<String, String> {
         let now = util::now_ms();
         let mut unique: Vec<String> = Vec::new();
         for raw in repos {
@@ -1121,6 +1124,10 @@ impl StoreService {
         let mut icons = HashMap::new();
         let mut missing = Vec::new();
         for repo in &unique {
+            if force {
+                missing.push(repo.clone());
+                continue;
+            }
             match self.icons.lookup_fresh(repo, now) {
                 Some(Some(data_url)) => {
                     icons.insert(repo.clone(), data_url);
@@ -2194,7 +2201,7 @@ mod tests {
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
         let service = StoreService::with_api(&server.base_url(), None);
-        let icons = service.icons_for(&["acme/demo".into(), "not a repo".into()]);
+        let icons = service.icons_for(&["acme/demo".into(), "not a repo".into()], false);
         let expected = format!(
             "data:image/png;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&png)
@@ -2209,7 +2216,7 @@ mod tests {
             .all(|r| !r.headers.contains_key("authorization")));
 
         // The positive result is cached: no more requests.
-        let again = service.icons_for(&["acme/demo".into()]);
+        let again = service.icons_for(&["acme/demo".into()], false);
         assert_eq!(again.len(), 1);
         assert_eq!(server.requests().len(), 2);
     }
@@ -2253,14 +2260,16 @@ mod tests {
             "data:image/svg+xml;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&svg)
         );
-        let private = service.icons_for(&["acme/private".into()]);
+        let private = service.icons_for(&["acme/private".into()], false);
         assert_eq!(private.get("acme/private"), Some(&expected));
-        assert!(service.icons_for(&["acme/none".into()]).is_empty());
-        assert!(service.icons_for(&["acme/bad".into()]).is_empty());
+        assert!(service.icons_for(&["acme/none".into()], false).is_empty());
+        assert!(service.icons_for(&["acme/bad".into()], false).is_empty());
 
         // Missing and invalid icons are cached too: no further HTTP requests.
-        let cached =
-            service.icons_for(&["acme/none".into(), "acme/bad".into(), "acme/private".into()]);
+        let cached = service.icons_for(
+            &["acme/none".into(), "acme/bad".into(), "acme/private".into()],
+            false,
+        );
         assert_eq!(cached.len(), 1);
         let reqs = server.requests();
         assert_eq!(reqs.len(), 4);
@@ -2270,6 +2279,52 @@ mod tests {
         assert!(reqs.iter().all(|r| {
             r.headers.get("accept").map(String::as_str) == Some("application/vnd.github.raw+json")
         }));
+    }
+
+    #[test]
+    fn icons_for_force_bypasses_and_overwrites_cached_entries() {
+        use base64::Engine as _;
+        let png = vec![137u8, 80, 78, 71];
+        let png_for_handler = png.clone();
+        let manifest_with_icon = json!({ "icon": "icon.png" }).to_string();
+        let manifest_without_icon = json!({ "name": "demo" }).to_string();
+        let calls = AtomicUsize::new(0);
+        let server = MockServer::start(3, move |_port, req| match req.path.as_str() {
+            "/acme/demo/HEAD/live-recorder-plugin.json" => {
+                // First lookup: no icon declared (cached as missing).
+                // Forced lookup: the plugin has since added/changed its icon.
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    MockResponse::json(200, manifest_without_icon.clone())
+                } else {
+                    MockResponse::json(200, manifest_with_icon.clone())
+                }
+            }
+            "/acme/demo/HEAD/icon.png" => MockResponse::bytes(200, &png_for_handler),
+            _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+
+        // First lookup caches the "no icon" result.
+        assert!(service.icons_for(&["acme/demo".into()], false).is_empty());
+        assert_eq!(server.requests().len(), 1);
+
+        // Non-forced lookup reuses the negative cache without any request.
+        assert!(service.icons_for(&["acme/demo".into()], false).is_empty());
+        assert_eq!(server.requests().len(), 1);
+
+        // Forced lookup ignores the cache, sees the new icon, and overwrites the negative entry.
+        let expected = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png)
+        );
+        let forced = service.icons_for(&["acme/demo".into()], true);
+        assert_eq!(forced.get("acme/demo"), Some(&expected));
+        assert_eq!(server.requests().len(), 3);
+
+        // Later non-forced lookups hit the refreshed positive cache.
+        let cached = service.icons_for(&["acme/demo".into()], false);
+        assert_eq!(cached.get("acme/demo"), Some(&expected));
+        assert_eq!(server.requests().len(), 3);
     }
 
     #[test]

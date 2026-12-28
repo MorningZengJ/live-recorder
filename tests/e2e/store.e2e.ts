@@ -94,6 +94,10 @@ test("插件商店：显示插件图标、自动更新状态与 Markdown 更新�
   await expect(cardIcon).toBeVisible();
   await expect(page.locator(`img[src="${AVATAR}"]`)).toHaveCount(0);
 
+  // Refreshing the store search forces icons to be re-fetched (discarding cached icons).
+  const iconCalls = await page.evaluate(() => (window as any).__E2E_STATE__.storeIconCalls);
+  expect(iconCalls.some((call: any) => call.force === true && call.repos.includes("acme/demo"))).toBe(true);
+
   // Update state is hydrated from the backend snapshot without clicking "Check for updates".
   await expect(page.getByText("Update v1.2.0 available")).toBeVisible();
   const calls = await page.evaluate(() => (window as any).__E2E_STATE__.storeCheckUpdateCalls);

@@ -846,9 +846,10 @@ pub async fn store_check_updates(
 pub async fn store_icons(
     state: State<'_, Arc<AppState>>,
     repos: Vec<String>,
+    force: Option<bool>,
 ) -> AppResult<HashMap<String, String>> {
     let state = state.inner().clone();
-    run_blocking(move || Ok(state.store.icons_for(&repos))).await
+    run_blocking(move || Ok(state.store.icons_for(&repos, force.unwrap_or(false)))).await
 }
 
 #[tauri::command]

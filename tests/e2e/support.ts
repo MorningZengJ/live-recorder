@@ -313,7 +313,7 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         exportRequests: [] as any[],
         cancelledJobs: [] as string[],
         storeSearchCalls: [] as any[],
-        storeIconCalls: [] as string[][],
+        storeIconCalls: [] as Array<{ repos: string[]; force: boolean }>,
         storeCheckUpdateCalls: [] as boolean[],
         openedUrls: [] as string[],
       };
@@ -472,7 +472,7 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
                   };
             case "store_icons": {
               const repos = Array.isArray(args.repos) ? args.repos.map(String) : [];
-              state.storeIconCalls.push(repos);
+              state.storeIconCalls.push({ repos, force: Boolean(args.force) });
               const icons: Record<string, string> = clone(store?.icons ?? {});
               const found: Record<string, string> = {};
               for (const repo of repos) {

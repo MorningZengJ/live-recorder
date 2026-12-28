@@ -737,6 +737,7 @@ function StoreTab({
   const [lastInspectRepo, setLastInspectRepo] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, StoreUpdate>>({});
   const [icons, setIcons] = useState<Record<string, string>>({});
+  const [iconRefreshToken, setIconRefreshToken] = useState(0);
   const [notesTarget, setNotesTarget] = useState<{ item: StoreListing; update: StoreUpdate } | null>(null);
   const [checking, setChecking] = useState(false);
   const [token, setToken] = useState("");
@@ -747,6 +748,7 @@ function StoreTab({
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
   const requestSeq = useRef(0);
   const requestedIcons = useRef<Set<string>>(new Set());
+  const lastIconRefreshToken = useRef(0);
 
   const openTokenConfig = () => {
     setTokenOpen(true);
@@ -822,20 +824,31 @@ function StoreTab({
   }, [applyUpdates, installedKey]);
 
   useEffect(() => {
-    const missing = visibleRepos.filter(
-      (repo) => !(repo in icons) && !requestedIcons.current.has(repo),
-    );
-    if (missing.length === 0) return;
-    for (const repo of missing) requestedIcons.current.add(repo);
+    const force = iconRefreshToken !== lastIconRefreshToken.current;
+    lastIconRefreshToken.current = iconRefreshToken;
+    const targets = force
+      ? visibleRepos
+      : visibleRepos.filter(
+          (repo) => !(repo in icons) && !requestedIcons.current.has(repo),
+        );
+    if (targets.length === 0) return;
+    for (const repo of targets) requestedIcons.current.add(repo);
     api
-      .storeIcons(missing)
+      .storeIcons(targets, force)
       .then((result) => {
-        setIcons((prev) => ({ ...prev, ...result }));
+        setIcons((prev) => {
+          if (!force) return { ...prev, ...result };
+          // A forced refresh discards cached icons for the requested repositories before
+          // merging fresh results so replaced or removed icons are reflected.
+          const next = { ...prev };
+          for (const repo of targets) delete next[repo];
+          return { ...next, ...result };
+        });
       })
       .catch(() => {
-        for (const repo of missing) requestedIcons.current.delete(repo);
+        for (const repo of targets) requestedIcons.current.delete(repo);
       });
-  }, [visibleRepos, icons]);
+  }, [visibleRepos, icons, iconRefreshToken]);
 
   const load = useCallback(
     async (q: string, nextPage: number, options?: { force?: boolean }) => {
@@ -857,7 +870,10 @@ function StoreTab({
         setLoading(false);
         try {
           const fresh = await api.storeSearch(q, nextPage, force);
-          if (seq === requestSeq.current) applyResult(fresh);
+          if (seq === requestSeq.current) {
+            applyResult(fresh);
+            setIconRefreshToken((token) => token + 1);
+          }
         } catch {
           // Keep showing cached data without surfacing background refresh errors.
         }
@@ -870,6 +886,7 @@ function StoreTab({
         const result = await api.storeSearch(q, nextPage, force);
         if (seq !== requestSeq.current) return;
         applyResult(result);
+        setIconRefreshToken((token) => token + 1);
       } catch (e) {
         if (seq !== requestSeq.current) return;
         setError(normalizeError(e));
@@ -931,6 +948,7 @@ function StoreTab({
     try {
       const result = await api.storeCheckUpdates(true);
       applyUpdates(result);
+      setIconRefreshToken((token) => token + 1);
       const count = result.filter((u) => u.updateAvailable).length;
       const failures = result.filter((u) => u.error);
       if (count > 0) notify("success", t("toasts.updatesAvailable", { count }));
