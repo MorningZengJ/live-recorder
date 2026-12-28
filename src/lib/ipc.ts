@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import i18n from "../i18n";
 import type {
   AppErrorShape,
   Bootstrap,
@@ -8,6 +9,7 @@ import type {
   FfmpegUpdateInfo,
   FollowItem,
   FollowMutationResult,
+  LanguageView,
   LoadedPluginView,
   MediaInfo,
   PluginReloadResult,
@@ -45,7 +47,7 @@ export function normalizeError(error: unknown): AppErrorShape {
     }
     return { code: "ERROR", message: error };
   }
-  return { code: "ERROR", message: "发生未知错误" };
+  return { code: "ERROR", message: i18n.t("common:unknown.error") };
 }
 
 export const api = {
@@ -78,6 +80,7 @@ export const api = {
   quitApp: () => invoke<void>("quit_app"),
 
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  setLanguage: (language: string) => invoke<LanguageView>("set_language", { language }),
   pickOutputDir: () => invoke<string | null>("pick_output_dir"),
 
   pickPluginZip: () => invoke<StagedPluginInfo | null>("pick_plugin_zip"),

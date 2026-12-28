@@ -1,0 +1,142 @@
+{
+  "page": {
+    "eyebrow": "Preferences",
+    "title": "Settings",
+    "description": {
+      "general": "Recording engine, background behavior, and general options. Save with the button in the top-right after making changes.",
+      "plugins": "Install, update, and manage resolver plugins. Plugin changes hot-reload automatically — no restart required."
+    },
+    "unsavedChanges": "You have unsaved settings changes"
+  },
+  "tabs": {
+    "general": "General",
+    "plugins": "Plugins",
+    "unsaved": "Unsaved changes"
+  },
+  "language": {
+    "title": "Interface language",
+    "description": "Choose the language used by the app. Changes apply immediately.",
+    "label": "Display language",
+    "current": "Current effective language: {{language}}",
+    "options": {
+      "system": "System default",
+      "en": "English",
+      "zhCN": "简体中文"
+    }
+  },
+  "recording": {
+    "title": "Recording",
+    "description": "Output location, file naming, and recording behavior.",
+    "outputDir": {
+      "label": "Output directory",
+      "hint": "Finished recordings are saved here. Active tasks keep the directory that was in effect when they started."
+    },
+    "filenameTemplate": {
+      "label": "Filename template",
+      "hint": "Available variables: {date} {time} {datetime} {title} {author} {quality} {plugin}"
+    },
+    "maxConcurrent": {
+      "label": "Maximum concurrent recordings",
+      "option_one": "{{count}} task",
+      "option_other": "{{count}} tasks"
+    },
+    "segmentSeconds": {
+      "label": "Segment length",
+      "option_one": "{{count}} second",
+      "option_other": "{{count}} seconds"
+    },
+    "autoReconnect": {
+      "title": "Automatically reconnect after disconnection",
+      "description": "When the stream drops, resolve the URL again using the current plugin snapshot, reconnect up to 3 times, and keep writing to the same recording."
+    }
+  },
+  "proxy": {
+    "title": "Network proxy",
+    "description": "HTTP proxy used for plugin resolution, the plugin store, ffmpeg downloads, and recording stream requests.",
+    "label": "Proxy address (optional)",
+    "hint": "Enter an HTTP proxy URL (for example http://127.0.0.1:7897). Leave blank to connect directly or use the system proxy; applies only to new resolutions and recordings after saving."
+  },
+  "background": {
+    "title": "Background and notifications",
+    "description": "Behavior after closing the window and system integration.",
+    "closeToTray": {
+      "title": "Minimize to tray when closing the window",
+      "description": "Recording, preview, and plugin hot-reload keep running in the background. When tasks are active, quitting from the tray stops and saves them first."
+    },
+    "autostart": {
+      "title": "Launch at startup",
+      "description": "Start Live Recorder automatically after signing in to Windows (minimized to the tray)."
+    },
+    "notifications": {
+      "title": "Notify when recordings finish or are interrupted",
+      "description": "Show a system notification with the result; click it to return to the app."
+    },
+    "preventSleep": {
+      "title": "Prevent system sleep while recording",
+      "description": "Block sleep while recordings are active so the live source is not interrupted."
+    }
+  },
+  "ffmpeg": {
+    "title": "Recording engine · ffmpeg",
+    "description": "ffmpeg is not bundled with the app. Detect a system installation or download a version managed by the app.",
+    "available": "ffmpeg available",
+    "missing": "ffmpeg not found",
+    "versionLine": "Version <mono>{{version}}</mono>",
+    "managedVersion": " · Managed version {{version}}",
+    "missingHint": "Download or specify an ffmpeg path before recording",
+    "redetect": "Detect again",
+    "checkUpdate": "Check for updates",
+    "updateAvailable": "ffmpeg {{tag}} is available to install",
+    "latestInstalled": "ffmpeg {{tag}} is installed",
+    "downloadInstall": "Download and install",
+    "latestBadge": "Latest",
+    "sourceNote": "Source: GyanD/codexffmpeg essentials build. Downloads are verified with SHA-256 and installed side-by-side by version; running recordings continue on the old version.",
+    "download": {
+      "starting": "Preparing download…",
+      "done": "Installation complete",
+      "error": "Download failed",
+      "downloading": "Downloading ffmpeg…",
+      "sizeNote": "The download is about 100+ MB; keep your network connection active."
+    },
+    "customPath": {
+      "label": "Custom ffmpeg path",
+      "hint": "Enter the ffmpeg executable or its directory (ffprobe must exist in the same directory). Leave blank to restore automatic detection."
+    },
+    "managedTitle": "App-downloaded versions",
+    "inUse": "In use",
+    "useVersion": "Use this version",
+    "currentEngine": "Current engine",
+    "source": {
+      "managed": "App download",
+      "custom": "Custom path",
+      "system": "System install",
+      "notDetected": "Not detected"
+    }
+  },
+  "about": {
+    "title": "About",
+    "description": "Version, data directory, and plugin protocol.",
+    "appVersion": "App version",
+    "dataDir": "Data directory",
+    "pluginApi": "Plugin API",
+    "storeTopic": "Store topic",
+    "ffmpeg": "ffmpeg",
+    "mediaServer": "Local media server",
+    "notInstalled": "Not installed",
+    "disclaimer": "Live Recorder contains no site-specific resolution logic and does not bypass DRM or paywalls. Recording availability depends on third-party plugins and the live source. ffmpeg is provided by GyanD/codexffmpeg under its respective licenses."
+  },
+  "toasts": {
+    "saved": "Settings saved",
+    "redetected": "ffmpeg detection refreshed",
+    "customFfmpegApplied": "Custom ffmpeg is now in use",
+    "customPathUnrecognized": "Path not recognized; reverted to other detection results",
+    "customPathCleared": "Custom path cleared",
+    "updateAvailable": "ffmpeg {{tag}} is available",
+    "upToDate": "The latest ffmpeg is already installed",
+    "ffmpegInstalled": "ffmpeg installed and switched; new recordings will use the new version",
+    "switchedVersion": "Switched to ffmpeg {{version}}"
+  },
+  "errors": {
+    "saveFailed": "Could not save settings"
+  }
+}

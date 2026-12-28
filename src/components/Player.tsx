@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Hls from "hls.js";
 import {
   AlertTriangle,
@@ -27,6 +28,7 @@ interface PlayerError {
 }
 
 export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenSystem, className }: VideoPlayerProps) {
+  const { t } = useTranslation(["watch", "common"]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const retryTimerRef = useRef<number | null>(null);
@@ -112,9 +114,8 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
           window.setTimeout(() => {
             if (disposed) return;
             setError({
-              title: "无法在应用内预览",
-              message:
-                "当前直播流的编码不受内建播放器支持（例如部分 HEVC / AV1 流）。录制仍在后台继续，停止后可下载或使用系统播放器打开成片。",
+              title: t("player.errors.previewUnsupported.title"),
+              message: t("player.errors.previewUnsupported.message"),
             });
           }, 1200);
           return;
@@ -131,17 +132,18 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
           } else {
             setWaiting(false);
             setError({
-              title: "直播预览连接中断",
-              message:
-                "播放器暂时无法获取预览分片。录制不受影响，仍在后台继续；可以点击重试重新连接预览。",
+              title: t("player.errors.previewNetwork.title"),
+              message: t("player.errors.previewNetwork.message"),
             });
           }
           return;
         }
         setWaiting(false);
         setError({
-          title: "直播预览启动失败",
-          message: data.details ? `播放器错误：${String(data.details)}` : "播放器无法加载直播预览。录制不受影响。",
+          title: t("player.errors.previewStart.title"),
+          message: data.details
+            ? t("player.errors.previewStart.withDetails", { details: String(data.details) })
+            : t("player.errors.previewStart.message"),
         });
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
@@ -150,8 +152,8 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
       tryPlay();
     } else {
       setError({
-        title: "无法在应用内预览",
-        message: "当前系统 WebView 不支持 HLS 直播预览，录制仍会正常进行。",
+        title: t("player.errors.hlsUnsupported.title"),
+        message: t("player.errors.hlsUnsupported.message"),
       });
     }
 
@@ -189,9 +191,8 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
     const onError = () => {
       if (kind === "vod") {
         setError({
-          title: "无法在应用内播放该文件",
-          message:
-            "这个文件可能使用了 WebView 不支持的容器或编码（例如 MKV 或 HEVC）。可以使用系统播放器打开。",
+          title: t("player.errors.vod.title"),
+          message: t("player.errors.vod.message"),
         });
       }
     };
@@ -277,7 +278,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
             </span>
             {atLiveEdge && !waiting && (
               <span className="hidden rounded-full bg-black/45 px-2.5 py-1 text-[11px] text-paper/70 backdrop-blur sm:inline">
-                正在直播边缘
+                {t("player.liveEdge")}
               </span>
             )}
           </div>
@@ -288,7 +289,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
               className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/50 px-3 py-1.5 text-[11.5px] font-medium text-paper/90 backdrop-blur transition-colors hover:bg-black/70 hover:text-white"
             >
               <SkipBack size={13} />
-              从头观看
+              {t("player.watchFromStart")}
             </button>
             <button
               type="button"
@@ -296,7 +297,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
               className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/50 px-3 py-1.5 text-[11.5px] font-medium text-paper/90 backdrop-blur transition-colors hover:bg-black/70 hover:text-white"
             >
               <Radio size={13} />
-              回到直播
+              {t("player.backToLive")}
             </button>
           </div>
         </div>
@@ -306,8 +307,8 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/45">
           <Loader2 size={30} className="animate-spin text-rec-400" />
           <div className="text-center">
-            <div className="text-[13px] font-medium text-paper">等待直播分片…</div>
-            <div className="mt-0.5 text-[11.5px] text-paper/60">通常几秒内开始播放，录制已在同步进行</div>
+            <div className="text-[13px] font-medium text-paper">{t("player.waiting.title")}</div>
+            <div className="mt-0.5 text-[11.5px] text-paper/60">{t("player.waiting.description")}</div>
           </div>
         </div>
       )}
@@ -316,7 +317,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
         <button
           type="button"
           onClick={tryPlay}
-          aria-label="播放"
+          aria-label={t("player.play")}
           className="absolute inset-0 grid place-items-center bg-black/35 transition-colors hover:bg-black/25"
         >
           <span className="grid h-16 w-16 place-items-center rounded-full border border-white/20 bg-black/60 text-white shadow-2xl backdrop-blur transition-transform hover:scale-105">
@@ -341,7 +342,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-paper transition-colors hover:bg-white/[0.1]"
             >
               <RotateCw size={13} />
-              重试
+              {t("common:actions.retry")}
             </button>
             {onOpenSystem && (
               <button
@@ -350,7 +351,7 @@ export function VideoPlayer({ sourceUrl, kind, poster, autoPlay = false, onOpenS
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-paper transition-colors hover:bg-white/[0.1]"
               >
                 <ExternalLink size={13} />
-                用系统播放器打开
+                {t("actions.openInSystemPlayer")}
               </button>
             )}
           </div>

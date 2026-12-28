@@ -1,0 +1,104 @@
+{
+  "header": {
+    "title": "录制直播",
+    "description": "粘贴任意直播网址，由已安装的插件解析流地址。录制在 Rust 后台运行，关闭窗口也不会中断。",
+    "stopAll": "停止全部"
+  },
+  "ffmpeg": {
+    "missing": "未检测到可用的 ffmpeg，暂时无法开始录制。插件解析与资料库仍可正常使用。",
+    "download": "前往设置下载"
+  },
+  "url": {
+    "empty": "请先粘贴直播网址",
+    "paste": "粘贴",
+    "clipboardEmpty": "剪贴板中没有文本",
+    "clipboardError": "无法读取剪贴板，请手动粘贴网址",
+    "resolving": "正在解析…",
+    "resolve": "解析网址",
+    "pluginNote": "由已安装插件按优先级解析，应用本身不包含任何站点规则。",
+    "managePlugins": "管理插件"
+  },
+  "resolveError": {
+    "title": "解析失败",
+    "pluginSettings": "插件设置"
+  },
+  "follow": {
+    "follow": "关注",
+    "followed": "已关注",
+    "followAnyway": "仍然关注",
+    "created": "已关注「{{title}}」",
+    "updated": "已更新「{{title}}」"
+  },
+  "toasts": {
+    "startWatch": "已开始录制，正在打开直播预览",
+    "startBackground": "已开始录制，可在后台继续",
+    "stopping": "正在停止录制并合成视频…",
+    "stoppingAll": "正在停止全部录制任务并逐个合成视频…",
+    "discarded": "已删除未完成的录制分片",
+    "finalized": "已保存已录部分并加入资料库",
+    "resumed": "已继续录制"
+  },
+  "resolved": {
+    "badge": "已解析",
+    "resolvedAt": "解析于 {{time}}",
+    "quality": "画质",
+    "start": "开始录制",
+    "hlsNote": "录制将原样封装为 HLS 分片，停止后优先无损合成；若音轨参数异常，仅重编码音频或保留视频流"
+  },
+  "recoveries": {
+    "title": "待恢复的录制",
+    "note": "分片仍保留在本地，不会自动删除",
+    "statusInterrupted": "录制中断",
+    "statusUnfinished": "未完成",
+    "runs_other": "{{count}} 段"
+  },
+  "sections": {
+    "active": "进行中",
+    "recentTasks": "最近任务",
+    "sessionTasks": "本次任务记录",
+    "recentRecordings": "最近录制",
+    "viewAll": "全部 {{count}} 个"
+  },
+  "empty": {
+    "title": "还没有正在录制的直播",
+    "description": "从上方解析一个直播网址即可开始。插件可以随时安装、更新或热重载，不会打断正在进行的录制。",
+    "installPlugin": "安装解析插件"
+  },
+  "discard": {
+    "title": "丢弃未完成的录制？",
+    "message": "将永久删除「{{title}}」的 {{segments}}，此操作无法撤销。如果只想保留已录内容，请选择“保存已录部分”。",
+    "confirm": "丢弃分片"
+  },
+  "actions": {
+    "watch": "观看",
+    "watchAndRecord": "边看边录",
+    "watchRecording": "观看成片",
+    "stopAndSave": "停止并保存",
+    "resumeRecording": "继续录制",
+    "saveRecordedPart": "保存已录部分",
+    "discard": "丢弃",
+    "openLibrary": "打开资料库",
+    "showInFolder": "所在文件夹",
+    "library": "资料库",
+    "file": "文件",
+    "removeFromList": "清除记录"
+  },
+  "session": {
+    "metricFinalizing": "合成中",
+    "metricRecorded": "已录制",
+    "metricDuration": "时长",
+    "fileSize": "文件大小",
+    "encodingSpeed": "编码速度",
+    "runs": "录制段",
+    "runsValue_other": "{{count}} 段",
+    "starting": "启动中",
+    "pulling": "正在拉取直播流，等待首个分片…",
+    "reconnecting": "连接中断，正在尝试重新解析并重连…",
+    "preview": "直播分片持续写入，可随时打开预览观看",
+    "recording": "录制进行中",
+    "finalizingNote": "正在无损合成视频，请稍候。此时分片仍在本地保留。",
+    "autoLibrary": "完成后自动加入资料库",
+    "recoverable": "可恢复的分片保留在本地",
+    "dismissTitle": "从本次任务列表移除"
+  }
+}

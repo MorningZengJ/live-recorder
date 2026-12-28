@@ -1,3 +1,8 @@
+#[macro_use]
+extern crate rust_i18n;
+
+i18n!("locales", fallback = "en");
+
 pub mod commands;
 pub mod config;
 pub mod covers;
@@ -5,6 +10,7 @@ pub mod editor;
 pub mod error;
 pub mod ffmpeg;
 pub mod follows;
+pub mod i18n;
 pub mod library;
 pub mod media;
 pub mod mouflon;
@@ -22,6 +28,7 @@ use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    i18n::init_system_locale();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -54,7 +61,7 @@ pub fn run() {
                         tracing::debug!(
                             code = %err.code,
                             message = %err.message,
-                            "启动时刷新插件商店缓存失败"
+                            "failed to refresh the plugin store cache at startup"
                         );
                     }
                 });
@@ -114,6 +121,7 @@ pub fn run() {
             commands::follow_set_interval,
             commands::quit_app,
             commands::save_settings,
+            commands::set_language,
             commands::pick_output_dir,
             commands::pick_plugin_zip,
             commands::pick_plugin_folder,

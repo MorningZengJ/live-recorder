@@ -19,6 +19,7 @@ import { Badge, Button, ErrorPanel, PageHeader } from "../components/ui";
 import { SessionStatusBadge } from "../components/SessionStatusBadge";
 import { VideoPlayer } from "../components/Player";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface WatchPageProps {
   bootstrap: Bootstrap;
@@ -30,6 +31,7 @@ interface WatchPageProps {
 }
 
 export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh, notify }: WatchPageProps) {
+  const { t } = useTranslation(["watch", "common"]);
   const [stopping, setStopping] = useState(false);
   const session = bootstrap.sessions.find((s) => s.id === sessionId) ?? null;
   const recording = session?.recordingId
@@ -39,18 +41,18 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
   if (!session) {
     return (
       <div className="mx-auto max-w-[1180px]">
-        <PageHeader eyebrow="Monitor" title="观看直播" />
+        <PageHeader eyebrow="Monitor" title={t("header.title")} />
         <div className="panel">
           <ErrorPanel
-            title="任务不存在"
-            message="这个录制任务可能已被清除，或应用刚刚重启。已完成的录制请到资料库查看。"
+            title={t("notFound.title")}
+            message={t("notFound.message")}
             action={
               <>
                 <Button variant="secondary" onClick={() => onNavigate("library")}>
-                  打开资料库
+                  {t("actions.openLibrary")}
                 </Button>
                 <Button variant="ghost" onClick={onBack}>
-                  返回录制页
+                  {t("actions.backToRecord")}
                 </Button>
               </>
             }
@@ -70,7 +72,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
     setStopping(true);
     try {
       await api.stopRecording(session.id);
-      notify("info", "正在停止录制并合成视频，完成后会自动切换到成片");
+      notify("info", t("toasts.stopping"));
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -93,13 +95,13 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
           className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -ml-2 text-[12.5px] text-muted transition-colors hover:bg-white/[0.05] hover:text-paper"
         >
           <ArrowLeft size={15} />
-          返回录制台
+          {t("actions.backToRecordDesk")}
         </button>
         <div className="flex items-center gap-2">
           <SessionStatusBadge status={session.status} />
           {active && session.previewUrl && (
             <Badge tone="rec" dot>
-              边录边看
+              {t("badge.livePreview")}
             </Badge>
           )}
         </div>
@@ -123,20 +125,28 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                     <div className="grid h-12 w-12 place-items-center rounded-2xl border border-warn-400/20 bg-warn-400/[0.08] text-warn-400">
                       <WifiOff size={21} />
                     </div>
-                    <div className="font-display text-[15px] font-semibold text-paper">直播预览已结束</div>
-                    <p className="max-w-sm text-[12.5px] text-muted">{session.error ?? "录制已中断，已录分片仍保留。"}</p>
+                    <div className="font-display text-[15px] font-semibold text-paper">
+                      {t("placeholder.interrupted.title")}
+                    </div>
+                    <p className="max-w-sm text-[12.5px] text-muted">
+                      {session.error ?? t("placeholder.interrupted.message")}
+                    </p>
                   </>
                 ) : finalizing ? (
                   <>
                     <Loader2 size={26} className="animate-spin text-info-400" />
-                    <div className="font-display text-[15px] font-semibold text-paper">正在合成视频</div>
-                    <p className="max-w-sm text-[12.5px] text-muted">已完成录制，正在把分片无损合成为视频文件。</p>
+                    <div className="font-display text-[15px] font-semibold text-paper">
+                      {t("placeholder.finalizing.title")}
+                    </div>
+                    <p className="max-w-sm text-[12.5px] text-muted">{t("placeholder.finalizing.message")}</p>
                   </>
                 ) : (
                   <>
                     <Loader2 size={26} className="animate-spin text-rec-400" />
-                    <div className="font-display text-[15px] font-semibold text-paper">正在连接直播流</div>
-                    <p className="max-w-sm text-[12.5px] text-muted">等待 ffmpeg 拉流并写入首个分片，通常需要几秒钟。</p>
+                    <div className="font-display text-[15px] font-semibold text-paper">
+                      {t("placeholder.connecting.title")}
+                    </div>
+                    <p className="max-w-sm text-[12.5px] text-muted">{t("placeholder.connecting.message")}</p>
                   </>
                 )}
               </div>
@@ -148,13 +158,13 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
               {isLive && (
                 <span className="inline-flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-1.5 text-[11.5px] text-paper/65">
                   <span className="live-dot" />
-                  预览直接来自正在写入的录制分片，关闭此页不影响录制
+                  {t("notes.liveSource")}
                 </span>
               )}
               {finalizing && (
                 <span className="inline-flex items-center gap-2 rounded-lg border border-info-400/20 bg-info-400/[0.05] px-3 py-1.5 text-[11.5px] text-info-400">
                   <Loader2 size={13} className="animate-spin" />
-                  正在合成，完成后自动切换为成片
+                  {t("notes.finalizing")}
                 </span>
               )}
             </div>
@@ -167,7 +177,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                   loading={stopping}
                   icon={!stopping ? <Square size={11} fill="currentColor" /> : undefined}
                 >
-                  停止并保存
+                  {t("actions.stopAndSave")}
                 </Button>
               )}
               {session.playbackUrl && (
@@ -181,7 +191,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                       api.libraryRevealFile(session.recordingId).catch((e) => notify("error", normalizeError(e).message))
                     }
                   >
-                    所在文件夹
+                    {t("actions.showInFolder")}
                   </Button>
                   <Button
                     variant="secondary"
@@ -189,7 +199,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                     icon={<Video size={13} />}
                     onClick={() => onNavigate("library")}
                   >
-                    资料库
+                    {t("actions.library")}
                   </Button>
                 </>
               )}
@@ -204,16 +214,18 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
             </h2>
             {session.author && <div className="mt-1 text-[12.5px] text-muted">{session.author}</div>}
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <InfoTile label="已录制" value={formatDuration(session.elapsedMs)} mono />
-              <InfoTile label="文件大小" value={formatBytes(session.sizeBytes)} mono />
-              <InfoTile label="画质" value={session.qualityLabel} />
-              <InfoTile label="录制段" value={`${session.runs} 段`} mono />
+              <InfoTile label={t("info.recorded")} value={formatDuration(session.elapsedMs)} mono />
+              <InfoTile label={t("info.fileSize")} value={formatBytes(session.sizeBytes)} mono />
+              <InfoTile label={t("info.quality")} value={session.qualityLabel} />
+              <InfoTile label={t("info.runs")} value={t("info.runsValue", { count: session.runs })} mono />
             </div>
             {active && (
               <div className="mt-3 flex items-center justify-between rounded-xl border border-rec-500/15 bg-rec-500/[0.05] px-3.5 py-3">
                 <div className="inline-flex items-center gap-2 text-[12px] text-paper/75">
                   <span className="live-dot" />
-                  {session.speed ? `编码速度 ${session.speed}` : "正在接收直播数据"}
+                  {session.speed
+                    ? t("info.encodingSpeed", { speed: session.speed })
+                    : t("info.receiving")}
                 </div>
                 {session.bitrateKbps ? (
                   <span className="font-mono text-[11px] text-muted">{Math.round(session.bitrateKbps)} kbps</span>
@@ -221,12 +233,12 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
               </div>
             )}
             <div className="mt-4 space-y-2 border-t border-white/[0.06] pt-3 text-[11.5px] text-muted">
-              <InfoRow label="插件" value={`${session.pluginName} · v${session.pluginVersion}`} />
-              <InfoRow label="开始时间" value={formatDateTime(session.startedAt)} />
+              <InfoRow label={t("info.plugin")} value={`${session.pluginName} · v${session.pluginVersion}`} />
+              <InfoRow label={t("info.started")} value={formatDateTime(session.startedAt)} />
               {session.reconnectAttempt > 0 && (
-                <InfoRow label="重连次数" value={`${session.reconnectAttempt} / 3`} accent="warn" />
+                <InfoRow label={t("info.reconnects")} value={`${session.reconnectAttempt} / 3`} accent="warn" />
               )}
-              <InfoRow label="来源网址" value={session.url} mono truncate />
+              <InfoRow label={t("info.sourceUrl")} value={session.url} mono truncate />
             </div>
             {session.error && (
               <div className="mt-3">
@@ -237,7 +249,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                   action={
                     (session.status === "interrupted" || session.status === "failed") && (
                       <Button size="sm" variant="secondary" onClick={onBack} icon={<Play size={12} />}>
-                        返回恢复录制
+                        {t("actions.backToRecover")}
                       </Button>
                     )
                   }
@@ -250,8 +262,11 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
             <div className="panel p-5">
               <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.16em] text-muted">Recording saved</div>
               <div className="text-[13px] leading-relaxed text-paper/80">
-                已合成 {recording.container.toUpperCase()} 文件，时长 {formatDuration(recording.durationMs)}，大小{" "}
-                {formatBytes(recording.sizeBytes)}。
+                {t("saved.summary", {
+                  container: recording.container.toUpperCase(),
+                  duration: formatDuration(recording.durationMs),
+                  size: formatBytes(recording.sizeBytes),
+                })}
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button
@@ -262,7 +277,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                     api.libraryOpenFile(recording.id).catch((e) => notify("error", normalizeError(e).message))
                   }
                 >
-                  用系统播放器打开
+                  {t("actions.openInSystemPlayer")}
                 </Button>
               </div>
             </div>
@@ -271,10 +286,10 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
           <div className="panel-flat p-4">
             <div className="flex items-center gap-2 text-[11.5px] text-muted">
               <Clock size={13} />
-              录制运行在后端进程中
+              {t("processNote.title")}
             </div>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-              关闭窗口会隐藏到系统托盘，录制、预览服务与合成都不会中断。若应用异常退出，已写入的分片仍可在录制页恢复。
+              {t("processNote.description")}
             </p>
           </div>
         </aside>

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Film, Loader2, Pause, Play, RotateCcw, Volume2 } from "lucide-react";
 import type { EditClip, EditProject, EditTrack } from "../../lib/types";
 import { formatEditorTime } from "../../lib/editor";
@@ -45,6 +46,7 @@ function ClipMedia({
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const { t } = useTranslation("editor");
   const clipId = item.clip.id;
   const src = `${mediaBase}/media/${item.clip.sourceId}`;
   const gain = item.clip.volume * item.track.volume;
@@ -79,7 +81,7 @@ function ClipMedia({
     }
   }, [item.isVideo, volume, muted]);
 
-  const handleError = () => onMediaError(clipId, "无法在应用内预览该素材");
+  const handleError = () => onMediaError(clipId, t("preview.cannotPreview"));
   const handleReady = () => onMediaReady(clipId);
 
   if (item.isVideo) {
@@ -126,6 +128,7 @@ export function PreviewStage({
   onToggle,
   onSeek,
 }: PreviewStageProps) {
+  const { t } = useTranslation("editor");
   const videoItems = active
     .filter((item) => item.isVideo)
     .sort((a, b) => a.trackIndex - b.trackIndex);
@@ -169,32 +172,34 @@ export function PreviewStage({
         {!suspended && empty && (
           <div className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center gap-2 text-paper/30">
             <Film size={26} />
-            <span className="text-[12px]">{durationMs > 0 ? "空白（当前时间无视频）" : "预览区 · 从左侧素材箱添加素材"}</span>
+            <span className="text-[12px]">
+              {durationMs > 0 ? t("preview.emptyAtTime") : t("preview.empty")}
+            </span>
           </div>
         )}
 
         {suspended && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-black/80 text-center backdrop-blur-sm">
             <Loader2 size={24} className="animate-spin text-info-400" />
-            <div className="text-[12.5px] font-medium text-paper">正在导出，预览已暂停</div>
-            <div className="text-[11px] text-muted">替换原录制期间会释放素材文件占用</div>
+            <div className="text-[12.5px] font-medium text-paper">{t("preview.exportingTitle")}</div>
+            <div className="text-[11px] text-muted">{t("preview.exportingHint")}</div>
           </div>
         )}
 
         {!suspended && (
           <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex flex-wrap items-center gap-1.5">
             <span className="rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] text-paper/80 backdrop-blur">
-              实时预览 · {project.width}×{project.height} · {project.fps}fps
+              {t("preview.live", { width: project.width, height: project.height, fps: project.fps })}
             </span>
             {videoItems.length > 1 && (
               <span className="rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] text-info-400 backdrop-blur">
-                {videoItems.length} 层画面叠加
+                {t("preview.layers", { count: videoItems.length })}
               </span>
             )}
             {audioItems.length > 0 && (
               <span className="inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] text-ok-400 backdrop-blur">
                 <Volume2 size={10} />
-                {audioItems.length} 路音频
+                {t("preview.audioTracks", { count: audioItems.length })}
               </span>
             )}
           </div>
@@ -202,7 +207,7 @@ export function PreviewStage({
 
         {!suspended && errorCount > 0 && (
           <div className="absolute inset-x-2.5 bottom-2.5 z-20 rounded-lg border border-warn-400/25 bg-black/75 px-3 py-2 text-[11px] leading-relaxed text-warn-400 backdrop-blur">
-            部分素材无法在应用内预览（如 MKV / HEVC），导出不受影响。
+            {t("preview.mediaErrorNotice")}
           </div>
         )}
         </div>
@@ -213,7 +218,7 @@ export function PreviewStage({
           type="button"
           onClick={onToggle}
           disabled={durationMs <= 0 || suspended}
-          aria-label={playing ? "暂停预览" : "播放预览"}
+          aria-label={playing ? t("preview.pause") : t("preview.play")}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rec-500 text-white shadow-[0_10px_26px_-12px_rgba(255,75,62,0.85)] transition-colors hover:bg-rec-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
@@ -222,8 +227,8 @@ export function PreviewStage({
           type="button"
           onClick={() => onSeek(0)}
           disabled={durationMs <= 0 || suspended}
-          aria-label="回到开头"
-          title="回到开头"
+          aria-label={t("preview.restart")}
+          title={t("preview.restart")}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-paper/70 transition-colors hover:bg-white/[0.08] hover:text-paper disabled:opacity-40"
         >
           <RotateCcw size={14} />
@@ -234,9 +239,7 @@ export function PreviewStage({
           <span className="text-muted">{formatEditorTime(durationMs)}</span>
         </div>
         <div className="ml-auto hidden text-right text-[10.5px] leading-tight text-muted sm:block">
-          实时合成预览
-          <br />
-          导出以 ffmpeg 结果为准
+          <Trans t={t} i18nKey="preview.footer" ns="editor" components={{ br: <br /> }} />
         </div>
       </div>
     </div>

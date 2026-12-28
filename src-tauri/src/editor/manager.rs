@@ -167,7 +167,7 @@ fn validate_replace_ext(output_kind: OutputKind, ext: &str) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::invalid_input(
-            "原文件格式不支持替换（仅支持 MP4 / MKV 视频或 M4A / MKA / MP3 音频）",
+            t!("editor.manager.replace_ext_unsupported").to_string(),
         ))
     }
 }
@@ -179,12 +179,12 @@ fn validate_replace_audio_format(
     if original_ext == "mp3" {
         if matches!(requested, Some(AudioFormat::M4a)) {
             return Err(AppError::invalid_input(
-                "替换原录制时不能更改容器格式，请保持 MP3 输出或选择另存为新录制",
+                t!("editor.manager.replace_keep_mp3").to_string(),
             ));
         }
     } else if matches!(requested, Some(AudioFormat::Mp3)) {
         return Err(AppError::invalid_input(
-            "替换原录制时不能更改容器格式，请保持 M4A 输出或选择另存为新录制",
+            t!("editor.manager.replace_keep_m4a").to_string(),
         ));
     }
     Ok(())
@@ -203,7 +203,7 @@ fn fps_round(fps: Option<f64>) -> u32 {
 
 fn quality_label(output_kind: OutputKind, height: u32) -> String {
     match output_kind {
-        OutputKind::Audio => "音频".to_string(),
+        OutputKind::Audio => t!("editor.manager.quality_audio").to_string(),
         OutputKind::Video => match height {
             h if h >= 2160 => "4K".to_string(),
             h if h >= 1440 => "1440P".to_string(),
@@ -273,19 +273,23 @@ impl EditorManager {
     pub fn start_export(&self, request: ExportRequest) -> AppResult<EditJobView> {
         plan::validate_structure(&request.project)?;
         if request.project.tracks.iter().all(|t| t.clips.is_empty()) {
-            return Err(AppError::invalid_input("项目为空，请先添加素材"));
+            return Err(AppError::invalid_input(
+                t!("editor.manager.project_empty").to_string(),
+            ));
         }
+        let fallback_title = t!("editor.manager.untitled_edit").to_string();
         let title = resolve_title(
             request.title.as_deref(),
             &request.project.name,
-            "未命名剪辑",
+            &fallback_title,
         );
         self.enqueue(JobKind::Timeline, title, JobRequest::Export(request))
     }
 
     pub fn start_trim(&self, request: TrimRequest) -> AppResult<EditJobView> {
         plan::validate_trim_structure(&request)?;
-        let title = resolve_title(request.title.as_deref(), "", "裁剪片段");
+        let fallback_title = t!("editor.manager.default_trim_title").to_string();
+        let title = resolve_title(request.title.as_deref(), "", &fallback_title);
         self.enqueue(JobKind::Trim, title, JobRequest::Trim(request))
     }
 
@@ -298,7 +302,7 @@ impl EditorManager {
             status: JobStatus::Queued,
             progress: 0.0,
             speed: None,
-            message: Some("排队等待导出…".into()),
+            message: Some(t!("editor.manager.status_queued").to_string()),
             error: None,
             recording_id: None,
             replaced: false,
@@ -327,7 +331,7 @@ impl EditorManager {
         {
             let mut jobs = self.jobs.lock();
             let Some(rec) = jobs.iter_mut().find(|j| j.view.id == id) else {
-                return Err(AppError::not_found("导出任务"));
+                return Err(AppError::not_found(t!("nouns.export_job")));
             };
             if rec.view.status.is_terminal() {
                 return Ok(());
@@ -335,7 +339,7 @@ impl EditorManager {
             rec.cancel.store(true, Ordering::SeqCst);
             if rec.view.status == JobStatus::Queued {
                 rec.view.status = JobStatus::Cancelled;
-                rec.view.message = Some("已取消".into());
+                rec.view.message = Some(t!("editor.manager.status_cancelled").to_string());
                 rec.view.finished_at = Some(util::now_iso());
                 emit = Some(rec.view.clone());
             }
@@ -361,7 +365,8 @@ impl EditorManager {
                 rec.cancel.store(true, Ordering::SeqCst);
                 if rec.view.status == JobStatus::Queued {
                     rec.view.status = JobStatus::Cancelled;
-                    rec.view.message = Some("应用退出，已取消".into());
+                    rec.view.message =
+                        Some(t!("editor.manager.status_cancelled_on_exit").to_string());
                     rec.view.finished_at = Some(util::now_iso());
                     emit.push(rec.view.clone());
                 }
@@ -460,7 +465,7 @@ impl EditorManager {
             let _ = self.update_job(&queued.id, |v| {
                 v.status = JobStatus::Running;
                 v.progress = 0.0;
-                v.message = Some("正在准备导出…".into());
+                v.message = Some(t!("editor.manager.status_preparing").to_string());
                 v.error = None;
             });
 
@@ -492,7 +497,7 @@ impl EditorManager {
                 v.replaced = outcome.replaced;
                 v.used_fallback = outcome.used_fallback;
                 if outcome.cancelled {
-                    v.message = Some("已取消".into());
+                    v.message = Some(t!("editor.manager.status_cancelled").to_string());
                 } else if let Some(message) = outcome.message.clone() {
                     v.message = Some(message);
                 }
@@ -546,9 +551,12 @@ impl EditorManager {
             },
             Err(ExecError::App(e)) => JobOutcome {
                 error: Some(match e.details {
-                    Some(details) if !details.trim().is_empty() => {
-                        format!("{}（{}）", e.message, details)
-                    }
+                    Some(details) if !details.trim().is_empty() => t!(
+                        "editor.manager.error_with_details",
+                        message = e.message,
+                        details = details
+                    )
+                    .to_string(),
                     _ => e.message,
                 }),
                 ..Default::default()
@@ -557,21 +565,29 @@ impl EditorManager {
     }
 
     fn load_source(&self, tools: &FfmpegTools, id: &str) -> AppResult<SourceMedia> {
-        let recording = self
-            .library
-            .get(id)?
-            .ok_or_else(|| AppError::new("SOURCE_MISSING", "素材不存在或已从资料库删除"))?;
+        let recording = self.library.get(id)?.ok_or_else(|| {
+            AppError::new("SOURCE_MISSING", t!("commands.source_missing").to_string())
+        })?;
         let path = PathBuf::from(&recording.output_path);
         if !path.is_file() {
             return Err(AppError::new(
                 "SOURCE_MISSING",
-                format!("素材文件不存在或所在磁盘未连接：{}", recording.title),
+                t!(
+                    "commands.source_file_missing",
+                    title = recording.title.clone()
+                )
+                .to_string(),
             ));
         }
         let probe = probe_media(&tools.ffprobe, &path).map_err(|e| {
             AppError::new(
                 "SOURCE_UNREADABLE",
-                format!("无法读取素材「{}」：{e}", recording.title),
+                t!(
+                    "commands.source_unreadable",
+                    title = recording.title.clone(),
+                    error = e.to_string()
+                )
+                .to_string(),
             )
         })?;
         Ok(SourceMedia {
@@ -613,15 +629,16 @@ impl EditorManager {
         let sources = self.load_sources(tools, &req.project)?;
         let normalized = plan::normalize_project(&req.project, &sources)?;
         let primary = plan::primary_clip_source(&normalized, &sources)
-            .ok_or_else(|| AppError::invalid_input("项目为空，请先添加素材"))?
+            .ok_or_else(|| AppError::invalid_input(t!("editor.manager.project_empty").to_string()))?
             .clone();
-        let title = resolve_title(req.title.as_deref(), &normalized.name, "未命名剪辑");
+        let fallback_title = t!("editor.manager.untitled_edit").to_string();
+        let title = resolve_title(req.title.as_deref(), &normalized.name, &fallback_title);
 
         let mut replace_target: Option<Recording> = None;
         let container_ext: String = if req.save_mode == SaveMode::Replace {
             if !plan::replace_eligible(&normalized, req.output_kind, &sources) {
                 return Err(ExecError::App(AppError::invalid_input(
-                    "当前项目不满足替换原录制的条件（仅单个片段、从 0 秒开始且素材类型匹配）",
+                    t!("editor.manager.replace_not_eligible").to_string(),
                 )));
             }
             let original = primary.recording.clone();
@@ -652,7 +669,7 @@ impl EditorManager {
         let mut outcome =
             self.run_and_finalize(tools, job_id, &ffmpeg_plan, &spec, cancel, progress)?;
         if outcome.replaced && outcome.message.is_none() {
-            outcome.message = Some("已替换原录制".into());
+            outcome.message = Some(t!("editor.manager.replaced_original").to_string());
         }
         Ok(outcome)
     }
@@ -670,15 +687,17 @@ impl EditorManager {
         if actual <= 0 {
             return Err(ExecError::App(AppError::new(
                 "SOURCE_UNREADABLE",
-                "无法读取素材时长",
+                t!("editor.manager.source_duration_unreadable").to_string(),
             )));
         }
         if req.start_ms < 0 || req.end_ms <= req.start_ms {
-            return Err(ExecError::App(AppError::invalid_input("裁剪起止时间无效")));
+            return Err(ExecError::App(AppError::invalid_input(
+                t!("editor.manager.trim_range_invalid").to_string(),
+            )));
         }
         if req.start_ms >= actual {
             return Err(ExecError::App(AppError::invalid_input(
-                "裁剪起点超出素材时长",
+                t!("editor.manager.trim_start_exceeds").to_string(),
             )));
         }
         let end_ms = if req.end_ms > actual {
@@ -686,7 +705,7 @@ impl EditorManager {
                 actual
             } else {
                 return Err(ExecError::App(AppError::invalid_input(
-                    "裁剪终点超出素材时长",
+                    t!("editor.manager.trim_end_exceeds").to_string(),
                 )));
             }
         } else {
@@ -695,32 +714,33 @@ impl EditorManager {
         let duration = end_ms - req.start_ms;
         if duration < plan::MIN_CLIP_MS {
             return Err(ExecError::App(AppError::invalid_input(
-                "裁剪片段太短（至少 100 毫秒）",
+                t!("editor.manager.trim_too_short").to_string(),
             )));
         }
         match req.output_kind {
             OutputKind::Video => {
                 if !source.probe.has_video {
                     return Err(ExecError::App(AppError::invalid_input(
-                        "纯音频素材无法导出视频",
+                        t!("editor.manager.audio_only_cannot_export_video").to_string(),
                     )));
                 }
             }
             OutputKind::Audio => {
                 if !source.probe.has_audio {
                     return Err(ExecError::App(AppError::invalid_input(
-                        "该素材没有音频，无法导出音频",
+                        t!("editor.manager.no_audio_cannot_export_audio").to_string(),
                     )));
                 }
             }
         }
 
         let default_suffix = match req.output_kind {
-            OutputKind::Video => "剪辑",
-            OutputKind::Audio => "音频",
+            OutputKind::Video => t!("editor.manager.trim_suffix_video"),
+            OutputKind::Audio => t!("editor.manager.trim_suffix_audio"),
         };
         let default_title = format!("{} {}", source.recording.title.trim(), default_suffix);
-        let title = resolve_title(req.title.as_deref(), &default_title, "裁剪片段");
+        let fallback_title = t!("editor.manager.default_trim_title").to_string();
+        let title = resolve_title(req.title.as_deref(), &default_title, &fallback_title);
 
         let mut replace_target: Option<Recording> = None;
         if req.save_mode == SaveMode::Replace {
@@ -730,7 +750,7 @@ impl EditorManager {
             };
             if !eligible {
                 return Err(ExecError::App(AppError::invalid_input(
-                    "当前裁剪不支持替换原录制（从视频提取音频请选择另存为新录制）",
+                    t!("editor.manager.trim_replace_unsupported").to_string(),
                 )));
             }
             let ext = path_ext_lower(&source.recording.output_path);
@@ -796,17 +816,16 @@ impl EditorManager {
             match self.run_and_finalize(tools, job_id, &fast_plan, &spec, cancel, progress) {
                 Ok(mut outcome) => {
                     if outcome.replaced && outcome.message.is_none() {
-                        outcome.message = Some("已替换原录制".into());
+                        outcome.message = Some(t!("editor.manager.replaced_original").to_string());
                     }
                     return Ok(outcome);
                 }
                 Err(ExecError::Cancelled) => return Err(ExecError::Cancelled),
                 Err(ExecError::App(err)) => {
                     used_fallback = true;
-                    fallback_note = Some(format!(
-                        "快速无损裁剪不可用，已自动改用精确重编码：{}",
-                        err.message
-                    ));
+                    fallback_note = Some(
+                        t!("editor.manager.fast_trim_fallback", error = err.message).to_string(),
+                    );
                 }
             }
         }
@@ -834,7 +853,7 @@ impl EditorManager {
         outcome.used_fallback = used_fallback;
         outcome.message = fallback_note.or(outcome.message);
         if outcome.replaced && outcome.message.is_none() {
-            outcome.message = Some("已替换原录制".into());
+            outcome.message = Some(t!("editor.manager.replaced_original").to_string());
         }
         Ok(outcome)
     }
@@ -867,8 +886,15 @@ impl EditorManager {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| fallback_dir.clone())
         };
-        fs::create_dir_all(&dir)
-            .map_err(|e| ExecError::App(AppError::internal(format!("无法创建输出目录: {e}"))))?;
+        fs::create_dir_all(&dir).map_err(|e| {
+            ExecError::App(AppError::internal(
+                t!(
+                    "editor.manager.create_output_dir_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            ))
+        })?;
 
         let tmp_out = dir.join(format!(".lredit-{}.tmp.{}", short_uuid(), ffmpeg_plan.ext));
         let mut tmp_guard = TempFileGuard::new(tmp_out.clone());
@@ -876,7 +902,13 @@ impl EditorManager {
         let filter_dir = self.paths.editor_tmp_dir.join(job_id);
         let _filter_guard = if ffmpeg_plan.filter_script.is_some() {
             fs::create_dir_all(&filter_dir).map_err(|e| {
-                ExecError::App(AppError::internal(format!("无法创建导出临时目录: {e}")))
+                ExecError::App(AppError::internal(
+                    t!(
+                        "editor.manager.create_temp_dir_failed",
+                        error = e.to_string()
+                    )
+                    .to_string(),
+                ))
             })?;
             Some(TempDirGuard {
                 path: filter_dir.clone(),
@@ -887,7 +919,13 @@ impl EditorManager {
         let filter_path = if let Some(script) = &ffmpeg_plan.filter_script {
             let path = filter_dir.join("filter.txt");
             fs::write(&path, script).map_err(|e| {
-                ExecError::App(AppError::internal(format!("无法写入滤镜脚本: {e}")))
+                ExecError::App(AppError::internal(
+                    t!(
+                        "editor.manager.write_filter_script_failed",
+                        error = e.to_string()
+                    )
+                    .to_string(),
+                ))
             })?;
             Some(path)
         } else {
@@ -911,9 +949,9 @@ impl EditorManager {
                 return Err(ExecError::App(AppError::new(
                     "EXPORT_FAILED",
                     if tail.is_empty() {
-                        "ffmpeg 导出失败".to_string()
+                        t!("editor.manager.ffmpeg_export_failed").to_string()
                     } else {
-                        format!("ffmpeg 导出失败：{tail}")
+                        t!("editor.manager.ffmpeg_export_failed_detail", error = tail).to_string()
                     },
                 )));
             }
@@ -923,32 +961,36 @@ impl EditorManager {
         let probe = probe_media(&tools.ffprobe, &tmp_out).map_err(|e| {
             ExecError::App(AppError::new(
                 "EXPORT_INVALID",
-                format!("导出文件无法通过 ffprobe 校验：{e}"),
+                t!(
+                    "editor.manager.export_ffprobe_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
             ))
         })?;
         let size = fs::metadata(&tmp_out).map(|m| m.len()).unwrap_or(0);
         if size == 0 {
             return Err(ExecError::App(AppError::new(
                 "EXPORT_INVALID",
-                "导出文件为空",
+                t!("editor.manager.export_empty_file").to_string(),
             )));
         }
         if ffmpeg_plan.has_video && !probe.has_video {
             return Err(ExecError::App(AppError::new(
                 "EXPORT_INVALID",
-                "导出结果缺少视频流",
+                t!("editor.manager.export_missing_video_stream").to_string(),
             )));
         }
         if ffmpeg_plan.has_audio && !probe.has_audio {
             return Err(ExecError::App(AppError::new(
                 "EXPORT_INVALID",
-                "导出结果缺少音频流",
+                t!("editor.manager.export_missing_audio_stream").to_string(),
             )));
         }
         if !ffmpeg_plan.has_video && !probe.has_audio {
             return Err(ExecError::App(AppError::new(
                 "EXPORT_INVALID",
-                "导出结果缺少音频流",
+                t!("editor.manager.export_missing_audio_stream").to_string(),
             )));
         }
         if ffmpeg_plan.exact_duration {
@@ -957,11 +999,12 @@ impl EditorManager {
             if (probe.duration_ms - expected).abs() > tolerance {
                 return Err(ExecError::App(AppError::new(
                     "EXPORT_INVALID",
-                    format!(
-                        "导出文件时长异常（期望 {:.1}s，实际 {:.1}s）",
-                        expected as f64 / 1000.0,
-                        probe.duration_ms as f64 / 1000.0
-                    ),
+                    t!(
+                        "editor.manager.export_duration_mismatch",
+                        expected = format!("{:.1}", expected as f64 / 1000.0),
+                        actual = format!("{:.1}", probe.duration_ms as f64 / 1000.0)
+                    )
+                    .to_string(),
                 )));
             }
         }
@@ -992,19 +1035,24 @@ impl EditorManager {
             if !moved {
                 return Err(ExecError::App(AppError::new(
                     "FILE_IN_USE",
-                    format!(
-                        "无法替换原文件：{}。请先停止播放或关闭占用该文件的程序后重试",
-                        last_err
+                    t!(
+                        "editor.manager.replace_file_failed",
+                        error = last_err
                             .map(|e| e.to_string())
-                            .unwrap_or_else(|| "文件被占用".into())
-                    ),
+                            .unwrap_or_else(|| t!("editor.manager.file_in_use").to_string())
+                    )
+                    .to_string(),
                 )));
             }
             if let Err(e) = fs::rename(&tmp_out, &original_path) {
                 let _ = fs::rename(&backup, &original_path);
                 return Err(ExecError::App(AppError::new(
                     "REPLACE_FAILED",
-                    format!("无法写入原文件位置：{e}"),
+                    t!(
+                        "editor.manager.write_original_failed",
+                        error = e.to_string()
+                    )
+                    .to_string(),
                 )));
             }
             tmp_guard.disarm();
@@ -1051,15 +1099,18 @@ impl EditorManager {
                 recording_id: original.id.clone(),
                 replaced: true,
                 used_fallback: false,
-                message: Some("已替换原录制".into()),
+                message: Some(t!("editor.manager.replaced_original").to_string()),
             });
         }
 
         // Save as a new library item.
         let stem = util::sanitize_filename(&spec.title, "clip");
         let final_path = util::unique_output_path(&dir, &stem, &ffmpeg_plan.ext);
-        fs::rename(&tmp_out, &final_path)
-            .map_err(|e| ExecError::App(AppError::internal(format!("无法写入输出文件: {e}"))))?;
+        fs::rename(&tmp_out, &final_path).map_err(|e| {
+            ExecError::App(AppError::internal(
+                t!("editor.manager.write_output_failed", error = e.to_string()).to_string(),
+            ))
+        })?;
         tmp_guard.disarm();
 
         let id = uuid::Uuid::new_v4().to_string();

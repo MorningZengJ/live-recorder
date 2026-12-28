@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import {
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   FolderOpen,
   Info,
+  Languages,
   Loader2,
   Puzzle,
   RefreshCw,
@@ -25,6 +27,7 @@ import type {
   FfmpegDownloadEvent,
   FfmpegStatus,
   FfmpegUpdateInfo,
+  LanguagePreference,
   Settings,
   SettingsTab,
 } from "../lib/types";
@@ -57,6 +60,7 @@ export function SettingsPage({
   onRefresh,
   notify,
 }: SettingsPageProps) {
+  const { t, i18n } = useTranslation(["settings", "common"]);
   const [draft, setDraft] = useState<Settings>({ ...bootstrap.settings });
   const initial = useRef(JSON.stringify(bootstrap.settings));
   const [saving, setSaving] = useState(false);
@@ -70,7 +74,10 @@ export function SettingsPage({
   const [customPath, setCustomPath] = useState(bootstrap.settings.ffmpegCustomPath ?? "");
   const [applyingCustom, setApplyingCustom] = useState(false);
   const [redetecting, setRedetecting] = useState(false);
+  const [changingLanguage, setChangingLanguage] = useState(false);
   const dirty = JSON.stringify(draft) !== initial.current;
+  const effectiveLanguage =
+    bootstrap.resolvedLanguage === "zh-CN" ? t("language.options.zhCN") : t("language.options.en");
 
   useEffect(() => {
     const unlistenPromise = listen<FfmpegDownloadEvent>("ffmpeg://download", (event) => {
@@ -80,6 +87,12 @@ export function SettingsPage({
       unlistenPromise.then((unlisten) => unlisten()).catch(() => undefined);
     };
   }, []);
+
+  // Keep the displayed ffmpeg status (including its localized message) in sync
+  // after bootstrap refreshes, e.g. right after switching languages.
+  useEffect(() => {
+    setFfmpegStatus(bootstrap.ffmpeg);
+  }, [bootstrap.ffmpeg]);
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -93,7 +106,7 @@ export function SettingsPage({
       const saved = await api.saveSettings(draft);
       setDraft({ ...saved });
       initial.current = JSON.stringify(saved);
-      notify("success", "设置已保存");
+      notify("success", t("toasts.saved"));
       onRefresh();
     } catch (e) {
       const err = normalizeError(e);
@@ -101,6 +114,24 @@ export function SettingsPage({
       notify("error", err.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const applyLanguage = async (value: LanguagePreference) => {
+    setChangingLanguage(true);
+    try {
+      const result = await api.setLanguage(value);
+      await i18n.changeLanguage(result.resolved);
+      // Language is persisted immediately, so keep it out of the dirty settings draft.
+      setDraft((prev) => ({ ...prev, language: result.preference }));
+      const baseline = JSON.parse(initial.current) as Settings;
+      baseline.language = result.preference;
+      initial.current = JSON.stringify(baseline);
+      onRefresh();
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+    } finally {
+      setChangingLanguage(false);
     }
   };
 
@@ -118,7 +149,7 @@ export function SettingsPage({
     try {
       const status = await api.ffmpegRedetect();
       setFfmpegStatus(status);
-      notify(status.available ? "success" : "error", status.message ?? "已重新检测 ffmpeg");
+      notify(status.available ? "success" : "error", status.message ?? t("toasts.redetected"));
       onRefresh();
     } catch (e) {
       notify("error", normalizeError(e).message);
@@ -145,11 +176,11 @@ export function SettingsPage({
       const cleaned = customPath.trim() || null;
       set("ffmpegCustomPath", cleaned);
       if (status.source === "custom") {
-        notify("success", "已使用自定义 ffmpeg");
+        notify("success", t("toasts.customFfmpegApplied"));
       } else if (cleaned) {
-        notify("info", "未识别该路径，已回退到其他检测结果");
+        notify("info", t("toasts.customPathUnrecognized"));
       } else {
-        notify("success", "已清除自定义路径");
+        notify("success", t("toasts.customPathCleared"));
       }
       onRefresh();
     } catch (e) {
@@ -165,7 +196,12 @@ export function SettingsPage({
     try {
       const info = await api.ffmpegCheckUpdate();
       setUpdateInfo(info);
-      notify(info.updateAvailable ? "success" : "info", info.updateAvailable ? `发现 ffmpeg ${info.latestTag}` : "已安装最新 ffmpeg");
+      notify(
+        info.updateAvailable ? "success" : "info",
+        info.updateAvailable
+          ? t("toasts.updateAvailable", { tag: info.latestTag })
+          : t("toasts.upToDate"),
+      );
     } catch (e) {
       const err = normalizeError(e);
       setUpdateError(err.message);
@@ -185,7 +221,7 @@ export function SettingsPage({
         setDraft((prev) => ({ ...prev, activeManagedFfmpeg: status.activeManaged ?? prev.activeManagedFfmpeg }));
       }
       setUpdateInfo(null);
-      notify("success", "ffmpeg 已安装并切换，新的录制会使用新版本");
+      notify("success", t("toasts.ffmpegInstalled"));
       onRefresh();
     } catch (e) {
       const err = normalizeError(e);
@@ -201,7 +237,7 @@ export function SettingsPage({
       const status = await api.ffmpegUseVersion(version);
       setFfmpegStatus(status);
       setDraft((prev) => ({ ...prev, activeManagedFfmpeg: version }));
-      notify("success", `已切换到 ffmpeg ${version}`);
+      notify("success", t("toasts.switchedVersion", { version }));
       onRefresh();
     } catch (e) {
       notify("error", normalizeError(e).message);
@@ -211,25 +247,25 @@ export function SettingsPage({
   const sourceLabel = useMemo(() => {
     switch (ffmpegStatus.source) {
       case "managed":
-        return "应用下载版本";
+        return t("ffmpeg.source.managed");
       case "custom":
-        return "自定义路径";
+        return t("ffmpeg.source.custom");
       case "system":
-        return "系统安装";
+        return t("ffmpeg.source.system");
       default:
-        return "未检测到";
+        return t("ffmpeg.source.notDetected");
     }
-  }, [ffmpegStatus.source]);
+  }, [ffmpegStatus.source, t]);
 
   return (
     <div className="mx-auto max-w-[1100px] pb-24">
       <PageHeader
-        eyebrow="Preferences"
-        title="设置"
+        eyebrow={t("page.eyebrow")}
+        title={t("page.title")}
         description={
           tab === "general"
-            ? "录制引擎、后台行为与常规选项。修改后点击右上角保存。"
-            : "安装、更新与管理解析插件。修改插件后自动热重载，无需重启。"
+            ? t("page.description.general")
+            : t("page.description.plugins")
         }
         actions={
           tab === "general" ? (
@@ -240,7 +276,7 @@ export function SettingsPage({
               disabled={!dirty && !saving}
               icon={!saving ? <Save size={15} /> : undefined}
             >
-              {dirty ? "保存更改" : "已保存"}
+              {dirty ? t("common:actions.saveChanges") : t("common:actions.saved")}
             </Button>
           ) : undefined
         }
@@ -252,15 +288,15 @@ export function SettingsPage({
           onClick={() => onTabChange("general")}
           icon={<SlidersHorizontal size={14} />}
         >
-          通用
-          {dirty && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-rec-400" title="有未保存修改" />}
+          {t("tabs.general")}
+          {dirty && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-rec-400" title={t("tabs.unsaved")} />}
         </SettingsTabButton>
         <SettingsTabButton
           active={tab === "plugins"}
           onClick={() => onTabChange("plugins")}
           icon={<Puzzle size={14} />}
         >
-          插件
+          {t("tabs.plugins")}
           <span className="ml-0.5 rounded-md bg-white/[0.06] px-1.5 font-mono text-[10.5px] text-paper/55">
             {bootstrap.plugins.length}
           </span>
@@ -269,17 +305,40 @@ export function SettingsPage({
 
       {tab === "general" && saveError && (
         <div className="mb-4">
-          <ErrorPanel title="设置保存失败" message={saveError.message} details={saveError.details} code={saveError.code} />
+          <ErrorPanel title={t("errors.saveFailed")} message={saveError.message} details={saveError.details} code={saveError.code} />
         </div>
       )}
 
       {tab === "general" ? (
       <div className="space-y-5">
-        <SettingsCard title="录制" icon={<Terminal size={16} />} description="输出位置、文件命名与录制行为。">
+        <SettingsCard
+          title={t("language.title")}
+          icon={<Languages size={16} />}
+          description={t("language.description")}
+        >
+          <Field
+            label={t("language.label")}
+            hint={t("language.current", { language: effectiveLanguage })}
+          >
+            <select
+              value={draft.language}
+              aria-label={t("language.label")}
+              onChange={(e) => void applyLanguage(e.target.value as LanguagePreference)}
+              className="input-base h-10 max-w-xs"
+              disabled={changingLanguage}
+            >
+              <option value="system">{t("language.options.system")}</option>
+              <option value="en">{t("language.options.en")}</option>
+              <option value="zh-CN">{t("language.options.zhCN")}</option>
+            </select>
+          </Field>
+        </SettingsCard>
+
+        <SettingsCard title={t("recording.title")} icon={<Terminal size={16} />} description={t("recording.description")}>
           <div className="space-y-5">
             <Field
-              label="输出目录"
-              hint="录制完成后合成文件保存到这里。正在进行的任务会沿用启动时的目录设置。"
+              label={t("recording.outputDir.label")}
+              hint={t("recording.outputDir.hint")}
             >
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -289,19 +348,15 @@ export function SettingsPage({
                   spellCheck={false}
                 />
                 <Button variant="secondary" onClick={pickOutput} icon={<FolderOpen size={14} />}>
-                  浏览
+                  {t("common:actions.browse")}
                 </Button>
               </div>
             </Field>
 
             <div className="grid gap-5 sm:grid-cols-2">
               <Field
-                label="文件名模板"
-                hint={
-                  <span>
-                    可用变量：{"{date} {time} {datetime} {title} {author} {quality} {plugin}"}
-                  </span>
-                }
+                label={t("recording.filenameTemplate.label")}
+                hint={t("recording.filenameTemplate.hint")}
               >
                 <input
                   value={draft.filenameTemplate}
@@ -314,7 +369,7 @@ export function SettingsPage({
                 </div>
               </Field>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="同时录制上限">
+                <Field label={t("recording.maxConcurrent.label")}>
                   <select
                     value={draft.maxConcurrent}
                     onChange={(e) => set("maxConcurrent", Number(e.target.value))}
@@ -322,12 +377,12 @@ export function SettingsPage({
                   >
                     {[1, 2, 3, 4, 5, 6].map((n) => (
                       <option key={n} value={n}>
-                        {n} 个任务
+                        {t("recording.maxConcurrent.option", { count: n })}
                       </option>
                     ))}
                   </select>
                 </Field>
-                <Field label="分片时长">
+                <Field label={t("recording.segmentSeconds.label")}>
                   <select
                     value={draft.segmentSeconds}
                     onChange={(e) => set("segmentSeconds", Number(e.target.value))}
@@ -335,7 +390,7 @@ export function SettingsPage({
                   >
                     {[2, 3, 4, 5, 6, 8, 10].map((n) => (
                       <option key={n} value={n}>
-                        {n} 秒
+                        {t("recording.segmentSeconds.option", { count: n })}
                       </option>
                     ))}
                   </select>
@@ -345,8 +400,8 @@ export function SettingsPage({
 
             <div className="hairline" />
             <SettingRow
-              title="断线自动重连"
-              description="直播流中断时，使用当前插件快照重新解析地址，最多自动重连 3 次，并继续写入同一次录制。"
+              title={t("recording.autoReconnect.title")}
+              description={t("recording.autoReconnect.description")}
               checked={draft.autoReconnect}
               onChange={(v) => set("autoReconnect", v)}
             />
@@ -354,13 +409,13 @@ export function SettingsPage({
         </SettingsCard>
 
         <SettingsCard
-          title="网络代理"
+          title={t("proxy.title")}
           icon={<Terminal size={16} />}
-          description="插件解析、插件商店、ffmpeg 下载与录制拉流使用的 HTTP 代理。"
+          description={t("proxy.description")}
         >
           <Field
-            label="代理地址（可选）"
-            hint="填写 HTTP 代理 URL（例如 http://127.0.0.1:7897）。留空则直连或使用系统代理；只对保存后的新解析和新录制生效。"
+            label={t("proxy.label")}
+            hint={t("proxy.hint")}
           >
             <input
               value={draft.proxy ?? ""}
@@ -372,29 +427,29 @@ export function SettingsPage({
           </Field>
         </SettingsCard>
 
-        <SettingsCard title="后台与通知" icon={<Zap size={16} />} description="关闭窗口后的行为与系统集成。">
+        <SettingsCard title={t("background.title")} icon={<Zap size={16} />} description={t("background.description")}>
           <div className="divide-y divide-white/[0.055]">
             <SettingRow
-              title="关闭窗口时最小化到托盘"
-              description="录制、预览和插件热重载都在后台继续。有活动任务时，从托盘退出会先停止并保存。"
+              title={t("background.closeToTray.title")}
+              description={t("background.closeToTray.description")}
               checked={draft.closeToTray}
               onChange={(v) => set("closeToTray", v)}
             />
             <SettingRow
-              title="开机自动启动"
-              description="登录 Windows 后自动启动 Live Recorder（以最小化方式进入托盘）。"
+              title={t("background.autostart.title")}
+              description={t("background.autostart.description")}
               checked={draft.autostart}
               onChange={(v) => set("autostart", v)}
             />
             <SettingRow
-              title="录制完成或中断时通知"
-              description="通过系统通知提示合成结果；点击通知可回到应用。"
+              title={t("background.notifications.title")}
+              description={t("background.notifications.description")}
               checked={draft.notifications}
               onChange={(v) => set("notifications", v)}
             />
             <SettingRow
-              title="录制期间防止系统休眠"
-              description="有活动录制时阻止系统进入睡眠，避免直播源中断。"
+              title={t("background.preventSleep.title")}
+              description={t("background.preventSleep.description")}
               checked={draft.preventSleep}
               onChange={(v) => set("preventSleep", v)}
             />
@@ -402,9 +457,9 @@ export function SettingsPage({
         </SettingsCard>
 
         <SettingsCard
-          title="录制引擎 · ffmpeg"
+          title={t("ffmpeg.title")}
           icon={<Cpu size={16} />}
-          description="应用不内置 ffmpeg。可检测系统安装，或下载由应用管理的版本。"
+          description={t("ffmpeg.description")}
         >
           <div className="rounded-xl border border-white/[0.07] bg-black/20 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -422,18 +477,25 @@ export function SettingsPage({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-display text-[14px] font-semibold text-paper">
-                      {ffmpegStatus.available ? "ffmpeg 可用" : "未找到 ffmpeg"}
+                      {ffmpegStatus.available ? t("ffmpeg.available") : t("ffmpeg.missing")}
                     </span>
                     <Badge tone={ffmpegStatus.available ? "ok" : "warn"}>{sourceLabel}</Badge>
                   </div>
                   <div className="mt-1 text-[11.5px] text-muted">
                     {ffmpegStatus.available ? (
                       <>
-                        版本 <span className="font-mono text-paper/70">{ffmpegStatus.version}</span>
-                        {ffmpegStatus.activeManaged ? ` · 管理版本 ${ffmpegStatus.activeManaged}` : ""}
+                        <Trans
+                          ns="settings"
+                          i18nKey="ffmpeg.versionLine"
+                          values={{ version: ffmpegStatus.version }}
+                          components={{ mono: <span className="font-mono text-paper/70" /> }}
+                        />
+                        {ffmpegStatus.activeManaged
+                          ? t("ffmpeg.managedVersion", { version: ffmpegStatus.activeManaged })
+                          : ""}
                       </>
                     ) : (
-                      ffmpegStatus.message || "请下载或指定 ffmpeg 路径后开始录制"
+                      ffmpegStatus.message || t("ffmpeg.missingHint")
                     )}
                   </div>
                   {ffmpegStatus.ffmpegPath && (
@@ -445,7 +507,7 @@ export function SettingsPage({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={redetect} loading={redetecting} icon={!redetecting ? <RefreshCw size={12} /> : undefined}>
-                  重新检测
+                  {t("ffmpeg.redetect")}
                 </Button>
                 <Button
                   size="sm"
@@ -454,7 +516,7 @@ export function SettingsPage({
                   loading={checkingUpdate}
                   icon={!checkingUpdate ? <DownloadCloud size={12} /> : undefined}
                 >
-                  检查更新
+                  {t("ffmpeg.checkUpdate")}
                 </Button>
               </div>
             </div>
@@ -471,8 +533,8 @@ export function SettingsPage({
                   <div>
                     <div className="text-[12.5px] font-medium text-paper/90">
                       {updateInfo.updateAvailable
-                        ? `可安装 ffmpeg ${updateInfo.latestTag}`
-                        : `ffmpeg ${updateInfo.latestTag} 已安装`}
+                        ? t("ffmpeg.updateAvailable", { tag: updateInfo.latestTag })
+                        : t("ffmpeg.latestInstalled", { tag: updateInfo.latestTag })}
                     </div>
                     <div className="mt-0.5 font-mono text-[10.5px] text-muted">
                       {updateInfo.assetName} · {formatBytes(updateInfo.assetSize)}
@@ -480,14 +542,14 @@ export function SettingsPage({
                   </div>
                   {updateInfo.updateAvailable ? (
                     <Button size="sm" variant="primary" onClick={downloadUpdate} loading={downloading} icon={!downloading ? <DownloadCloud size={12} /> : undefined}>
-                      下载并安装
+                      {t("ffmpeg.downloadInstall")}
                     </Button>
                   ) : (
-                    <Badge tone="ok">最新</Badge>
+                    <Badge tone="ok">{t("ffmpeg.latestBadge")}</Badge>
                   )}
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                  来源：GyanD/codexffmpeg essentials build。下载后校验 SHA-256，按版本并存安装；运行中的录制继续使用旧版本。
+                  {t("ffmpeg.sourceNote")}
                 </p>
               </div>
             )}
@@ -498,12 +560,12 @@ export function SettingsPage({
                   <span className="inline-flex items-center gap-2 text-paper/75">
                     {progress.phase === "starting" ? <Spinner size={13} /> : <DownloadCloud size={13} className="text-info-400" />}
                     {progress.phase === "starting"
-                      ? "正在准备下载…"
+                      ? t("ffmpeg.download.starting")
                       : progress.phase === "done"
-                        ? "安装完成"
+                        ? t("ffmpeg.download.done")
                         : progress.phase === "error"
-                          ? "下载失败"
-                          : "正在下载 ffmpeg…"}
+                          ? t("ffmpeg.download.error")
+                          : t("ffmpeg.download.downloading")}
                   </span>
                   <span className="font-mono text-[10.5px] text-muted">
                     {progress.total > 0 ? `${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}` : ""}
@@ -524,14 +586,14 @@ export function SettingsPage({
             )}
 
             {downloading && !progress?.total && (
-              <div className="mt-2 text-[11px] text-muted">下载包约 100+ MB，请保持网络连接。</div>
+              <div className="mt-2 text-[11px] text-muted">{t("ffmpeg.download.sizeNote")}</div>
             )}
           </div>
 
           <div className="mt-4">
             <Field
-              label="自定义 ffmpeg 路径"
-              hint="可填写 ffmpeg 可执行文件或其所在目录（需同目录存在 ffprobe）。留空则恢复自动检测。"
+              label={t("ffmpeg.customPath.label")}
+              hint={t("ffmpeg.customPath.hint")}
             >
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -542,10 +604,10 @@ export function SettingsPage({
                   spellCheck={false}
                 />
                 <Button size="md" variant="ghost" onClick={pickFfmpeg} icon={<FolderOpen size={14} />}>
-                  浏览
+                  {t("common:actions.browse")}
                 </Button>
                 <Button size="md" variant="secondary" onClick={applyCustomPath} loading={applyingCustom}>
-                  应用
+                  {t("common:actions.apply")}
                 </Button>
               </div>
             </Field>
@@ -553,7 +615,7 @@ export function SettingsPage({
 
           {ffmpegStatus.managedVersions.length > 0 && (
             <div className="mt-4">
-              <div className="mb-2 text-[11.5px] font-medium text-paper/75">应用下载的版本</div>
+              <div className="mb-2 text-[11.5px] font-medium text-paper/75">{t("ffmpeg.managedTitle")}</div>
               <div className="space-y-1.5">
                 {ffmpegStatus.managedVersions.map((m) => (
                   <div
@@ -563,16 +625,16 @@ export function SettingsPage({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[12px] text-paper/85">{m.version}</span>
-                        {m.active && <Badge tone="ok">使用中</Badge>}
+                        {m.active && <Badge tone="ok">{t("ffmpeg.inUse")}</Badge>}
                       </div>
                       <div className="truncate font-mono text-[10px] text-muted/65">{m.ffmpegVersion}</div>
                     </div>
                     {!m.active && m.version !== ffmpegStatus.activeManaged && (
                       <Button size="sm" variant="secondary" onClick={() => useManaged(m.version)}>
-                        使用此版本
+                        {t("ffmpeg.useVersion")}
                       </Button>
                     )}
-                    {m.active && <span className="text-[10.5px] text-ok-400">当前引擎</span>}
+                    {m.active && <span className="text-[10.5px] text-ok-400">{t("ffmpeg.currentEngine")}</span>}
                   </div>
                 ))}
               </div>
@@ -580,17 +642,16 @@ export function SettingsPage({
           )}
         </SettingsCard>
 
-        <SettingsCard title="关于" icon={<Info size={16} />} description="版本、数据目录与插件协议。">
+        <SettingsCard title={t("about.title")} icon={<Info size={16} />} description={t("about.description")}>
           <div className="space-y-2.5 text-[12px]">
-            <AboutRow label="应用版本" value={`v${bootstrap.appVersion}`} />
-            <AboutRow label="数据目录" value={bootstrap.dataDir} mono />
-            <AboutRow label="插件 API" value="v1 · QuickJS sandbox" />
-            <AboutRow label="商店 topic" value="live-recorder-plugin" mono />
-            <AboutRow label="ffmpeg" value={ffmpegStatus.version ?? "未安装"} mono />
-            <AboutRow label="本地媒体服务" value={bootstrap.mediaBase} mono />
+            <AboutRow label={t("about.appVersion")} value={`v${bootstrap.appVersion}`} />
+            <AboutRow label={t("about.dataDir")} value={bootstrap.dataDir} mono />
+            <AboutRow label={t("about.pluginApi")} value="v1 · QuickJS sandbox" />
+            <AboutRow label={t("about.storeTopic")} value="live-recorder-plugin" mono />
+            <AboutRow label={t("about.ffmpeg")} value={ffmpegStatus.version ?? t("about.notInstalled")} mono />
+            <AboutRow label={t("about.mediaServer")} value={bootstrap.mediaBase} mono />
             <p className="pt-2 text-[11px] leading-relaxed text-muted">
-              Live Recorder 本身不包含任何站点解析逻辑，也不绕过 DRM 或付费限制。录制的可用性取决于第三方插件与直播源。
-              ffmpeg 由 GyanD/codexffmpeg 提供，遵循其各自许可证。
+              {t("about.disclaimer")}
             </p>
           </div>
         </SettingsCard>
@@ -604,9 +665,9 @@ export function SettingsPage({
       {dirty && tab === "general" && (
         <div className="fixed bottom-0 left-[232px] right-0 z-30 border-t border-white/[0.08] bg-ink-900/95 px-6 py-3 backdrop-blur-md">
           <div className="mx-auto flex max-w-[1100px] items-center justify-between gap-3">
-            <span className="text-[12px] text-muted">有尚未保存的设置更改</span>
+            <span className="text-[12px] text-muted">{t("page.unsavedChanges")}</span>
             <Button variant="primary" size="sm" onClick={save} loading={saving} icon={!saving ? <Save size={13} /> : undefined}>
-              保存更改
+              {t("common:actions.saveChanges")}
             </Button>
           </div>
         </div>

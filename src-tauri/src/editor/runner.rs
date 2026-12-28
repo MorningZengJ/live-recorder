@@ -108,19 +108,19 @@ pub fn run_plan(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AppError::internal(format!("无法启动 ffmpeg 导出: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        AppError::internal(t!("editor.runner.spawn_failed", error = e.to_string()).to_string())
+    })?;
     let _guard = ProcessGuard::attach(&child);
 
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| AppError::internal("无法读取 ffmpeg 进度输出"))?;
+        .ok_or_else(|| AppError::internal(t!("editor.runner.stdout_unavailable").to_string()))?;
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| AppError::internal("无法读取 ffmpeg 错误输出"))?;
+        .ok_or_else(|| AppError::internal(t!("editor.runner.stderr_unavailable").to_string()))?;
 
     let (tx, rx) = mpsc::channel::<String>();
     let stdout_handle = thread::spawn(move || {
@@ -182,7 +182,9 @@ pub fn run_plan(
                 let _ = child.wait();
                 let _ = stdout_handle.join();
                 let _ = stderr_handle.join();
-                return Err(AppError::internal(format!("等待 ffmpeg 导出失败: {e}")));
+                return Err(AppError::internal(
+                    t!("editor.runner.wait_failed", error = e.to_string()).to_string(),
+                ));
             }
         }
     }

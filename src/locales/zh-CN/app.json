@@ -1,0 +1,49 @@
+{
+  "loading": "正在加载插件与录制状态…",
+  "initFailed": "应用初始化失败",
+  "retry": "重试",
+  "quit": {
+    "title": "停止录制并退出？",
+    "message": "当前有 <strong>{{count}}</strong> 个录制任务。退出前会先停止录制、写完全部分片并尝试合成视频，可能需要等待一段时间。<br/><br/>请勿在合成过程中强制结束进程，否则未完成的录制需要在下次启动时恢复。",
+    "confirm": "停止并退出",
+    "stopping": "正在停止…",
+    "cancel": "继续录制"
+  },
+  "unsavedEditor": {
+    "title": "放弃未保存的剪辑？",
+    "message": "离开剪辑台后，尚未导出的时间线改动会丢失。已导出的成片不受影响。",
+    "confirm": "放弃并离开",
+    "cancel": "继续编辑"
+  },
+  "toasts": {
+    "sessionCompleted": "「{{title}}」已录制完成并加入资料库",
+    "sessionInterrupted": "「{{title}}」录制中断：{{error}}",
+    "sessionInterruptedFallback": "已保留未合成分片",
+    "sessionFailed": "「{{title}}」录制失败：{{error}}",
+    "unknownError": "未知错误",
+    "jobSucceeded": "「{{title}}」已导出并加入资料库",
+    "jobReplaced": "「{{title}}」已替换原录制",
+    "jobFailed": "「{{title}}」导出失败：{{error}}"
+  },
+  "nav": {
+    "record": "录制",
+    "recordHint": "监控与抓取直播",
+    "follows": "关注",
+    "followsHint": "关注的主播与开播状态",
+    "library": "资料库",
+    "libraryHint": "已保存的视频",
+    "settings": "设置",
+    "settingsHint": "引擎、插件与后台选项",
+    "recording": "正在录制",
+    "idle": "空闲",
+    "activeTasks": "{{count}} 任务",
+    "standby": "待命",
+    "activeNote": "关闭窗口后录制仍在托盘进行，可从托盘恢复。",
+    "idleNote": "粘贴直播网址开始，支持边看边录与后台运行。",
+    "viewTasks": "查看录制任务",
+    "engine": "录制引擎",
+    "ready": "就绪",
+    "notDetected": "未检测",
+    "needsFfmpeg": "需要 ffmpeg"
+  }
+}

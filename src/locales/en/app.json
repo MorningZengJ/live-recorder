@@ -1,0 +1,49 @@
+{
+  "loading": "Loading plugins and recording state…",
+  "initFailed": "Could not initialize the app",
+  "retry": "Retry",
+  "quit": {
+    "title": "Stop recording and quit?",
+    "message": "There are <strong>{{count}}</strong> active recording tasks. Quitting stops the recordings, flushes all segments, and tries to finalize the video, which can take a while.<br/><br/>Do not force-kill the process while finalizing, otherwise the unfinished recording will need to be recovered on the next launch.",
+    "confirm": "Stop and quit",
+    "stopping": "Stopping…",
+    "cancel": "Keep recording"
+  },
+  "unsavedEditor": {
+    "title": "Discard unsaved edits?",
+    "message": "Leaving the editor will lose any timeline changes that have not been exported. Exported videos are not affected.",
+    "confirm": "Discard and leave",
+    "cancel": "Keep editing"
+  },
+  "toasts": {
+    "sessionCompleted": "“{{title}}” was recorded and added to the library",
+    "sessionInterrupted": "“{{title}}” recording was interrupted: {{error}}",
+    "sessionInterruptedFallback": "unfinalized segments were kept",
+    "sessionFailed": "“{{title}}” recording failed: {{error}}",
+    "unknownError": "Unknown error",
+    "jobSucceeded": "“{{title}}” was exported and added to the library",
+    "jobReplaced": "“{{title}}” replaced the original recording",
+    "jobFailed": "“{{title}}” export failed: {{error}}"
+  },
+  "nav": {
+    "record": "Record",
+    "recordHint": "Monitor and capture live streams",
+    "follows": "Follows",
+    "followsHint": "Followed streamers and live status",
+    "library": "Library",
+    "libraryHint": "Saved videos",
+    "settings": "Settings",
+    "settingsHint": "Engine, plugins and background options",
+    "recording": "Recording",
+    "idle": "Idle",
+    "activeTasks": "{{count}} tasks",
+    "standby": "Standby",
+    "activeNote": "Recording continues in the system tray after you close the window. Reopen it from the tray.",
+    "idleNote": "Paste a live URL to start. Watch while recording, or keep recording in the background.",
+    "viewTasks": "View recording tasks",
+    "engine": "Recording engine",
+    "ready": "Ready",
+    "notDetected": "Not detected",
+    "needsFfmpeg": "ffmpeg required"
+  }
+}

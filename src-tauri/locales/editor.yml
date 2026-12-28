@@ -1,0 +1,254 @@
+_version: 2
+
+editor:
+  manager:
+    replace_ext_unsupported:
+      en: "The original file format cannot be replaced (only MP4 / MKV video or M4A / MKA / MP3 audio is supported)"
+      zh-CN: "原文件格式不支持替换（仅支持 MP4 / MKV 视频或 M4A / MKA / MP3 音频）"
+    replace_keep_mp3:
+      en: "Replacing the original recording cannot change the container format; keep MP3 output or save as a new recording"
+      zh-CN: "替换原录制时不能更改容器格式，请保持 MP3 输出或选择另存为新录制"
+    replace_keep_m4a:
+      en: "Replacing the original recording cannot change the container format; keep M4A output or save as a new recording"
+      zh-CN: "替换原录制时不能更改容器格式，请保持 M4A 输出或选择另存为新录制"
+    quality_audio:
+      en: "Audio"
+      zh-CN: "音频"
+    project_empty:
+      en: "The project is empty; add media first"
+      zh-CN: "项目为空，请先添加素材"
+    untitled_edit:
+      en: "Untitled edit"
+      zh-CN: "未命名剪辑"
+    default_trim_title:
+      en: "Trimmed clip"
+      zh-CN: "裁剪片段"
+    status_queued:
+      en: "Waiting in the export queue…"
+      zh-CN: "排队等待导出…"
+    status_cancelled:
+      en: "Cancelled"
+      zh-CN: "已取消"
+    status_cancelled_on_exit:
+      en: "Cancelled because the app is exiting"
+      zh-CN: "应用退出，已取消"
+    status_preparing:
+      en: "Preparing export…"
+      zh-CN: "正在准备导出…"
+    error_with_details:
+      en: "%{message} (%{details})"
+      zh-CN: "%{message}（%{details}）"
+    replace_not_eligible:
+      en: "The current project does not qualify for replacing the original recording (only a single clip starting at 0 s with a matching media type)"
+      zh-CN: "当前项目不满足替换原录制的条件（仅单个片段、从 0 秒开始且素材类型匹配）"
+    replaced_original:
+      en: "Replaced the original recording"
+      zh-CN: "已替换原录制"
+    source_duration_unreadable:
+      en: "Could not read the media duration"
+      zh-CN: "无法读取素材时长"
+    trim_range_invalid:
+      en: "The trim start and end times are invalid"
+      zh-CN: "裁剪起止时间无效"
+    trim_start_exceeds:
+      en: "The trim start time exceeds the media duration"
+      zh-CN: "裁剪起点超出素材时长"
+    trim_end_exceeds:
+      en: "The trim end time exceeds the media duration"
+      zh-CN: "裁剪终点超出素材时长"
+    trim_too_short:
+      en: "The trimmed clip is too short (at least 100 ms)"
+      zh-CN: "裁剪片段太短（至少 100 毫秒）"
+    audio_only_cannot_export_video:
+      en: "Audio-only media cannot be exported as video"
+      zh-CN: "纯音频素材无法导出视频"
+    no_audio_cannot_export_audio:
+      en: "This media has no audio and cannot be exported as audio"
+      zh-CN: "该素材没有音频，无法导出音频"
+    trim_suffix_video:
+      en: "Clip"
+      zh-CN: "剪辑"
+    trim_suffix_audio:
+      en: "Audio"
+      zh-CN: "音频"
+    trim_replace_unsupported:
+      en: "Replacing the original recording is not supported for this trim (choose Save as new recording to extract audio from video)"
+      zh-CN: "当前裁剪不支持替换原录制（从视频提取音频请选择另存为新录制）"
+    fast_trim_fallback:
+      en: "Fast lossless trimming is unavailable; switched to precise re-encoding: %{error}"
+      zh-CN: "快速无损裁剪不可用，已自动改用精确重编码：%{error}"
+    create_output_dir_failed:
+      en: "Could not create the output folder: %{error}"
+      zh-CN: "无法创建输出目录: %{error}"
+    create_temp_dir_failed:
+      en: "Could not create the export temporary folder: %{error}"
+      zh-CN: "无法创建导出临时目录: %{error}"
+    write_filter_script_failed:
+      en: "Could not write the filter script: %{error}"
+      zh-CN: "无法写入滤镜脚本: %{error}"
+    ffmpeg_export_failed:
+      en: "ffmpeg export failed"
+      zh-CN: "ffmpeg 导出失败"
+    ffmpeg_export_failed_detail:
+      en: "ffmpeg export failed: %{error}"
+      zh-CN: "ffmpeg 导出失败：%{error}"
+    export_ffprobe_failed:
+      en: "The exported file failed ffprobe validation: %{error}"
+      zh-CN: "导出文件无法通过 ffprobe 校验：%{error}"
+    export_empty_file:
+      en: "The exported file is empty"
+      zh-CN: "导出文件为空"
+    export_missing_video_stream:
+      en: "The export result is missing a video stream"
+      zh-CN: "导出结果缺少视频流"
+    export_missing_audio_stream:
+      en: "The export result is missing an audio stream"
+      zh-CN: "导出结果缺少音频流"
+    export_duration_mismatch:
+      en: "The exported file has an unexpected duration (expected %{expected}s, actual %{actual}s)"
+      zh-CN: "导出文件时长异常（期望 %{expected}s，实际 %{actual}s）"
+    replace_file_failed:
+      en: "Could not replace the original file: %{error}. Stop playback or close the program using this file, then try again"
+      zh-CN: "无法替换原文件：%{error}。请先停止播放或关闭占用该文件的程序后重试"
+    file_in_use:
+      en: "File is in use"
+      zh-CN: "文件被占用"
+    write_original_failed:
+      en: "Could not write to the original file location: %{error}"
+      zh-CN: "无法写入原文件位置：%{error}"
+    write_output_failed:
+      en: "Could not write the output file: %{error}"
+      zh-CN: "无法写入输出文件: %{error}"
+
+  plan:
+    canvas_invalid:
+      en: "Invalid project canvas size (width and height must be even numbers between 16 and 7680)"
+      zh-CN: "项目画布尺寸无效（宽高需为 16–7680 之间的偶数）"
+    fps_invalid:
+      en: "Invalid project frame rate (must be between 1 and 120)"
+      zh-CN: "项目帧率无效（需在 1–120 之间）"
+    track_missing_id:
+      en: "Track %{index} is missing an ID"
+      zh-CN: "第 %{index} 条轨道缺少 ID"
+    track_id_duplicate:
+      en: "Duplicate track ID"
+      zh-CN: "轨道 ID 重复"
+    track_volume_invalid:
+      en: "The volume of track “%{track}” must be between 0 and 200%"
+      zh-CN: "轨道「%{track}」的音量必须在 0–200% 之间"
+    clip_missing_id:
+      en: "Clip is missing an ID"
+      zh-CN: "片段缺少 ID"
+    clip_id_duplicate:
+      en: "Duplicate clip ID"
+      zh-CN: "片段 ID 重复"
+    clip_missing_source:
+      en: "Clip is missing its media source"
+      zh-CN: "片段缺少素材来源"
+    clip_timeline_negative:
+      en: "A clip's timeline start cannot be negative"
+      zh-CN: "片段的时间线起点不能为负数"
+    clip_source_range_invalid:
+      en: "The clip's source start and end times are invalid"
+      zh-CN: "片段的素材起止时间无效"
+    clip_too_short:
+      en: "Clip is too short (at least 100 ms)"
+      zh-CN: "片段太短（至少 100 毫秒）"
+    clip_volume_invalid:
+      en: "Clip volume must be between 0 and 200%"
+      zh-CN: "片段音量必须在 0–200% 之间"
+    clip_opacity_invalid:
+      en: "Clip opacity must be between 0 and 100%"
+      zh-CN: "片段不透明度必须在 0–100% 之间"
+    clip_overlap:
+      en: "Clips on track %{track} overlap; adjust their positions"
+      zh-CN: "轨道 %{track} 上的片段发生重叠，请调整片段位置"
+    too_many_tracks:
+      en: "Too many tracks (at most %{max_video} video tracks and %{max_audio} audio tracks)"
+      zh-CN: "轨道数量超出限制（最多 %{max_video} 条视频轨、%{max_audio} 条音频轨）"
+    too_many_clips:
+      en: "Too many clips (at most %{max} clips)"
+      zh-CN: "片段数量超出限制（最多 %{max} 个片段）"
+    project_too_long:
+      en: "Project duration exceeds the limit (at most 24 hours)"
+      zh-CN: "项目时长超出限制（最多 24 小时）"
+    clip_source_missing:
+      en: "The media referenced by the clip does not exist or was removed from the library: %{source}"
+      zh-CN: "片段引用的素材不存在或已从资料库删除：%{source}"
+    source_duration_unreadable:
+      en: "Could not read the duration of media “%{title}”"
+      zh-CN: "无法读取素材「%{title}」的时长"
+    clip_source_start_exceeds:
+      en: "The source start of clip “%{title}” exceeds the media duration"
+      zh-CN: "片段「%{title}」的素材起点超出素材时长"
+    clip_source_end_exceeds:
+      en: "The source end of clip “%{title}” exceeds the media duration"
+      zh-CN: "片段「%{title}」的素材终点超出素材时长"
+    clip_available_too_short:
+      en: "The available duration of clip “%{title}” is too short (at least 100 ms)"
+      zh-CN: "片段「%{title}」可用时长太短（至少 100 毫秒）"
+    audio_only_on_video_track:
+      en: "Audio-only media “%{title}” cannot be placed on a video track"
+      zh-CN: "纯音频素材「%{title}」不能放到视频轨道"
+    no_audio_on_audio_track:
+      en: "Media “%{title}” has no audio and cannot be placed on an audio track"
+      zh-CN: "素材「%{title}」没有音频，不能放到音频轨道"
+    unsupported_container:
+      en: "Unsupported output container: %{ext}"
+      zh-CN: "不支持的输出容器：%{ext}"
+    project_empty_export:
+      en: "The project is empty and cannot be exported"
+      zh-CN: "项目为空，无法导出"
+    clip_source_missing_short:
+      en: "The media referenced by the clip does not exist"
+      zh-CN: "片段引用的素材不存在"
+    no_video_clips:
+      en: "There are no video clips to export"
+      zh-CN: "没有可导出的视频片段"
+    no_audio_clips:
+      en: "There is no exportable audio (all audio may be muted, or the media has no audio track)"
+      zh-CN: "没有可导出的音频（音频可能已全部静音，或素材没有音轨）"
+    fast_trim_audio_only:
+      en: "Audio-only media cannot use fast video trimming"
+      zh-CN: "纯音频素材不能使用快速视频裁剪"
+    fast_trim_unsupported_container:
+      en: "Fast trimming only supports MP4 / MKV output"
+      zh-CN: "快速裁剪仅支持 MP4 / MKV 输出"
+    trim_range_invalid:
+      en: "The trim start and end times are invalid"
+      zh-CN: "裁剪起止时间无效"
+    source_duration_unreadable_short:
+      en: "Could not read the media duration"
+      zh-CN: "无法读取素材时长"
+    trim_start_exceeds:
+      en: "The trim start time exceeds the media duration"
+      zh-CN: "裁剪起点超出素材时长"
+    trim_end_exceeds:
+      en: "The trim end time exceeds the media duration"
+      zh-CN: "裁剪终点超出素材时长"
+    trim_too_short:
+      en: "The trimmed clip is too short (at least 100 ms)"
+      zh-CN: "裁剪片段太短（至少 100 毫秒）"
+    missing_source:
+      en: "Missing media source"
+      zh-CN: "缺少素材来源"
+    trim_too_long:
+      en: "The trimmed clip exceeds the maximum duration limit"
+      zh-CN: "裁剪片段超出最大时长限制"
+    fast_trim_video_only:
+      en: "Fast lossless trimming only supports video clips"
+      zh-CN: "快速无损仅支持视频裁剪"
+
+  runner:
+    spawn_failed:
+      en: "Could not start ffmpeg export: %{error}"
+      zh-CN: "无法启动 ffmpeg 导出: %{error}"
+    stdout_unavailable:
+      en: "Could not read ffmpeg progress output"
+      zh-CN: "无法读取 ffmpeg 进度输出"
+    stderr_unavailable:
+      en: "Could not read ffmpeg error output"
+      zh-CN: "无法读取 ffmpeg 错误输出"
+    wait_failed:
+      en: "Failed while waiting for ffmpeg export: %{error}"
+      zh-CN: "等待 ffmpeg 导出失败: %{error}"

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Activity,
   AlertTriangle,
@@ -51,6 +52,7 @@ interface RecordPageProps {
 }
 
 export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUrl }: RecordPageProps) {
+  const { t } = useTranslation(["record", "common"]);
   const [url, setUrl] = useState(initialUrl ?? "");
   const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<ResolvedStream | null>(null);
@@ -84,7 +86,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
   const doResolve = async () => {
     const value = url.trim();
     if (!value) {
-      setResolveError({ code: "INVALID_INPUT", message: "请先粘贴直播网址" });
+      setResolveError({ code: "INVALID_INPUT", message: t("url.empty") });
       return;
     }
     setResolving(true);
@@ -108,10 +110,10 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
         setUrl(text.trim());
         setResolveError(null);
       } else {
-        notify("info", "剪贴板中没有文本");
+        notify("info", t("url.clipboardEmpty"));
       }
     } catch {
-      notify("error", "无法读取剪贴板，请手动粘贴网址");
+      notify("error", t("url.clipboardError"));
     }
   };
 
@@ -126,7 +128,9 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       } else {
         notify(
           "success",
-          result.created ? `已关注「${result.follow.title}」` : `已更新「${result.follow.title}」`,
+          result.created
+            ? t("follow.created", { title: result.follow.title })
+            : t("follow.updated", { title: result.follow.title }),
         );
       }
       onRefresh();
@@ -142,7 +146,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
     setStartingWatch(watch ? "watch" : "plain");
     try {
       const session = await api.startRecording(resolved.sourceUrl, resolved.pluginId, qualityId);
-      notify("success", watch ? "已开始录制，正在打开直播预览" : "已开始录制，可在后台继续");
+      notify("success", watch ? t("toasts.startWatch") : t("toasts.startBackground"));
       onRefresh();
       if (watch) {
         onNavigate("watch", session.id);
@@ -159,7 +163,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
     setStoppingId(session.id);
     try {
       await api.stopRecording(session.id);
-      notify("info", "正在停止录制并合成视频…");
+      notify("info", t("toasts.stopping"));
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -170,7 +174,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
   const stopAll = async () => {
     try {
       await api.stopAllRecordings();
-      notify("info", "正在停止全部录制任务并逐个合成视频…");
+      notify("info", t("toasts.stoppingAll"));
     } catch (e) {
       notify("error", normalizeError(e).message);
     }
@@ -181,11 +185,11 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
     try {
       await api.recoveryAction(item.id, action);
       if (action === "discard") {
-        notify("success", "已删除未完成的录制分片");
+        notify("success", t("toasts.discarded"));
       } else if (action === "finalize") {
-        notify("success", "已保存已录部分并加入资料库");
+        notify("success", t("toasts.finalized"));
       } else {
-        notify("success", "已继续录制");
+        notify("success", t("toasts.resumed"));
       }
       setDiscardTarget(null);
       onRefresh();
@@ -217,12 +221,12 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
     <div className="mx-auto max-w-[1180px]">
       <PageHeader
         eyebrow="Capture desk"
-        title="录制直播"
-        description="粘贴任意直播网址，由已安装的插件解析流地址。录制在 Rust 后台运行，关闭窗口也不会中断。"
+        title={t("header.title")}
+        description={t("header.description")}
         actions={
           activeSessions.length > 0 ? (
             <Button variant="ghost" size="sm" icon={<Square size={13} />} onClick={stopAll}>
-              停止全部
+              {t("header.stopAll")}
             </Button>
           ) : undefined
         }
@@ -231,9 +235,9 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       {!ffmpegReady && (
         <Notice tone="warn" className="mb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>未检测到可用的 ffmpeg，暂时无法开始录制。插件解析与资料库仍可正常使用。</span>
+            <span>{t("ffmpeg.missing")}</span>
             <Button size="sm" variant="secondary" onClick={() => onNavigate("settings")} icon={<DownloadCloud size={13} />}>
-              前往设置下载
+              {t("ffmpeg.download")}
             </Button>
           </div>
         </Notice>
@@ -270,7 +274,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                 className="absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-paper"
               >
                 <Clipboard size={13} />
-                粘贴
+                {t("url.paste")}
               </button>
             </div>
             <Button
@@ -282,17 +286,17 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
               icon={!resolving ? <ArrowRight size={16} /> : undefined}
               className="h-[46px] min-w-[126px]"
             >
-              {resolving ? "正在解析…" : "解析网址"}
+              {resolving ? t("url.resolving") : t("url.resolve")}
             </Button>
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted">
-            <span>由已安装插件按优先级解析，应用本身不包含任何站点规则。</span>
+            <span>{t("url.pluginNote")}</span>
             <button
               type="button"
               onClick={() => onNavigate("settings", undefined, "plugins")}
               className="inline-flex items-center gap-1 text-paper/55 underline decoration-white/15 underline-offset-2 transition-colors hover:text-paper"
             >
-              管理插件
+              {t("url.managePlugins")}
               <ArrowRight size={11} />
             </button>
           </div>
@@ -313,7 +317,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       {resolveError && !resolving && (
         <div className="mt-4">
           <ErrorPanel
-            title="解析失败"
+            title={t("resolveError.title")}
             message={resolveError.message}
             details={resolveError.details}
             code={resolveError.code}
@@ -332,7 +336,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                       ) : undefined
                     }
                   >
-                    {errorFollowed ? "已关注" : "仍然关注"}
+                    {errorFollowed ? t("follow.followed") : t("follow.followAnyway")}
                   </Button>
                 )}
                 <Button
@@ -340,10 +344,10 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                   variant="secondary"
                   onClick={() => onNavigate("settings", undefined, "plugins")}
                 >
-                  插件设置
+                  {t("resolveError.pluginSettings")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={doResolve}>
-                  重试
+                  {t("common:actions.retry")}
                 </Button>
               </>
             }
@@ -387,11 +391,13 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                       <span className="h-1 w-1 rounded-full bg-muted/60" />
                       {resolved.pluginName} · v{resolved.pluginVersion}
                     </span>
-                    <span className="font-mono text-[10.5px] text-muted/70">解析于 {formatRelative(resolved.resolvedAt)}</span>
+                    <span className="font-mono text-[10.5px] text-muted/70">
+                      {t("resolved.resolvedAt", { time: formatRelative(resolved.resolvedAt) })}
+                    </span>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Badge tone="ok">已解析</Badge>
+                  <Badge tone="ok">{t("resolved.badge")}</Badge>
                   <Button
                     size="sm"
                     variant={resolvedFollowed ? "ghost" : "secondary"}
@@ -404,14 +410,14 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                       ) : undefined
                     }
                   >
-                    {resolvedFollowed ? "已关注" : "关注"}
+                    {resolvedFollowed ? t("follow.followed") : t("follow.follow")}
                   </Button>
                 </div>
               </div>
               <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
                 <div className="flex items-end gap-3">
                   <label className="block">
-                    <span className="mb-1.5 block text-[11px] text-muted">画质</span>
+                    <span className="mb-1.5 block text-[11px] text-muted">{t("resolved.quality")}</span>
                     <select
                       value={qualityId ?? ""}
                       onChange={(e) => setQualityId(e.target.value)}
@@ -425,7 +431,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     </select>
                   </label>
                   <div className="pb-1.5 text-[11.5px] text-muted">
-                    {resolved.qualities.length} 个可用画质
+                    {t("common:counts.qualities", { count: resolved.qualities.length })}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -436,7 +442,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     disabled={!ffmpegReady || startingWatch !== null}
                     icon={<CirclePlay size={16} />}
                   >
-                    边看边录
+                    {t("actions.watchAndRecord")}
                   </Button>
                   <Button
                     variant="primary"
@@ -445,7 +451,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     disabled={!ffmpegReady || startingWatch !== null}
                     icon={<span className="h-2 w-2 rounded-full bg-white" />}
                   >
-                    开始录制
+                    {t("resolved.start")}
                   </Button>
                 </div>
               </div>
@@ -454,7 +460,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] bg-black/15 px-5 py-2.5 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 size={12} className="text-ok-400" />
-              录制将原样封装为 HLS 分片，停止后优先无损合成；若音轨参数异常，仅重编码音频或保留视频流
+              {t("resolved.hlsNote")}
             </span>
             {selectedQuality && <span className="font-mono">quality={selectedQuality.id}</span>}
           </div>
@@ -466,10 +472,10 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <History size={15} className="text-warn-400" />
-              <h2 className="font-display text-[15px] font-semibold text-paper">待恢复的录制</h2>
+              <h2 className="font-display text-[15px] font-semibold text-paper">{t("recoveries.title")}</h2>
               <Badge tone="warn">{recoveries.length}</Badge>
             </div>
-            <span className="text-[11.5px] text-muted">分片仍保留在本地，不会自动删除</span>
+            <span className="text-[11.5px] text-muted">{t("recoveries.note")}</span>
           </div>
           <div className="space-y-2.5">
             {recoveries.map((item) => (
@@ -480,12 +486,17 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="truncate text-[13.5px] font-medium text-paper">{item.title}</div>
-                    <Badge tone="warn">{item.error ? "录制中断" : "未完成"}</Badge>
+                    <Badge tone="warn">
+                      {item.error ? t("recoveries.statusInterrupted") : t("recoveries.statusUnfinished")}
+                    </Badge>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
                     <span>{formatLongDuration(item.durationMs)}</span>
                     <span>{formatBytes(item.sizeBytes)}</span>
-                    <span>{item.segmentCount} 个分片 · {item.runs} 段</span>
+                    <span>
+                      {t("common:counts.segments", { count: item.segmentCount })} ·{" "}
+                      {t("recoveries.runs", { count: item.runs })}
+                    </span>
                     <span>{item.pluginName}</span>
                   </div>
                   {item.error && <div className="mt-1 line-clamp-1 text-[11.5px] text-warn-400/80">{item.error}</div>}
@@ -499,7 +510,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     disabled={recoveryBusy !== null}
                     icon={<Play size={12} />}
                   >
-                    继续录制
+                    {t("actions.resumeRecording")}
                   </Button>
                   <Button
                     size="sm"
@@ -508,7 +519,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     disabled={recoveryBusy !== null}
                     icon={<CheckCircle2 size={12} />}
                   >
-                    保存已录部分
+                    {t("actions.saveRecordedPart")}
                   </Button>
                   <Button
                     size="sm"
@@ -517,7 +528,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
                     disabled={recoveryBusy !== null}
                     icon={<Trash2 size={12} />}
                   >
-                    丢弃
+                    {t("actions.discard")}
                   </Button>
                 </div>
               </div>
@@ -529,11 +540,11 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       <section className="mt-8">
         <div className="mb-3 flex items-end justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="font-display text-[15px] font-semibold text-paper">进行中</h2>
+            <h2 className="font-display text-[15px] font-semibold text-paper">{t("sections.active")}</h2>
             {activeSessions.length > 0 && <Badge tone="rec">{activeSessions.length}</Badge>}
           </div>
           {activeSessions.length === 0 && sessions.length > 0 && (
-            <span className="text-[11.5px] text-muted">最近任务</span>
+            <span className="text-[11.5px] text-muted">{t("sections.recentTasks")}</span>
           )}
         </div>
 
@@ -563,15 +574,15 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
           <div className="panel">
             <EmptyState
               icon={<Radio size={26} />}
-              title="还没有正在录制的直播"
-              description="从上方解析一个直播网址即可开始。插件可以随时安装、更新或热重载，不会打断正在进行的录制。"
+              title={t("empty.title")}
+              description={t("empty.description")}
               action={
                 <Button
                   variant="secondary"
                   onClick={() => onNavigate("settings", undefined, "plugins")}
                   icon={<DownloadCloud size={15} />}
                 >
-                  安装解析插件
+                  {t("empty.installPlugin")}
                 </Button>
               }
             />
@@ -582,13 +593,13 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       {recentSessions.length > 0 && (
         <section className="mt-8">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-display text-[15px] font-semibold text-paper">本次任务记录</h2>
+            <h2 className="font-display text-[15px] font-semibold text-paper">{t("sections.sessionTasks")}</h2>
             <button
               type="button"
               onClick={() => onNavigate("library")}
               className="inline-flex items-center gap-1 text-[11.5px] text-muted transition-colors hover:text-paper"
             >
-              打开资料库
+              {t("actions.openLibrary")}
               <ArrowRight size={12} />
             </button>
           </div>
@@ -620,13 +631,13 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
       {bootstrap.library.length > 0 && activeSessions.length === 0 && recentSessions.length === 0 && (
         <section className="mt-8">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-display text-[15px] font-semibold text-paper">最近录制</h2>
+            <h2 className="font-display text-[15px] font-semibold text-paper">{t("sections.recentRecordings")}</h2>
             <button
               type="button"
               onClick={() => onNavigate("library")}
               className="inline-flex items-center gap-1 text-[11.5px] text-muted transition-colors hover:text-paper"
             >
-              全部 {bootstrap.library.length} 个
+              {t("sections.viewAll", { count: bootstrap.library.length })}
               <ArrowRight size={12} />
             </button>
           </div>
@@ -657,14 +668,12 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
 
       <ConfirmDialog
         open={discardTarget !== null}
-        title="丢弃未完成的录制？"
-        message={
-          <span>
-            将永久删除「{discardTarget?.title}」的 {discardTarget?.segmentCount ?? 0} 个分片，此操作无法撤销。
-            如果只想保留已录内容，请选择“保存已录部分”。
-          </span>
-        }
-        confirmLabel="丢弃分片"
+        title={t("discard.title")}
+        message={t("discard.message", {
+          title: discardTarget?.title ?? "",
+          segments: t("common:counts.segments", { count: discardTarget?.segmentCount ?? 0 }),
+        })}
+        confirmLabel={t("discard.confirm")}
         danger
         busy={recoveryBusy === discardTarget?.id}
         onCancel={() => setDiscardTarget(null)}
@@ -705,6 +714,7 @@ function SessionCard({
   onRefresh,
   onNavigate,
 }: SessionCardProps) {
+  const { t } = useTranslation(["record", "common"]);
   const [showDetails, setShowDetails] = useState(false);
   const active = isRecordingStatus(session.status);
   const finalizing = session.status === "finalizing";
@@ -727,7 +737,7 @@ function SessionCard({
         <div className="flex shrink-0 items-center gap-1.5">
           {(session.previewUrl || session.playbackUrl) && (
             <Button size="sm" variant="ghost" onClick={onWatch} icon={<Play size={12} />}>
-              观看
+              {t("actions.watch")}
             </Button>
           )}
           {completed && session.recordingId && (
@@ -737,11 +747,11 @@ function SessionCard({
               onClick={() => api.libraryRevealFile(session.recordingId!).catch((e) => notify("error", normalizeError(e).message))}
               icon={<FolderOpen size={12} />}
             >
-              文件
+              {t("actions.file")}
             </Button>
           )}
           {!active && !finalizing && (
-            <Button size="sm" variant="ghost" onClick={onDismiss} aria-label="清除记录">
+            <Button size="sm" variant="ghost" onClick={onDismiss} aria-label={t("actions.removeFromList")}>
               <X size={13} />
             </Button>
           )}
@@ -776,19 +786,30 @@ function SessionCard({
             {formatDuration(session.elapsedMs)}
           </div>
           <div className="mt-1 text-[10.5px] uppercase tracking-wider text-muted">
-            {finalizing ? "合成中" : active ? "已录制" : "时长"}
+            {finalizing
+              ? t("session.metricFinalizing")
+              : active
+                ? t("session.metricRecorded")
+                : t("session.metricDuration")}
           </div>
         </div>
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2">
-        <MiniStat label="文件大小" value={formatBytes(session.sizeBytes)} icon={<DownloadCloud size={12} />} />
+        <MiniStat label={t("session.fileSize")} value={formatBytes(session.sizeBytes)} icon={<DownloadCloud size={12} />} />
         <MiniStat
-          label="编码速度"
-          value={session.speed ?? (finalizing ? "合成中" : session.status === "starting" ? "启动中" : "—")}
+          label={t("session.encodingSpeed")}
+          value={
+            session.speed ??
+            (finalizing ? t("session.metricFinalizing") : session.status === "starting" ? t("session.starting") : "—")
+          }
           icon={<Activity size={12} />}
         />
-        <MiniStat label="录制段" value={`${session.runs} 段`} icon={<RotateCcw size={12} />} />
+        <MiniStat
+          label={t("session.runs")}
+          value={t("session.runsValue", { count: session.runs })}
+          icon={<RotateCcw size={12} />}
+        />
       </div>
 
       {active && (
@@ -796,12 +817,12 @@ function SessionCard({
           <span className="live-dot shrink-0" />
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-paper/65">
             {session.status === "starting"
-              ? "正在拉取直播流，等待首个分片…"
+              ? t("session.pulling")
               : session.status === "reconnecting"
-                ? session.error ?? "连接中断，正在尝试重新解析并重连…"
+                ? session.error ?? t("session.reconnecting")
                 : session.previewUrl
-                  ? "直播分片持续写入，可随时打开预览观看"
-                  : "录制进行中"}
+                  ? t("session.preview")
+                  : t("session.recording")}
           </span>
           {session.previewUrl && (
             <button
@@ -809,7 +830,7 @@ function SessionCard({
               onClick={onWatch}
               className="shrink-0 text-[11.5px] font-medium text-rec-400 transition-colors hover:text-rec-500"
             >
-              观看
+              {t("actions.watch")}
             </button>
           )}
         </div>
@@ -818,7 +839,7 @@ function SessionCard({
       {finalizing && (
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-info-400/15 bg-info-400/[0.05] px-3 py-2 text-[11.5px] text-info-400">
           <Spinner size={13} />
-          正在无损合成视频，请稍候。此时分片仍在本地保留。
+          {t("session.finalizingNote")}
         </div>
       )}
 
@@ -839,10 +860,10 @@ function SessionCard({
                       loading={recoveryBusy}
                       icon={<Play size={12} />}
                     >
-                      继续录制
+                      {t("actions.resumeRecording")}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => onRecovery("finalize")} disabled={recoveryBusy}>
-                      保存已录部分
+                      {t("actions.saveRecordedPart")}
                     </Button>
                   </>
                 )}
@@ -852,7 +873,7 @@ function SessionCard({
                     className="text-[11px] text-paper/55 underline decoration-white/20 underline-offset-2 hover:text-paper"
                     onClick={() => setShowDetails((v) => !v)}
                   >
-                    {showDetails ? "收起详情" : "查看详情"}
+                    {showDetails ? t("common:actions.hideDetails") : t("common:actions.viewDetails")}
                   </button>
                 )}
               </>
@@ -866,7 +887,7 @@ function SessionCard({
           {active && (
             <>
               <Button size="sm" variant="secondary" onClick={onWatch} icon={<Play size={12} />}>
-                边看边录
+                {t("actions.watchAndRecord")}
               </Button>
               <Button
                 size="sm"
@@ -875,20 +896,20 @@ function SessionCard({
                 loading={stopping}
                 icon={!stopping ? <Square size={11} fill="currentColor" /> : undefined}
               >
-                停止并保存
+                {t("actions.stopAndSave")}
               </Button>
             </>
           )}
           {finalizing && (
             <div className="inline-flex items-center gap-2 text-[11.5px] text-muted">
               <Loader2 size={13} className="animate-spin" />
-              完成后自动加入资料库
+              {t("session.autoLibrary")}
             </div>
           )}
           {completed && (
             <>
               <Button size="sm" variant="secondary" onClick={onWatch} icon={<Play size={12} />}>
-                观看成片
+                {t("actions.watchRecording")}
               </Button>
               {session.recordingId && (
                 <Button
@@ -901,24 +922,24 @@ function SessionCard({
                   }
                   icon={<FolderOpen size={12} />}
                 >
-                  所在文件夹
+                  {t("actions.showInFolder")}
                 </Button>
               )}
               <Button size="sm" variant="ghost" onClick={() => onNavigate("library")} icon={<Video size={12} />}>
-                资料库
+                {t("actions.library")}
               </Button>
             </>
           )}
-          {interrupted && <span className="text-[11.5px] text-muted">可恢复的分片保留在本地</span>}
+          {interrupted && <span className="text-[11.5px] text-muted">{t("session.recoverable")}</span>}
         </div>
         <div className="flex items-center gap-1.5">
           {interrupted && (
-            <Button size="sm" variant="ghost" onClick={onDismiss} title="从本次任务列表移除">
-              清除记录
+            <Button size="sm" variant="ghost" onClick={onDismiss} title={t("session.dismissTitle")}>
+              {t("actions.removeFromList")}
             </Button>
           )}
           {completed && (
-            <Button size="sm" variant="ghost" onClick={onDismiss} title="从本次任务列表移除">
+            <Button size="sm" variant="ghost" onClick={onDismiss} title={t("session.dismissTitle")}>
               <X size={13} />
             </Button>
           )}

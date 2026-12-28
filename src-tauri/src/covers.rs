@@ -77,31 +77,39 @@ pub fn fetch_cover(
     covers_dir: &Path,
     follow_id: &str,
 ) -> AppResult<PathBuf> {
-    let parsed = url::Url::parse(avatar_url)
-        .map_err(|e| AppError::new("COVER_URL", format!("封面地址无效: {e}")))?;
+    let parsed = url::Url::parse(avatar_url).map_err(|e| {
+        AppError::new(
+            "COVER_URL",
+            t!("covers.invalid_url", error = e.to_string()).to_string(),
+        )
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::new("COVER_URL", "封面地址只允许 http/https 协议"));
+        return Err(AppError::new(
+            "COVER_URL",
+            t!("covers.scheme_not_allowed").to_string(),
+        ));
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| AppError::new("COVER_URL", "封面地址缺少主机名"))?
+        .ok_or_else(|| AppError::new("COVER_URL", t!("covers.missing_host").to_string()))?
         .to_ascii_lowercase();
     if !host_matches(approved_network, &host) {
         return Err(AppError::new(
             "COVER_PERMISSION",
-            format!("封面域名未被插件授权: {host}"),
+            t!("covers.host_not_allowed", host = host).to_string(),
         ));
     }
 
     let approved = approved_network.to_vec();
     let policy = Policy::custom(move |attempt| {
         if attempt.previous().len() >= 4 {
-            return attempt.error("封面重定向次数过多");
+            return attempt.error(t!("covers.too_many_redirects").to_string());
         }
         let url = attempt.url();
         let target_host = url.host_str().unwrap_or("").to_ascii_lowercase();
         if !matches!(url.scheme(), "http" | "https") || !host_matches(&approved, &target_host) {
-            return attempt.error(format!("封面重定向到未授权域名: {target_host}"));
+            return attempt
+                .error(t!("covers.redirect_host_not_allowed", host = target_host).to_string());
         }
         attempt.follow()
     });
@@ -111,9 +119,12 @@ pub fn fetch_cover(
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(20))
         .redirect(policy);
-    let client = crate::net::with_proxy(builder)
-        .build()
-        .map_err(|e| AppError::new("COVER_CLIENT", format!("创建封面下载客户端失败: {e}")))?;
+    let client = crate::net::with_proxy(builder).build().map_err(|e| {
+        AppError::new(
+            "COVER_CLIENT",
+            t!("covers.client_failed", error = e.to_string()).to_string(),
+        )
+    })?;
 
     let mut req = client.get(parsed).header(ACCEPT, IMAGE_ACCEPT);
     if let Some(referer) = referer_url {
@@ -124,19 +135,25 @@ pub fn fetch_cover(
             }
         }
     }
-    let mut resp = req
-        .send()
-        .map_err(|e| AppError::new("COVER_NETWORK", format!("下载封面失败: {e}")))?;
+    let mut resp = req.send().map_err(|e| {
+        AppError::new(
+            "COVER_NETWORK",
+            t!("covers.download_failed", error = e.to_string()).to_string(),
+        )
+    })?;
     let status = resp.status();
     if !status.is_success() {
         return Err(AppError::new(
             "COVER_NETWORK",
-            format!("下载封面失败（HTTP {status}）"),
+            t!("covers.download_http_failed", status = status.to_string()).to_string(),
         ));
     }
     if let Some(len) = resp.content_length() {
         if len > MAX_COVER_BYTES as u64 {
-            return Err(AppError::new("COVER_TOO_LARGE", "封面文件超过 2 MB 上限"));
+            return Err(AppError::new(
+                "COVER_TOO_LARGE",
+                t!("covers.too_large").to_string(),
+            ));
         }
     }
     let content_type = resp
@@ -148,22 +165,27 @@ pub fn fetch_cover(
     let mut bytes = Vec::new();
     {
         let mut limited = (&mut resp).take((MAX_COVER_BYTES + 1) as u64);
-        limited
-            .read_to_end(&mut bytes)
-            .map_err(|e| AppError::new("COVER_NETWORK", format!("读取封面数据失败: {e}")))?;
+        limited.read_to_end(&mut bytes).map_err(|e| {
+            AppError::new(
+                "COVER_NETWORK",
+                t!("covers.read_failed", error = e.to_string()).to_string(),
+            )
+        })?;
     }
     if bytes.len() > MAX_COVER_BYTES {
-        return Err(AppError::new("COVER_TOO_LARGE", "封面文件超过 2 MB 上限"));
+        return Err(AppError::new(
+            "COVER_TOO_LARGE",
+            t!("covers.too_large").to_string(),
+        ));
     }
     if bytes.is_empty() {
-        return Err(AppError::new("COVER_TYPE", "封面响应为空"));
-    }
-    let kind = image_kind(&content_type, &bytes).ok_or_else(|| {
-        AppError::new(
+        return Err(AppError::new(
             "COVER_TYPE",
-            "封面不是受支持的栅格图片（jpg / png / webp / gif）",
-        )
-    })?;
+            t!("covers.empty_response").to_string(),
+        ));
+    }
+    let kind = image_kind(&content_type, &bytes)
+        .ok_or_else(|| AppError::new("COVER_TYPE", t!("covers.unsupported_type").to_string()))?;
 
     fs::create_dir_all(covers_dir)?;
     let ext = kind.ext();

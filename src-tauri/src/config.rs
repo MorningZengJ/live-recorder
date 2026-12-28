@@ -72,6 +72,7 @@ pub struct Settings {
     pub active_managed_ffmpeg: Option<String>,
     pub segment_seconds: u32,
     pub proxy: String,
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -89,6 +90,7 @@ impl Default for Settings {
             active_managed_ffmpeg: None,
             segment_seconds: 4,
             proxy: String::new(),
+            language: crate::i18n::PREFERENCE_SYSTEM.to_string(),
         }
     }
 }
@@ -97,28 +99,31 @@ impl Settings {
     pub fn validate_and_normalize(&mut self) -> AppResult<()> {
         self.output_dir = self.output_dir.trim().to_string();
         if self.output_dir.is_empty() {
-            return Err(AppError::invalid_input("输出目录不能为空"));
+            return Err(AppError::invalid_input(
+                t!("settings_validation.output_dir_required").to_string(),
+            ));
         }
         if self.filename_template.trim().is_empty() {
             self.filename_template = Settings::default().filename_template;
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
         self.segment_seconds = self.segment_seconds.clamp(2, 10);
+        self.language = crate::i18n::normalize_preference(&self.language).to_string();
         self.proxy = self.proxy.trim().trim_end_matches('/').to_string();
         if !self.proxy.is_empty() {
             if !self.proxy.starts_with("http://") && !self.proxy.starts_with("https://") {
                 return Err(AppError::invalid_input(
-                    "代理地址必须是以 http:// 或 https:// 开头的 URL（例如 http://127.0.0.1:7897）",
+                    t!("settings_validation.proxy_url_required").to_string(),
                 ));
             }
             let Ok(parsed) = url::Url::parse(&self.proxy) else {
                 return Err(AppError::invalid_input(
-                    "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）",
+                    t!("settings_validation.proxy_url_invalid").to_string(),
                 ));
             };
             if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
                 return Err(AppError::invalid_input(
-                    "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）",
+                    t!("settings_validation.proxy_url_invalid").to_string(),
                 ));
             }
         }
@@ -143,10 +148,20 @@ pub fn save_settings(paths: &AppPaths, settings: &Settings) -> AppResult<()> {
 pub fn ensure_output_dir(path: &str) -> AppResult<PathBuf> {
     let dir = Path::new(path);
     if path.trim().is_empty() {
-        return Err(AppError::invalid_input("输出目录不能为空"));
+        return Err(AppError::invalid_input(
+            t!("settings_validation.output_dir_required").to_string(),
+        ));
     }
-    fs::create_dir_all(dir)
-        .map_err(|e| AppError::invalid_input(format!("无法创建输出目录 {path}: {e}")))?;
+    fs::create_dir_all(dir).map_err(|e| {
+        AppError::invalid_input(
+            t!(
+                "settings_validation.create_output_dir_failed",
+                path = path,
+                error = e.to_string()
+            )
+            .to_string(),
+        )
+    })?;
     Ok(dir.to_path_buf())
 }
 

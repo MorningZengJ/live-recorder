@@ -1,0 +1,74 @@
+{
+  "header": {
+    "title": "Library",
+    "description": "Recorded videos grouped by streamer or date. Hover a card for 1 second to preview it muted; right-click or click ⋯ for editing, trimming, and export actions.",
+    "newProject": "New edit project"
+  },
+  "search": {
+    "placeholder": "Search title, streamer, plugin, or source URL",
+    "clear": "Clear search",
+    "clearAria": "Clear search"
+  },
+  "groupBy": {
+    "aria": "Grouping",
+    "author": "By streamer",
+    "date": "By date"
+  },
+  "stats": {
+    "totalDuration": "Total duration {{duration}}"
+  },
+  "empty": {
+    "title": "Your library is empty",
+    "description": "Once a recording finishes and is successfully finalized, the video will appear here automatically, grouped by streamer or date. Damaged or interrupted recordings are not added to the library and can be recovered on the Record page."
+  },
+  "noResults": {
+    "title": "No matching recordings",
+    "description": "Nothing found for “{{query}}”."
+  },
+  "group": {
+    "searchExpandedHint": "All groups are expanded while searching",
+    "expand": "Expand group",
+    "collapse": "Collapse group"
+  },
+  "menu": {
+    "aria": "Recording actions",
+    "play": "Play",
+    "openInEditor": "Open in editor",
+    "trim": "Trim…",
+    "exportAudio": "Export audio…",
+    "openSystem": "Open in default player",
+    "reveal": "Show in folder"
+  },
+  "playback": {
+    "back": "Back to library",
+    "moreActions": "More actions",
+    "systemPlayer": "System player"
+  },
+  "meta": {
+    "duration": "Duration",
+    "size": "Size",
+    "quality": "Quality",
+    "container": "Container",
+    "source": "Source"
+  },
+  "sidebar": {
+    "allRecordings": "All recordings",
+    "count_one": "{{count}} item",
+    "count_other": "{{count}} items",
+    "groupAria": "Sidebar grouping",
+    "searchPlaceholder": "Search all recordings"
+  },
+  "card": {
+    "playAria": "Play {{title}}",
+    "mutedPreview": "2× muted preview",
+    "moreActions": "More actions"
+  },
+  "toasts": {
+    "deleted": "Recording and local files deleted"
+  },
+  "confirmDelete": {
+    "title": "Delete recording files?",
+    "message": "This will permanently delete the video file and library entry for “{{title}}” ({{size}}). This cannot be undone.",
+    "confirm": "Delete files"
+  }
+}

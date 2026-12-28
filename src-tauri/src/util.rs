@@ -35,7 +35,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
     }
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
-        return Err(AppError::internal(format!("写入文件失败: {err}")));
+        return Err(AppError::internal(
+            t!("util.write_file_failed", error = err.to_string()).to_string(),
+        ));
     }
     Ok(())
 }

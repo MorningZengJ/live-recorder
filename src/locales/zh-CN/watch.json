@@ -1,0 +1,99 @@
+{
+  "header": {
+    "title": "观看直播"
+  },
+  "notFound": {
+    "title": "任务不存在",
+    "message": "这个录制任务可能已被清除，或应用刚刚重启。已完成的录制请到资料库查看。"
+  },
+  "toasts": {
+    "stopping": "正在停止录制并合成视频，完成后会自动切换到成片"
+  },
+  "badge": {
+    "livePreview": "边录边看"
+  },
+  "placeholder": {
+    "interrupted": {
+      "title": "直播预览已结束",
+      "message": "录制已中断，已录分片仍保留。"
+    },
+    "finalizing": {
+      "title": "正在合成视频",
+      "message": "已完成录制，正在把分片无损合成为视频文件。"
+    },
+    "connecting": {
+      "title": "正在连接直播流",
+      "message": "等待 ffmpeg 拉流并写入首个分片，通常需要几秒钟。"
+    }
+  },
+  "notes": {
+    "liveSource": "预览直接来自正在写入的录制分片，关闭此页不影响录制",
+    "finalizing": "正在合成，完成后自动切换为成片"
+  },
+  "actions": {
+    "backToRecord": "返回录制页",
+    "backToRecordDesk": "返回录制台",
+    "backToRecover": "返回恢复录制",
+    "stopAndSave": "停止并保存",
+    "showInFolder": "所在文件夹",
+    "library": "资料库",
+    "openLibrary": "打开资料库",
+    "openInSystemPlayer": "用系统播放器打开"
+  },
+  "info": {
+    "recorded": "已录制",
+    "fileSize": "文件大小",
+    "quality": "画质",
+    "runs": "录制段",
+    "runsValue_other": "{{count}} 段",
+    "encodingSpeed": "编码速度 {{speed}}",
+    "receiving": "正在接收直播数据",
+    "plugin": "插件",
+    "started": "开始时间",
+    "reconnects": "重连次数",
+    "sourceUrl": "来源网址"
+  },
+  "saved": {
+    "summary": "已合成 {{container}} 文件，时长 {{duration}}，大小 {{size}}。"
+  },
+  "processNote": {
+    "title": "录制运行在后端进程中",
+    "description": "关闭窗口会隐藏到系统托盘，录制、预览服务与合成都不会中断。若应用异常退出，已写入的分片仍可在录制页恢复。"
+  },
+  "player": {
+    "errors": {
+      "previewUnsupported": {
+        "title": "无法在应用内预览",
+        "message": "当前直播流的编码不受内建播放器支持（例如部分 HEVC / AV1 流）。录制仍在后台继续，停止后可下载或使用系统播放器打开成片。"
+      },
+      "previewNetwork": {
+        "title": "直播预览连接中断",
+        "message": "播放器暂时无法获取预览分片。录制不受影响，仍在后台继续；可以点击重试重新连接预览。"
+      },
+      "previewStart": {
+        "title": "直播预览启动失败",
+        "message": "播放器无法加载直播预览。录制不受影响。",
+        "withDetails": "播放器错误：{{details}}"
+      },
+      "hlsUnsupported": {
+        "title": "无法在应用内预览",
+        "message": "当前系统 WebView 不支持 HLS 直播预览，录制仍会正常进行。"
+      },
+      "vod": {
+        "title": "无法在应用内播放该文件",
+        "message": "这个文件可能使用了 WebView 不支持的容器或编码（例如 MKV 或 HEVC）。可以使用系统播放器打开。"
+      }
+    },
+    "liveEdge": "正在直播边缘",
+    "watchFromStart": "从头观看",
+    "backToLive": "回到直播",
+    "waiting": {
+      "title": "等待直播分片…",
+      "description": "通常几秒内开始播放，录制已在同步进行"
+    },
+    "play": "播放"
+  },
+  "audio": {
+    "defaultTitle": "纯音频录制"
+  }
+}

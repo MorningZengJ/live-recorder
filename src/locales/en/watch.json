@@ -1,0 +1,100 @@
+{
+  "header": {
+    "title": "Watch live"
+  },
+  "notFound": {
+    "title": "Task not found",
+    "message": "This recording task may have been cleared, or the app was just restarted. Finished recordings are available in the library."
+  },
+  "toasts": {
+    "stopping": "Stopping the recording and finalizing the video. The finished file will open automatically when ready."
+  },
+  "badge": {
+    "livePreview": "Live preview"
+  },
+  "placeholder": {
+    "interrupted": {
+      "title": "Live preview ended",
+      "message": "The recording was interrupted. Recorded segments are still kept."
+    },
+    "finalizing": {
+      "title": "Finalizing video",
+      "message": "Recording finished. Finalizing the segments into a video file without re-encoding."
+    },
+    "connecting": {
+      "title": "Connecting to the live stream",
+      "message": "Waiting for ffmpeg to pull the stream and write the first segment. This usually takes a few seconds."
+    }
+  },
+  "notes": {
+    "liveSource": "The preview comes directly from the segments being recorded. Closing this page won't affect the recording.",
+    "finalizing": "Finalizing. The finished video will open automatically when ready."
+  },
+  "actions": {
+    "backToRecord": "Back to Record",
+    "backToRecordDesk": "Back to capture desk",
+    "backToRecover": "Recover recording",
+    "stopAndSave": "Stop & save",
+    "showInFolder": "Show in folder",
+    "library": "Library",
+    "openLibrary": "Open library",
+    "openInSystemPlayer": "Open in system player"
+  },
+  "info": {
+    "recorded": "Recorded",
+    "fileSize": "File size",
+    "quality": "Quality",
+    "runs": "Runs",
+    "runsValue_one": "{{count}} run",
+    "runsValue_other": "{{count}} runs",
+    "encodingSpeed": "Encoding speed {{speed}}",
+    "receiving": "Receiving live data",
+    "plugin": "Plugin",
+    "started": "Started",
+    "reconnects": "Reconnect attempts",
+    "sourceUrl": "Source URL"
+  },
+  "saved": {
+    "summary": "Finalized {{container}} file — duration {{duration}}, size {{size}}."
+  },
+  "processNote": {
+    "title": "Recording runs in the backend process",
+    "description": "Closing the window hides the app to the system tray; recording, the preview service, and finalizing all keep running. If the app exits unexpectedly, written segments can still be recovered from the Record page."
+  },
+  "player": {
+    "errors": {
+      "previewUnsupported": {
+        "title": "Can't preview in the app",
+        "message": "The built-in player doesn't support this live stream's encoding (for example, some HEVC / AV1 streams). Recording continues in the background; after stopping, you can download or open the finished file in a system player."
+      },
+      "previewNetwork": {
+        "title": "Live preview disconnected",
+        "message": "The player can't load preview segments right now. The recording is unaffected and continues in the background; click Retry to reconnect the preview."
+      },
+      "previewStart": {
+        "title": "Live preview failed to start",
+        "message": "The player couldn't load the live preview. The recording is unaffected.",
+        "withDetails": "Player error: {{details}}"
+      },
+      "hlsUnsupported": {
+        "title": "Can't preview in the app",
+        "message": "This system WebView doesn't support HLS live preview. Recording will continue normally."
+      },
+      "vod": {
+        "title": "Can't play this file in the app",
+        "message": "This file may use a container or codec the WebView doesn't support (such as MKV or HEVC). You can open it in a system player."
+      }
+    },
+    "liveEdge": "At the live edge",
+    "watchFromStart": "Watch from start",
+    "backToLive": "Back to live",
+    "waiting": {
+      "title": "Waiting for live segments…",
+      "description": "Playback usually starts within seconds; recording is already underway"
+    },
+    "play": "Play"
+  },
+  "audio": {
+    "defaultTitle": "Audio recording"
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "actions": {
+    "confirm": "确认",
+    "cancel": "取消",
+    "close": "关闭",
+    "save": "保存",
+    "saveChanges": "保存更改",
+    "saved": "已保存",
+    "browse": "浏览",
+    "apply": "应用",
+    "retry": "重试",
+    "delete": "删除",
+    "remove": "移除",
+    "viewDetails": "查看详情",
+    "hideDetails": "收起详情",
+    "clear": "清除",
+    "dismiss": "忽略"
+  },
+  "a11y": {
+    "closeDialog": "关闭",
+    "dismissNotification": "关闭提示",
+    "actionsMenu": "操作菜单"
+  },
+  "status": {
+    "starting": "准备中",
+    "recording": "录制中",
+    "reconnecting": "重连中",
+    "finalizing": "合成中",
+    "completed": "已完成",
+    "interrupted": "已中断",
+    "failed": "失败"
+  },
+  "time": {
+    "justNow": "刚刚",
+    "minutesAgo": "{{count}} 分钟前",
+    "hoursAgo": "{{count}} 小时前",
+    "daysAgo": "{{count}} 天前",
+    "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",
+    "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒",
+    "seconds": "{{seconds}} 秒"
+  },
+  "unknown": {
+    "author": "未知主播",
+    "date": "未知日期",
+    "error": "未知错误",
+    "source": "未知来源"
+  },
+  "counts": {
+    "tasks_other": "{{count}} 个任务",
+    "segments_other": "{{count}} 个分片",
+    "files_other": "{{count}} 个文件",
+    "results_other": "{{count}} 个结果",
+    "items_other": "{{count}} 项",
+    "qualities_other": "{{count}} 个可用画质",
+    "domains_other": "{{count}} 个域名",
+    "pages_other": "{{count}} 页"
+  },
+  "today": "今天",
+  "yesterday": "昨天",
+  "enabled": "已启用",
+  "disabled": "已停用",
+  "loading": "正在加载…",
+  "notAvailable": "—",
+  "pluginSource": {
+    "store": "商店",
+    "local": "本地安装",
+    "linked": "开发链接",
+    "unknown": "未知来源"
+  },
+  "templatePreview": {
+    "title": "示例直播标题",
+    "author": "主播名"
+  }
+}

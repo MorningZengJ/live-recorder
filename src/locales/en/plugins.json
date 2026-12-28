@@ -1,0 +1,183 @@
+{
+  "tabs": {
+    "installed": "Installed",
+    "store": "Plugin store",
+    "local": "Local install"
+  },
+  "installed": {
+    "summary_one": "{{count}} plugin enabled · Plugins are tried in list order, and the first successful result wins",
+    "summary_other": "{{count}} plugins enabled · Plugins are tried in list order, and the first successful result wins",
+    "hotReloadHint": "Plugin file changes hot-reload automatically",
+    "emptyTitle": "No plugins installed yet",
+    "emptyDescription": "The app itself does not resolve any website. Install community plugins from the store, or load a plugin package you are developing locally.",
+    "browseStore": "Browse plugin store",
+    "securityNote": "Plugins are third-party code. The app runs them in a QuickJS sandbox and requires each plugin to declare the network domains it needs; plugins cannot access files, processes, or internal app data. Verify the source is trustworthy before installing. Uninstalling a plugin does not delete existing recordings."
+  },
+  "card": {
+    "notLoaded": "Not loaded",
+    "pendingPermissions": "Permissions pending",
+    "noDescription": "This plugin did not provide a description.",
+    "toggleLabel": "Enable {{name}}",
+    "details": "Details",
+    "approveReload": "Approve permissions and hot-reload",
+    "reload": "Reload",
+    "hideDetails": "Hide details",
+    "permissionsAndSource": "Permissions & source",
+    "moveUp": "Move plugin up",
+    "moveUpHint": "Increase resolution priority",
+    "moveDown": "Move plugin down",
+    "moveDownHint": "Decrease resolution priority",
+    "reloadFromDisk": "Hot-reload from disk",
+    "reloadAction": "Reload",
+    "uninstall": "Uninstall",
+    "approvedDomains": "Approved domains",
+    "noNetwork": "No network permissions",
+    "source": "Source",
+    "pluginId": "Plugin ID: <mono>{{id}}</mono>",
+    "allMatchRules": "All match rules"
+  },
+  "local": {
+    "zip": {
+      "title": "Install a zip package",
+      "description": "Choose a plugin release package. live-recorder-plugin.json must be at the archive root or inside a single top-level folder.",
+      "action": "Choose zip file"
+    },
+    "folder": {
+      "title": "Install a local folder",
+      "description": "Copy a prebuilt plugin directory into the app's plugin folder. After installation it is no longer linked to the source directory.",
+      "action": "Choose plugin folder"
+    },
+    "link": {
+      "title": "Link a development directory",
+      "description": "Copy nothing; watch the directory for changes and hot-reload continuously. Intended for plugin development — run your TypeScript build tool and emit a usable JS entry.",
+      "action": "Choose development directory"
+    },
+    "conventions": {
+      "title": "Plugin package conventions",
+      "storeHeading": "GitHub store listing",
+      "storeTopic": "The repository adds the <code>live-recorder-plugin</code> topic",
+      "storeRelease": "The Release includes <code>live-recorder-plugin.zip</code>",
+      "storeLatestOnly": "The store only installs assets from the latest Release and never runs repository scripts",
+      "structureHeading": "Directory structure",
+      "optional": "optional",
+      "manifestHeading": "Manifest example",
+      "entryNote": "The plugin entry must be a bundled single-file ESM that exports <code>resolve(ctx, { url })</code>. See <code>docs/plugin-api.md</code> and <code>packages/plugin-sdk</code> in the repository for the SDK, build template, and full API reference."
+    }
+  },
+  "toasts": {
+    "reloaded": "{{name}} hot-reloaded",
+    "unchanged": "Plugin has no changes",
+    "uninstalled": "Uninstalled {{name}}",
+    "installed": "Plugin installed and hot-loaded — no restart needed",
+    "updatesAvailable_one": "{{count}} plugin can be updated",
+    "updatesAvailable_other": "{{count}} plugins can be updated",
+    "updateCheckFailed": "Update check failed",
+    "allUpToDate": "All installed plugins are up to date",
+    "tokenSaved": "GitHub token saved",
+    "tokenCleared": "GitHub token cleared"
+  },
+  "removeDialog": {
+    "title": "Uninstall plugin?",
+    "message": "This deactivates and deletes the plugin files for “{{name}}”. Active recordings keep running, and existing video files are unaffected.",
+    "messageLinked": "This deactivates and deletes the plugin files for “{{name}}”. In development-link mode only the link is removed; your original directory is left untouched. Active recordings keep running, and existing video files are unaffected.",
+    "confirm": "Uninstall plugin"
+  },
+  "approveDialog": {
+    "title": "Confirm new network permissions",
+    "message": "The new version of “{{name}}” requests access to the following new domains. Confirming will hot-reload and enable it.",
+    "confirm": "Confirm and hot-reload"
+  },
+  "store": {
+    "searchPlaceholder": "Search plugin name, description, or paste owner/repo / a GitHub repository URL",
+    "search": "Search",
+    "checkUpdates": "Check for updates",
+    "dataSource": "Data from the GitHub topic: <code>live-recorder-plugin</code>",
+    "releaseNote": "Installs the latest Release asset, live-recorder-plugin.zip",
+    "rateLimitHint": "Rate-limited? Configure a GitHub token (private repos and download-count ranking)",
+    "token": {
+      "title": "GitHub token (optional)",
+      "description": "Public repositories need no token. Private repositories need a token with read access to the repository (a classic PAT needs the repo scope; a fine-grained PAT needs access to that repository with Contents: Read). Private repositories must also add the <code>live-recorder-plugin</code> topic and publish a Release containing <code>live-recorder-plugin.zip</code> to appear in search results; a private repository without the topic can be installed by pasting its owner/repo directly. With a token, results are sorted by cumulative Release asset downloads and stars; without a token, by stars. The token is stored in Windows Credential Manager and never written to config files; it is sent only to the GitHub API and never forwarded to plugins.",
+      "collapse": "Collapse",
+      "replace": "Replace token",
+      "configure": "Configure token",
+      "placeholderSaved": "Token saved — enter a new value to replace it",
+      "placeholder": "ghp_… or github_pat_…",
+      "hide": "Hide token",
+      "show": "Show token",
+      "save": "Save token",
+      "note": "The store only downloads Release assets and never runs build scripts from repositories. Public repositories download directly; private repositories authorize downloads through the GitHub API asset endpoint. If you hit “API rate limit exceeded” or insufficient permissions, check or replace your token."
+    },
+    "installError": {
+      "title": "Plugin download or update failed"
+    },
+    "loadError": {
+      "title": "Could not load the plugin store"
+    },
+    "empty": {
+      "searchTitle": "No matching plugins",
+      "title": "No plugins in the store yet",
+      "searchDescription": "No repository matches “{{query}}” with the live-recorder-plugin topic. Private repositories also need this topic and a Release, plus a token with read access, before they appear in search results. You can also paste an owner/repo or repository URL directly to check.",
+      "description": "GitHub repositories appear here once they add the live-recorder-plugin topic and attach live-recorder-plugin.zip to a Release. Private repositories also need the topic and a Release, plus a token with read access; repositories without the topic can be installed by pasting an owner/repo or repository URL.",
+      "viewAll": "View all",
+      "learnGithub": "Learn about GitHub setup"
+    },
+    "private": {
+      "title": "Private repositories",
+      "badge": "Private",
+      "pinned": "Pinned"
+    },
+    "public": {
+      "heading_one": "Public repositories · {{count}} repo",
+      "heading_other": "Public repositories · {{count}} repos",
+      "disclaimer": "Third-party plugins · Verify sources and permissions before installing",
+      "limited": "GitHub returned a large result set; only the first 100 repositories are ranked and paginated.",
+      "emptyTitle": "No matching public repositories",
+      "emptySearchDescription": "No public repository matches “{{query}}” with the live-recorder-plugin topic. View all public repositories, or paste an owner/repo / repository URL directly.",
+      "emptyDescription": "There are no public plugin repositories to show right now."
+    },
+    "sort": {
+      "downloads": "Sorted by downloads and stars",
+      "stars": "Sorted by stars"
+    },
+    "repoCount_one": "{{count}} repo",
+    "repoCount_other": "{{count}} repos",
+    "card": {
+      "updateAvailable": "Update {{tag}} available",
+      "installed": "Installed",
+      "noDescription": "This repository has no description yet.",
+      "missingTopic": "Missing the live-recorder-plugin topic; it will not appear in store search results",
+      "downloadsTitle": "Total downloads of plugin Release assets",
+      "downloads_one": "{{value}} download",
+      "downloads_other": "{{value}} downloads",
+      "updatedAt": "Updated {{time}}",
+      "updateCheckFailed": "Update check failed",
+      "update": "Update",
+      "install": "Install"
+    },
+    "pagination": {
+      "summary": "Page {{page}} of {{total}} · {{size}} per page",
+      "previous": "Previous",
+      "next": "Next"
+    }
+  },
+  "install": {
+    "titleInstall": "Install plugin",
+    "titleUpdate": "Update plugin",
+    "subtitle": "Third-party plugins are provided by community authors. Verify the source and permissions before enabling.",
+    "updateTo": "Update to v{{version}}",
+    "installEnable": "Install and enable",
+    "author": "Author: {{author}}",
+    "replaces": "Will replace the installed version v{{version}}",
+    "networkPermissions": "Network permissions",
+    "noNetworkPermissions": "This plugin does not request any network access.",
+    "newBadge": "New",
+    "sandboxNote": "Plugins can only make network requests to approved domains; they cannot read local files, run programs, or access app data.",
+    "matchPatterns": "Matching URLs",
+    "moreRules_one": "and {{count}} more rule",
+    "moreRules_other": "and {{count}} more rules",
+    "approvalUpdateNotice": "The new version requests additional network permissions. It will only hot-update after you confirm, and active recordings will not be interrupted.",
+    "approvalInstallNotice": "Before installing, confirm access to the domains above. Plugin code runs in a restricted QuickJS sandbox.",
+    "approvalConsent": "I understand this plugin is third-party and agree to grant the network access permissions above",
+    "installedNotice": "Takes effect immediately after installation — no restart required. You can disable or uninstall it anytime under Settings → Plugins."
+  }
+}

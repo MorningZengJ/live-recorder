@@ -1,0 +1,179 @@
+_version: 2
+
+follows:
+  refresh_in_progress_retry:
+    en: "This followed streamer is already refreshing. Please try again later."
+    zh-CN: "该关注项正在刷新中，请稍后再试"
+  refresh_in_progress:
+    en: "This followed streamer is already refreshing."
+    zh-CN: "该关注项正在刷新中"
+  invalid_interval:
+    en: "The refresh interval must be off, or between 1 minute and 7 days (60–604800 seconds)"
+    zh-CN: "刷新间隔需为关闭，或 1 分钟到 7 天（60–604800 秒）"
+  not_live:
+    en: "The streamer is not live right now"
+    zh-CN: "主播当前未开播"
+  not_live_link_saved:
+    en: "%{error} (link saved; refresh after the streamer goes live to fetch the cover)"
+    zh-CN: "%{error}（链接已保存，开播后刷新可补全封面）"
+  resolve_failed:
+    en: "Link saved, but resolving failed: %{error}"
+    zh-CN: "已保存链接，但解析失败：%{error}"
+  url_required:
+    en: "Enter a live stream URL"
+    zh-CN: "请输入直播链接"
+  url_invalid:
+    en: "Enter a valid URL starting with http:// or https://"
+    zh-CN: "请输入合法的网址（以 http:// 或 https:// 开头）"
+  url_scheme:
+    en: "Only http/https links are supported"
+    zh-CN: "只支持 http/https 链接"
+
+covers:
+  invalid_url:
+    en: "Invalid cover URL: %{error}"
+    zh-CN: "封面地址无效: %{error}"
+  scheme_not_allowed:
+    en: "Cover URLs only allow http/https"
+    zh-CN: "封面地址只允许 http/https 协议"
+  missing_host:
+    en: "Cover URL is missing a host name"
+    zh-CN: "封面地址缺少主机名"
+  host_not_allowed:
+    en: "Cover host is not authorized by the plugin: %{host}"
+    zh-CN: "封面域名未被插件授权: %{host}"
+  too_many_redirects:
+    en: "Too many cover redirects"
+    zh-CN: "封面重定向次数过多"
+  redirect_host_not_allowed:
+    en: "Cover redirected to an unauthorized host: %{host}"
+    zh-CN: "封面重定向到未授权域名: %{host}"
+  client_failed:
+    en: "Could not create the cover download client: %{error}"
+    zh-CN: "创建封面下载客户端失败: %{error}"
+  download_failed:
+    en: "Could not download the cover: %{error}"
+    zh-CN: "下载封面失败: %{error}"
+  download_http_failed:
+    en: "Could not download the cover (HTTP %{status})"
+    zh-CN: "下载封面失败（HTTP %{status}）"
+  too_large:
+    en: "The cover file exceeds the 2 MB limit"
+    zh-CN: "封面文件超过 2 MB 上限"
+  read_failed:
+    en: "Could not read the cover data: %{error}"
+    zh-CN: "读取封面数据失败: %{error}"
+  empty_response:
+    en: "The cover response is empty"
+    zh-CN: "封面响应为空"
+  unsupported_type:
+    en: "The cover is not a supported raster image (jpg / png / webp / gif)"
+    zh-CN: "封面不是受支持的栅格图片（jpg / png / webp / gif）"
+
+library:
+  db_open_failed:
+    en: "Could not open the library database: %{error}"
+    zh-CN: "无法打开资料库数据库: %{error}"
+  db_init_failed:
+    en: "Could not initialize the library: %{error}"
+    zh-CN: "初始化资料库失败: %{error}"
+  db_write_failed:
+    en: "Could not write to the library: %{error}"
+    zh-CN: "写入资料库失败: %{error}"
+  db_read_failed:
+    en: "Could not read from the library: %{error}"
+    zh-CN: "读取资料库失败: %{error}"
+  db_update_failed:
+    en: "Could not update the library: %{error}"
+    zh-CN: "更新资料库失败: %{error}"
+  delete_recording_failed:
+    en: "Could not delete the recording record: %{error}"
+    zh-CN: "删除记录失败: %{error}"
+  follow_list_failed:
+    en: "Could not read the follow list: %{error}"
+    zh-CN: "读取关注列表失败: %{error}"
+  follow_read_failed:
+    en: "Could not read the followed streamer: %{error}"
+    zh-CN: "读取关注项失败: %{error}"
+  follow_write_failed:
+    en: "Could not save the followed streamer: %{error}"
+    zh-CN: "写入关注项失败: %{error}"
+  follow_update_failed:
+    en: "Could not update the followed streamer: %{error}"
+    zh-CN: "更新关注项失败: %{error}"
+  follow_cover_update_failed:
+    en: "Could not update the followed streamer's cover: %{error}"
+    zh-CN: "更新关注封面失败: %{error}"
+  follow_cover_time_update_failed:
+    en: "Could not update the followed streamer's cover timestamp: %{error}"
+    zh-CN: "更新关注封面时间失败: %{error}"
+  follow_interval_update_failed:
+    en: "Could not update the followed streamer's refresh interval: %{error}"
+    zh-CN: "更新关注刷新间隔失败: %{error}"
+  follow_delete_failed:
+    en: "Could not delete the followed streamer: %{error}"
+    zh-CN: "删除关注项失败: %{error}"
+
+media:
+  bind_failed:
+    en: "Could not start the local media server: %{error}"
+    zh-CN: "无法启动本地媒体服务: %{error}"
+  configure_failed:
+    en: "Could not configure the local media server: %{error}"
+    zh-CN: "无法配置本地媒体服务: %{error}"
+  port_failed:
+    en: "Could not determine the media server port: %{error}"
+    zh-CN: "无法获取媒体服务端口: %{error}"
+  thread_spawn_failed:
+    en: "Could not start the media server thread: %{error}"
+    zh-CN: "无法启动媒体服务线程: %{error}"
+  playlist_not_found:
+    en: "rewritten playlist not found"
+    zh-CN: "未找到重写的播放列表"
+  preview_not_found:
+    en: "preview session not found"
+    zh-CN: "未找到预览会话"
+  waiting_first_segment:
+    en: "waiting for the first segment"
+    zh-CN: "正在等待第一个分片"
+  bad_run_index:
+    en: "bad run index"
+    zh-CN: "无效的录制批次索引"
+  bad_segment:
+    en: "bad segment"
+    zh-CN: "无效的分片"
+  run_not_found:
+    en: "run not found"
+    zh-CN: "未找到录制批次"
+  not_found:
+    en: "not found"
+    zh-CN: "未找到"
+  recording_not_found:
+    en: "recording not found"
+    zh-CN: "未找到录制"
+  file_missing:
+    en: "file missing"
+    zh-CN: "文件不存在"
+  no_thumbnail:
+    en: "no thumbnail"
+    zh-CN: "没有缩略图"
+  follow_not_found:
+    en: "follow not found"
+    zh-CN: "未找到关注项"
+  no_cover:
+    en: "no cover"
+    zh-CN: "没有封面"
+  cover_file_missing:
+    en: "cover file missing"
+    zh-CN: "封面文件不存在"
+  file_not_found:
+    en: "file not found"
+    zh-CN: "未找到文件"
+  seek_failed:
+    en: "seek failed"
+    zh-CN: "定位失败"
+
+util:
+  write_file_failed:
+    en: "Could not write the file: %{error}"
+    zh-CN: "写入文件失败: %{error}"

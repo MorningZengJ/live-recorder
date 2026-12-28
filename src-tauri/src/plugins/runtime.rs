@@ -97,12 +97,12 @@ const URL_JS: &str = r#"
 
   function parseUrl(input, base) {
     var res = JSON.parse(__lr_url_parse(String(input), base === undefined || base === null ? null : String(base)));
-    if (!res.ok) throw new TypeError("Invalid URL: " + input);
+    if (!res.ok) throw new TypeError(__LR_MSG_INVALID_URL__ + ": " + input);
     return res.data;
   }
 
   function URL(input, base) {
-    if (!(this instanceof URL)) throw new TypeError("URL must be constructed with new");
+    if (!(this instanceof URL)) throw new TypeError(__LR_MSG_URL_CONSTRUCTOR__);
     var p = parseUrl(input, base);
     this.href = p.href;
     this.origin = p.origin;
@@ -156,8 +156,28 @@ fn host_url_parts(input: &str, base: Option<&str>) -> String {
                 "hash": if u.fragment().is_some() { format!("#{}", u.fragment().unwrap_or("")) } else { String::new() }
             }))
         }
-        Err(e) => error_envelope("INVALID_URL", &format!("无效的网址: {e}")),
+        Err(e) => error_envelope(
+            "INVALID_URL",
+            t!("plugins.runtime.invalid_url", error = e).as_ref(),
+        ),
     }
+}
+
+/// Encode translated text as a JavaScript string literal for injection into the bridge scripts.
+fn js_string_literal(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn url_js() -> String {
+    URL_JS
+        .replace(
+            "__LR_MSG_INVALID_URL__",
+            &js_string_literal(&t!("plugins.runtime.js_invalid_url")),
+        )
+        .replace(
+            "__LR_MSG_URL_CONSTRUCTOR__",
+            &js_string_literal(&t!("plugins.runtime.js_url_constructor")),
+        )
 }
 
 fn install_url_shim(ctx: &rquickjs::Ctx<'_>) -> Result<(), PluginRuntimeError> {
@@ -171,7 +191,7 @@ fn install_url_shim(ctx: &rquickjs::Ctx<'_>) -> Result<(), PluginRuntimeError> {
     ctx.globals()
         .set("__lr_url_parse", f)
         .map_err(|e| PluginRuntimeError::new("PLUGIN_RUNTIME", e.to_string()))?;
-    ctx.eval::<(), _>(URL_JS).map_err(|_| {
+    ctx.eval::<(), _>(url_js()).map_err(|_| {
         let (code, message, _) = take_exception(ctx);
         PluginRuntimeError::new(&code, message)
     })?;
@@ -209,9 +229,9 @@ const BOOTSTRAP_JS: &str = r#"
 (function () {
   function unwrap(text) {
     var res;
-    try { res = JSON.parse(text); } catch (e) { throw new Error("宿主桥接返回了无效数据"); }
+    try { res = JSON.parse(text); } catch (e) { throw new Error(__LR_MSG_BRIDGE_INVALID_DATA__); }
     if (!res.ok) {
-      var err = new Error(res.message || "请求失败");
+      var err = new Error(res.message || __LR_MSG_REQUEST_FAILED__);
       err.code = res.code || "UPSTREAM";
       throw err;
     }
@@ -233,7 +253,7 @@ const BOOTSTRAP_JS: &str = r#"
       }
       var body = init.body;
       if (body !== undefined && body !== null && typeof body !== "string") {
-        throw new Error("ctx.fetch 只支持字符串请求体，请先 JSON.stringify");
+        throw new Error(__LR_MSG_FETCH_BODY_STRING__);
       }
       var res = unwrap(__lr_fetch(
         String(init.method || "GET").toUpperCase(),
@@ -289,6 +309,22 @@ const BOOTSTRAP_JS: &str = r#"
 })();
 "#;
 
+fn bootstrap_js() -> String {
+    BOOTSTRAP_JS
+        .replace(
+            "__LR_MSG_BRIDGE_INVALID_DATA__",
+            &js_string_literal(&t!("plugins.runtime.bridge_invalid_data")),
+        )
+        .replace(
+            "__LR_MSG_REQUEST_FAILED__",
+            &js_string_literal(&t!("plugins.runtime.bridge_request_failed")),
+        )
+        .replace(
+            "__LR_MSG_FETCH_BODY_STRING__",
+            &js_string_literal(&t!("plugins.runtime.bridge_fetch_body_string")),
+        )
+}
+
 fn error_envelope(code: &str, message: &str) -> String {
     json!({ "ok": false, "code": code, "message": message }).to_string()
 }
@@ -306,22 +342,38 @@ fn host_fetch(
 ) -> String {
     let remaining = match state.remaining() {
         Some(r) if r > Duration::from_millis(50) => r,
-        _ => return error_envelope("TIMEOUT", "插件解析超时"),
+        _ => return error_envelope("TIMEOUT", t!("plugins.runtime.resolve_timeout").as_ref()),
     };
     let count = state.requests.fetch_add(1, Ordering::SeqCst) + 1;
     if count > MAX_REQUESTS {
-        return error_envelope("PLUGIN_LIMIT", "插件请求次数超过上限");
+        return error_envelope(
+            "PLUGIN_LIMIT",
+            t!("plugins.runtime.request_limit_exceeded").as_ref(),
+        );
     }
     let parsed = match url::Url::parse(url) {
         Ok(u) => u,
-        Err(e) => return error_envelope("INVALID_URL", &format!("请求地址无效: {e}")),
+        Err(e) => {
+            return error_envelope(
+                "INVALID_URL",
+                t!("plugins.runtime.invalid_request_url", error = e).as_ref(),
+            )
+        }
     };
     if !matches!(parsed.scheme(), "http" | "https") {
-        return error_envelope("PLUGIN_PERMISSION", "ctx.fetch 只允许 http/https 协议");
+        return error_envelope(
+            "PLUGIN_PERMISSION",
+            t!("plugins.runtime.fetch_scheme_not_allowed").as_ref(),
+        );
     }
     let host = parsed.host_str().unwrap_or("").to_lowercase();
     if !host_matches(&state.approved_network, &host) {
-        let msg = format!("插件 {} 未被授权访问域名 {host}", state.plugin_id);
+        let msg = t!(
+            "plugins.runtime.host_not_approved",
+            plugin = state.plugin_id,
+            host = host
+        )
+        .to_string();
         state.log(format!("DENIED {method} {url}"));
         return error_envelope("PLUGIN_PERMISSION", &msg);
     }
@@ -340,7 +392,12 @@ fn host_fetch(
         {
             m
         }
-        _ => return error_envelope("INVALID_INPUT", "不支持的 HTTP 方法"),
+        _ => {
+            return error_envelope(
+                "INVALID_INPUT",
+                t!("plugins.runtime.unsupported_http_method").as_ref(),
+            )
+        }
     };
     let mut headers = HeaderMap::new();
     let header_values: std::collections::BTreeMap<String, String> =
@@ -351,15 +408,28 @@ fn host_fetch(
             lower.as_str(),
             "host" | "content-length" | "connection" | "transfer-encoding" | "upgrade" | "proxy"
         ) {
-            return error_envelope("INVALID_HEADER", &format!("不允许设置请求头 {name}"));
+            return error_envelope(
+                "INVALID_HEADER",
+                t!("plugins.runtime.header_not_allowed", header = name).as_ref(),
+            );
         }
         let hname = match HeaderName::from_bytes(name.as_bytes()) {
             Ok(n) => n,
-            Err(_) => return error_envelope("INVALID_HEADER", &format!("请求头名称无效: {name}")),
+            Err(_) => {
+                return error_envelope(
+                    "INVALID_HEADER",
+                    t!("plugins.runtime.invalid_header_name", header = name).as_ref(),
+                )
+            }
         };
         let hvalue = match HeaderValue::from_str(&value) {
             Ok(v) => v,
-            Err(_) => return error_envelope("INVALID_HEADER", &format!("请求头 {name} 的值无效")),
+            Err(_) => {
+                return error_envelope(
+                    "INVALID_HEADER",
+                    t!("plugins.runtime.invalid_header_value", header = name).as_ref(),
+                )
+            }
         };
         headers.insert(hname, hvalue);
     }
@@ -378,9 +448,9 @@ fn host_fetch(
         Ok(r) => r,
         Err(e) => {
             let msg = if e.is_timeout() {
-                "上游请求超时".to_string()
+                t!("plugins.runtime.upstream_timeout").to_string()
             } else {
-                format!("上游请求失败: {e}")
+                t!("plugins.runtime.upstream_failed", error = e).to_string()
             };
             return error_envelope("UPSTREAM", &msg);
         }
@@ -405,11 +475,17 @@ fn host_fetch(
         use std::io::Read;
         let mut reader = response.take((MAX_RESPONSE_BYTES + 1) as u64);
         if let Err(e) = reader.read_to_end(&mut body_bytes) {
-            return error_envelope("UPSTREAM", &format!("读取响应失败: {e}"));
+            return error_envelope(
+                "UPSTREAM",
+                t!("plugins.runtime.read_response_failed", error = e).as_ref(),
+            );
         }
     }
     if body_bytes.len() > MAX_RESPONSE_BYTES {
-        return error_envelope("PLUGIN_LIMIT", "上游响应体超过 4 MB 上限");
+        return error_envelope(
+            "PLUGIN_LIMIT",
+            t!("plugins.runtime.response_too_large").as_ref(),
+        );
     }
     let body_text = String::from_utf8_lossy(&body_bytes).to_string();
     data_envelope(json!({
@@ -424,12 +500,13 @@ fn host_fetch(
 fn redirect_policy(approved_network: Vec<String>) -> Policy {
     Policy::custom(move |attempt| {
         if attempt.previous().len() >= 6 {
-            return attempt.error("重定向次数过多");
+            return attempt.error(t!("plugins.runtime.too_many_redirects").to_string());
         }
         let url = attempt.url();
         let host = url.host_str().unwrap_or("").to_ascii_lowercase();
         if !matches!(url.scheme(), "http" | "https") || !host_matches(&approved_network, &host) {
-            return attempt.error(format!("重定向目标不在授权域名内: {host}"));
+            return attempt
+                .error(t!("plugins.runtime.redirect_host_not_approved", host = host).to_string());
         }
         attempt.follow()
     })
@@ -482,7 +559,11 @@ fn take_exception(ctx: &rquickjs::Ctx<'_>) -> (String, String, Option<String>) {
     if let Ok(s) = exc.get::<String>() {
         return ("PLUGIN_ERROR".into(), s, None);
     }
-    ("PLUGIN_ERROR".into(), "插件执行失败".into(), None)
+    (
+        "PLUGIN_ERROR".into(),
+        t!("plugins.runtime.plugin_execution_failed").to_string(),
+        None,
+    )
 }
 
 fn format_logs(logs: &[String], stack: Option<&str>) -> Option<String> {
@@ -493,7 +574,13 @@ fn format_logs(logs: &[String], stack: Option<&str>) -> Option<String> {
         }
     }
     if !logs.is_empty() {
-        parts.push(format!("--- 插件日志 ---\n{}", logs.join("\n")));
+        parts.push(
+            t!(
+                "plugins.runtime.plugin_logs_section",
+                logs = logs.join("\n")
+            )
+            .to_string(),
+        );
     }
     if parts.is_empty() {
         None
@@ -509,20 +596,27 @@ fn declare_module<'js>(
 ) -> Result<Module<'js, rquickjs::module::Evaluated>, PluginRuntimeError> {
     let declared = Module::declare(ctx.clone(), "plugin", source).map_err(|e| {
         let _ = ctx.catch();
-        PluginRuntimeError::new("PLUGIN_LOAD", format!("插件入口编译失败: {e}"))
+        PluginRuntimeError::new(
+            "PLUGIN_LOAD",
+            t!("plugins.runtime.entry_compile_failed", error = e).to_string(),
+        )
     })?;
     // `eval` returns (module, promise). The promise resolves after module top-level execution.
     let (module, eval_promise) = declared.eval().map_err(|_| {
         let (_, message, stack) = take_exception(ctx);
-        PluginRuntimeError::new("PLUGIN_LOAD", format!("插件入口执行失败: {message}"))
-            .with_details(format_logs(logs, stack.as_deref()).unwrap_or_default())
+        PluginRuntimeError::new(
+            "PLUGIN_LOAD",
+            t!("plugins.runtime.entry_execution_failed", error = message).to_string(),
+        )
+        .with_details(format_logs(logs, stack.as_deref()).unwrap_or_default())
     })?;
     if eval_promise.finish::<()>().is_err() {
         let (_, message, stack) = take_exception(ctx);
-        return Err(
-            PluginRuntimeError::new("PLUGIN_LOAD", format!("插件入口执行失败: {message}"))
-                .with_details(format_logs(logs, stack.as_deref()).unwrap_or_default()),
-        );
+        return Err(PluginRuntimeError::new(
+            "PLUGIN_LOAD",
+            t!("plugins.runtime.entry_execution_failed", error = message).to_string(),
+        )
+        .with_details(format_logs(logs, stack.as_deref()).unwrap_or_default()));
     }
     Ok(module)
 }
@@ -535,7 +629,7 @@ fn plugin_default_export<'js>(
         let _ = ctx.catch();
         PluginRuntimeError::new(
             "PLUGIN_LOAD",
-            "插件入口必须 export default definePlugin({...})",
+            t!("plugins.runtime.entry_missing_default").to_string(),
         )
     })
 }
@@ -558,7 +652,7 @@ pub fn smoke_load(plugin: &LoadedPlugin) -> Result<(), PluginRuntimeError> {
         if resolve.is_none() {
             return Err(PluginRuntimeError::new(
                 "PLUGIN_LOAD",
-                "插件必须导出 resolve(ctx, input) 函数",
+                t!("plugins.runtime.missing_resolve_export").to_string(),
             ));
         }
         Ok(())
@@ -608,7 +702,12 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
             .timeout(Duration::from_secs(15)),
     )
     .build()
-    .map_err(|e| PluginRuntimeError::new("PLUGIN_RUNTIME", format!("HTTP 客户端创建失败: {e}")))?;
+    .map_err(|e| {
+        PluginRuntimeError::new(
+            "PLUGIN_RUNTIME",
+            t!("plugins.runtime.http_client_failed", error = e).to_string(),
+        )
+    })?;
     let state = Arc::new(BridgeState {
         approved_network,
         plugin_id: plugin.manifest.id.clone(),
@@ -675,7 +774,7 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
                 .set("__lr_log", f)
                 .map_err(|e| PluginRuntimeError::new("PLUGIN_RUNTIME", e.to_string()))?;
         }
-        ctx.eval::<(), _>(BOOTSTRAP_JS).map_err(|_| {
+        ctx.eval::<(), _>(bootstrap_js()).map_err(|_| {
             let (code, message, _) = take_exception(&ctx);
             PluginRuntimeError::new(&code, message)
         })?;
@@ -685,7 +784,10 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
         let default_export = plugin_default_export(&module, &ctx)?;
         let resolve_fn: Function = default_export.get("resolve").map_err(|_| {
             let _ = ctx.catch();
-            PluginRuntimeError::new("PLUGIN_LOAD", "插件必须导出 resolve(ctx, input) 函数")
+            PluginRuntimeError::new(
+                "PLUGIN_LOAD",
+                t!("plugins.runtime.missing_resolve_export").to_string(),
+            )
         })?;
 
         let make_ctx: Function = ctx
@@ -710,7 +812,10 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
 
         let resolved_value: Value = if raw.is_promise() {
             let promise = raw.into_promise().ok_or_else(|| {
-                PluginRuntimeError::new("PLUGIN_ERROR", "插件返回了无法处理的 Promise")
+                PluginRuntimeError::new(
+                    "PLUGIN_ERROR",
+                    t!("plugins.runtime.unhandled_promise").to_string(),
+                )
             })?;
             promise.finish::<Value>().map_err(|_| {
                 let (code, message, stack) = take_exception(&ctx);
@@ -728,12 +833,23 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
                 let (code, message, _) = take_exception(&ctx);
                 PluginRuntimeError::new(&code, message)
             })?
-            .ok_or_else(|| PluginRuntimeError::new("PLUGIN_RESULT", "插件 resolve 没有返回结果"))?;
+            .ok_or_else(|| {
+                PluginRuntimeError::new(
+                    "PLUGIN_RESULT",
+                    t!("plugins.runtime.resolve_no_result").to_string(),
+                )
+            })?;
         let text: String = json_string.to_string().map_err(|e| {
-            PluginRuntimeError::new("PLUGIN_RESULT", format!("无法读取插件返回值: {e}"))
+            PluginRuntimeError::new(
+                "PLUGIN_RESULT",
+                t!("plugins.runtime.read_result_failed", error = e).to_string(),
+            )
         })?;
         let value: JsonValue = serde_json::from_str(&text).map_err(|e| {
-            PluginRuntimeError::new("PLUGIN_RESULT", format!("插件返回值不是合法 JSON: {e}"))
+            PluginRuntimeError::new(
+                "PLUGIN_RESULT",
+                t!("plugins.runtime.result_invalid_json", error = e).to_string(),
+            )
         })?;
         Ok(ResolveOutput {
             value,
@@ -751,7 +867,11 @@ pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, Pl
             }
             let logs = state.logs.lock().clone();
             if !logs.is_empty() {
-                let log_text = format!("--- 插件日志 ---\n{}", logs.join("\n"));
+                let log_text = t!(
+                    "plugins.runtime.plugin_logs_section",
+                    logs = logs.join("\n")
+                )
+                .to_string();
                 err.details = Some(match err.details.take() {
                     Some(d) if !d.is_empty() => format!("{d}\n\n{log_text}"),
                     _ => log_text,

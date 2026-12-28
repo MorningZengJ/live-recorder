@@ -189,7 +189,7 @@ impl StoreCache {
                     Err(last_error.unwrap_or_else(|| {
                         AppError::new(
                             "STORE_REFRESH_THROTTLED",
-                            "插件商店刚刚刷新失败，请稍后重试",
+                            t!("store.refresh_throttled").to_string(),
                         )
                     }))
                 }
@@ -204,7 +204,7 @@ impl StoreCache {
                                 tracing::warn!(
                                     code = %err.code,
                                     message = %err.message,
-                                    "写入插件商店缓存失败"
+                                    "failed to write plugin store cache"
                                 );
                             }
                             let mut flights = self.flights.lock();

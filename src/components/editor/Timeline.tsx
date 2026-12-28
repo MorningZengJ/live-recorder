@@ -7,6 +7,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AudioLines,
   ClipboardPaste,
@@ -145,6 +146,7 @@ export function Timeline({
   onDuplicateToNewTrack,
   onDelete,
 }: TimelineProps) {
+  const { t } = useTranslation("editor");
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
@@ -495,7 +497,7 @@ export function Timeline({
     const width = Math.max(4, Math.round(widthMs * pxPerMs));
     const recording = recordingsById[clip.sourceId];
     const info = infoById[clip.sourceId];
-    const title = recording?.title ?? (info ? "素材" : "未知素材");
+    const title = recording?.title ?? (info ? t("media.fallbackTitle") : t("media.unknown"));
     const selected = selectedClipId === clip.id;
     const isVideo = track.kind === "video";
     const muted = clip.muted || track.muted;
@@ -541,7 +543,7 @@ export function Timeline({
         <span
           data-trim-handle="start"
           onPointerDown={(event) => beginTrimDrag(clip, track, "start", event)}
-          title="拖动裁剪片段开头"
+          title={t("clip.trimStart")}
           className="group/handle absolute inset-y-0 left-0 flex w-[10px] cursor-ew-resize items-center justify-start pl-[3px]"
         >
           <span className="pointer-events-none h-6 w-[3px] rounded-full bg-white/0 transition-colors group-hover/clip:bg-white/45 group-hover/handle:bg-white/80" />
@@ -549,7 +551,7 @@ export function Timeline({
         <span
           data-trim-handle="end"
           onPointerDown={(event) => beginTrimDrag(clip, track, "end", event)}
-          title="拖动裁剪片段结尾"
+          title={t("clip.trimEnd")}
           className="group/handle absolute inset-y-0 right-0 flex w-[10px] cursor-ew-resize items-center justify-end pr-[3px]"
         >
           <span className="pointer-events-none h-6 w-[3px] rounded-full bg-white/0 transition-colors group-hover/clip:bg-white/45 group-hover/handle:bg-white/80" />
@@ -561,41 +563,41 @@ export function Timeline({
   return (
     <div className="panel flex h-full min-h-0 flex-col overflow-hidden">
       <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.06] px-2 py-1.5">
-        <span className="mr-1.5 text-[11.5px] font-semibold text-paper/85">时间线</span>
+        <span className="mr-1.5 text-[11.5px] font-semibold text-paper/85">{t("timeline.title")}</span>
         <span className="mr-1 font-mono text-[10.5px] text-muted">
-          {projectClipCount(project)} 片段 · {formatEditorTime(durationMs)}
+          {t("timeline.summary", { count: projectClipCount(project), duration: formatEditorTime(durationMs) })}
         </span>
-        <ToolbarButton label="缩小时间线" onClick={() => onZoom(1 / 1.3)} icon={<ZoomOut size={13} />} />
-        <ToolbarButton label="放大时间线" onClick={() => onZoom(1.3)} icon={<ZoomIn size={13} />} />
-        <ToolbarButton label="适应窗口" onClick={onFit} icon={<Maximize2 size={13} />} />
+        <ToolbarButton label={t("timeline.zoomOut")} onClick={() => onZoom(1 / 1.3)} icon={<ZoomOut size={13} />} />
+        <ToolbarButton label={t("timeline.zoomIn")} onClick={() => onZoom(1.3)} icon={<ZoomIn size={13} />} />
+        <ToolbarButton label={t("timeline.fitToWindow")} onClick={onFit} icon={<Maximize2 size={13} />} />
         <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
         <ToolbarButton
-          label="在播放头分割"
+          label={t("timeline.splitAtPlayhead")}
           disabled={!selectedClip}
           onClick={() => selectedClip && onSplit(selectedClip.clip.id)}
           icon={<Scissors size={13} />}
         />
         <ToolbarButton
-          label="复制片段"
+          label={t("timeline.copyClip")}
           disabled={!selectedClip}
           onClick={() => selectedClip && onCopy(selectedClip.clip.id)}
           icon={<Copy size={13} />}
         />
-        <ToolbarButton label="粘贴到播放头" onClick={onPaste} icon={<ClipboardPaste size={13} />} />
+        <ToolbarButton label={t("timeline.pasteAtPlayhead")} onClick={onPaste} icon={<ClipboardPaste size={13} />} />
         <ToolbarButton
-          label="复制到新轨道"
+          label={t("timeline.duplicateToNewTrack")}
           disabled={!selectedClip}
           onClick={() => selectedClip && onDuplicateToNewTrack(selectedClip.clip.id)}
           icon={<CopyPlus size={13} />}
         />
         <ToolbarButton
-          label="静音片段"
+          label={t("timeline.muteClip")}
           disabled={!selectedClip}
           onClick={() => selectedClip && onToggleClipMute(selectedClip.clip.id)}
           icon={<VolumeX size={13} />}
         />
         <ToolbarButton
-          label="删除片段"
+          label={t("timeline.deleteClip")}
           danger
           disabled={!selectedClip}
           onClick={() => selectedClip && onDelete(selectedClip.clip.id)}
@@ -605,7 +607,7 @@ export function Timeline({
           {playing && (
             <span className="inline-flex items-center gap-1 rounded-full bg-rec-500/12 px-2 py-0.5 text-[10px] text-rec-400">
               <span className="h-1.5 w-1.5 rounded-full bg-rec-500" />
-              播放中
+              {t("timeline.playing")}
             </span>
           )}
           <span className="font-mono text-[10.5px] text-muted">{Math.round(pxPerMs * 1000)} px/s</span>
@@ -683,7 +685,7 @@ export function Timeline({
                 >
                   {!items.length && (
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[10.5px] text-muted/50">
-                      {track.kind === "video" ? "拖入视频素材或从素材箱添加" : "音频轨"}
+                      {track.kind === "video" ? t("track.videoEmptyHint") : t("track.audioEmptyHint")}
                     </span>
                   )}
                   {items.map((item) => renderClip(item, track))}
@@ -697,7 +699,7 @@ export function Timeline({
               className="sticky left-0 z-20 flex shrink-0 items-center border-r border-white/[0.07] bg-ink-900/95 px-2"
               style={{ width: HEADER_W, height: 30 }}
             >
-              <span className="truncate text-[10px] text-muted/70">右键添加轨道</span>
+              <span className="truncate text-[10px] text-muted/70">{t("timeline.rightClickAddTrack")}</span>
             </div>
             <div
               style={{ width: contentW, height: 30 }}
@@ -775,6 +777,7 @@ function TrackHeader({
   onVolume: (trackId: string, volume: number) => void;
   onRemove: (trackId: string) => void;
 }) {
+  const { t } = useTranslation("editor");
   const [draft, setDraft] = useState(track.volume);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -809,12 +812,14 @@ function TrackHeader({
         >
           {label}
         </span>
-        <span className="text-[10px] text-muted">{track.kind === "video" ? "视频" : "音频"}</span>
+        <span className="text-[10px] text-muted">
+          {track.kind === "video" ? t("track.video") : t("track.audio")}
+        </span>
         <button
           type="button"
           onClick={() => onToggleMute(track.id)}
-          aria-label={`${track.muted ? "取消静音" : "静音"} ${label}`}
-          title={track.muted ? "取消静音" : "静音轨道"}
+          aria-label={t(track.muted ? "track.unmuteLabel" : "track.muteLabel", { track: label })}
+          title={t(track.muted ? "track.unmute" : "track.mute")}
           className={cx(
             "ml-auto grid h-5 w-5 place-items-center rounded transition-colors",
             track.muted
@@ -828,8 +833,8 @@ function TrackHeader({
           type="button"
           onClick={() => onRemove(track.id)}
           disabled={!canRemove}
-          aria-label={`删除轨道 ${label}`}
-          title={canRemove ? "删除轨道" : "至少保留一条同类轨道"}
+          aria-label={t("track.removeLabel", { track: label })}
+          title={t(canRemove ? "track.remove" : "track.removeBlocked")}
           className="grid h-5 w-5 place-items-center rounded text-paper/40 transition-colors hover:bg-rec-500/15 hover:text-rec-400 disabled:cursor-not-allowed disabled:opacity-30"
         >
           <Trash2 size={11} />
@@ -842,7 +847,7 @@ function TrackHeader({
           max={200}
           step={1}
           value={Math.round(draft * 100)}
-          aria-label={`${label} 音量`}
+          aria-label={t("track.volumeLabel", { track: label })}
           onChange={(event) => {
             dirtyRef.current = true;
             setDraft(Number(event.target.value) / 100);

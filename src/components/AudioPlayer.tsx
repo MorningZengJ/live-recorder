@@ -1,4 +1,5 @@
 import { AudioLines } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 export function AudioPlayer({
   sourceUrl,
@@ -11,6 +12,7 @@ export function AudioPlayer({
   title?: string;
   autoPlay?: boolean;
 }) {
+  const { t } = useTranslation("watch");
   return (
     <div className="relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/[0.07] bg-ink-900">
       {poster && (
@@ -28,7 +30,7 @@ export function AudioPlayer({
         <div className="min-w-0">
           <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted">Audio recording</div>
           <div className="mt-1 truncate font-display text-[16px] font-semibold text-paper" title={title}>
-            {title ?? "纯音频录制"}
+            {title ?? t("audio.defaultTitle")}
           </div>
         </div>
         <audio

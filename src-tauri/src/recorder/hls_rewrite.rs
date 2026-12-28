@@ -18,15 +18,19 @@ const REWRITE_INTERVAL: Duration = Duration::from_secs(1);
 /// playlist (after redirects) and is used to resolve relative URIs. `keystream` is the
 /// key material supplied by the plugin for the selected pkey.
 pub fn rewrite_media_playlist(text: &str, base_url: &str, keystream: &[u8]) -> AppResult<String> {
-    let base = url::Url::parse(base_url)
-        .map_err(|_| AppError::new("MOULFON_PLAYLIST", "上游播放列表地址无效"))?;
+    let base = url::Url::parse(base_url).map_err(|_| {
+        AppError::new(
+            "MOULFON_PLAYLIST",
+            t!("hls.playlist_url_invalid").to_string(),
+        )
+    })?;
     if text
         .lines()
         .any(|line| line.trim() == "#EXT-X-MOUFLON-ADVERT")
     {
         return Err(AppError::new(
             "MOULFON_ADVERT",
-            "上游返回了广告占位流，未获取到主播真实直播流",
+            t!("hls.advert_stream").to_string(),
         ));
     }
 
@@ -54,7 +58,7 @@ pub fn rewrite_media_playlist(text: &str, base_url: &str, keystream: &[u8]) -> A
             if current_pkey.is_none() {
                 return Err(AppError::new(
                     "MOULFON_KEY_MISSING",
-                    "Mouflon 清单缺少 pkey，插件未声明可用的解密密钥",
+                    t!("hls.missing_pkey").to_string(),
                 ));
             }
             let decrypted = decrypt_mouflon_url(&encoded_url, keystream)?;
@@ -93,7 +97,7 @@ pub fn rewrite_media_playlist(text: &str, base_url: &str, keystream: &[u8]) -> A
     if segment_count == 0 {
         return Err(AppError::new(
             "MOULFON_PLAYLIST",
-            "上游播放列表不包含可解密的分片",
+            t!("hls.no_decryptable_segments").to_string(),
         ));
     }
     let mut result = out.join("\n");
@@ -104,27 +108,34 @@ pub fn rewrite_media_playlist(text: &str, base_url: &str, keystream: &[u8]) -> A
 fn resolve_uri(base: &url::Url, raw: &str) -> AppResult<String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(AppError::new("MOULFON_PLAYLIST", "播放列表包含空 URI"));
+        return Err(AppError::new(
+            "MOULFON_PLAYLIST",
+            t!("hls.empty_uri").to_string(),
+        ));
     }
     let joined = base
         .join(raw)
-        .map_err(|_| AppError::new("MOULFON_PLAYLIST", "播放列表 URI 无法解析"))?;
+        .map_err(|_| AppError::new("MOULFON_PLAYLIST", t!("hls.uri_resolve_failed").to_string()))?;
     if !matches!(joined.scheme(), "http" | "https") {
         return Err(AppError::new(
             "MOULFON_PLAYLIST",
-            "播放列表 URI 只允许 http/https",
+            t!("hls.uri_scheme_not_allowed").to_string(),
         ));
     }
     Ok(joined.to_string())
 }
 
 fn normalize_http_url(raw: &str) -> AppResult<String> {
-    let parsed = url::Url::parse(raw)
-        .map_err(|_| AppError::new("MOULFON_DECRYPT_FAILED", "解密后的分片 URL 无效"))?;
+    let parsed = url::Url::parse(raw).map_err(|_| {
+        AppError::new(
+            "MOULFON_DECRYPT_FAILED",
+            t!("hls.decrypted_url_invalid").to_string(),
+        )
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err(AppError::new(
             "MOULFON_DECRYPT_FAILED",
-            "解密后的分片 URL 非 http/https",
+            t!("hls.decrypted_url_not_http").to_string(),
         ));
     }
     Ok(parsed.to_string())
@@ -172,12 +183,16 @@ impl MouflonInputWorker {
         media: Arc<MediaServer>,
     ) -> AppResult<Self> {
         let spec = quality.segment_decrypt.as_ref().ok_or_else(|| {
-            AppError::internal("MouflonInputWorker 只能用于声明了 segmentDecrypt 的画质")
+            AppError::internal(t!("hls.worker_requires_segment_decrypt").to_string())
         })?;
         if spec.scheme != "mouflon-v2" {
             return Err(AppError::new(
                 "MOULFON_DECRYPT_FAILED",
-                format!("不支持的分片解密方案 `{}`", spec.scheme),
+                t!(
+                    "mouflon.unsupported_decrypt_scheme",
+                    scheme = spec.scheme.clone()
+                )
+                .to_string(),
             ));
         }
         let keystream = pair
@@ -188,16 +203,13 @@ impl MouflonInputWorker {
             .map_err(|e| {
                 AppError::new(
                     "MOULFON_KEY_MISSING",
-                    format!("插件提供的 Mouflon 密钥流无效（pkey {}）：{e}", pair.pkey),
+                    t!("hls.keystream_invalid", pkey = pair.pkey.clone(), error = e).to_string(),
                 )
             })?
             .ok_or_else(|| {
                 AppError::new(
                     "MOULFON_KEY_MISSING",
-                    format!(
-                        "插件未提供 Mouflon 解密密钥流（pkey {}），请检查插件配置",
-                        pair.pkey
-                    ),
+                    t!("hls.keystream_missing", pkey = pair.pkey.clone()).to_string(),
                 )
             })?;
         let upstream_url = append_mouflon_pair(&quality.url, &pair.psch, &pair.pkey)?;
@@ -244,7 +256,11 @@ impl MouflonInputWorker {
                     }
                 }
             })
-            .map_err(|e| AppError::internal(format!("无法启动 HLS 重写线程: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("hls.rewrite_thread_spawn_failed", error = e.to_string()).to_string(),
+                )
+            })?;
 
         Ok(Self {
             shared,
@@ -281,7 +297,9 @@ fn build_client() -> AppResult<Client> {
             .redirect(reqwest::redirect::Policy::limited(6)),
     )
     .build()
-    .map_err(|e| AppError::internal(format!("无法创建 HLS 改写信道: {e}")))
+    .map_err(|e| {
+        AppError::internal(t!("hls.client_build_failed", error = e.to_string()).to_string())
+    })
 }
 
 fn fetch_and_rewrite(
@@ -297,25 +315,35 @@ fn fetch_and_rewrite(
     let response = request.send().map_err(|e| {
         AppError::new(
             "MOULFON_PLAYLIST",
-            format!("无法获取 Mouflon 媒体播放列表: {e}"),
+            t!("hls.playlist_fetch_failed", error = e.to_string()).to_string(),
         )
     })?;
     let status = response.status();
     if !status.is_success() {
         return Err(AppError::new(
             "MOULFON_PLAYLIST",
-            format!("Mouflon 媒体播放列表返回 HTTP {}", status.as_u16()),
+            t!(
+                "hls.playlist_http_status",
+                status = status.as_u16().to_string()
+            )
+            .to_string(),
         ));
     }
     let final_url = response.url().to_string();
-    let bytes = response
-        .bytes()
-        .map_err(|e| AppError::new("MOULFON_PLAYLIST", format!("读取播放列表失败: {e}")))?;
+    let bytes = response.bytes().map_err(|e| {
+        AppError::new(
+            "MOULFON_PLAYLIST",
+            t!("hls.playlist_read_failed", error = e.to_string()).to_string(),
+        )
+    })?;
     if bytes.len() > MAX_PLAYLIST_BYTES {
-        return Err(AppError::new("MOULFON_PLAYLIST", "Mouflon 播放列表过大"));
+        return Err(AppError::new(
+            "MOULFON_PLAYLIST",
+            t!("hls.playlist_too_large").to_string(),
+        ));
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| AppError::new("MOULFON_PLAYLIST", "Mouflon 播放列表不是 UTF-8"))?;
+        .map_err(|_| AppError::new("MOULFON_PLAYLIST", t!("hls.playlist_not_utf8").to_string()))?;
     rewrite_media_playlist(text, &final_url, keystream)
 }
 

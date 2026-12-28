@@ -222,24 +222,33 @@ impl RecorderManager {
     ) -> AppResult<SessionView> {
         let url = url.trim();
         if url.is_empty() {
-            return Err(AppError::invalid_input("请输入直播网址"));
+            return Err(AppError::invalid_input(
+                t!("recorder.url_required").to_string(),
+            ));
         }
         let tools = self.ffmpeg.tools()?;
         let settings = self.settings.read().clone();
         if self.active_recording_count() >= settings.max_concurrent {
             return Err(AppError::new(
                 "CONCURRENCY_LIMIT",
-                format!(
-                    "同时进行的录制已达上限（{} 个），请先停止一个任务或在设置中调整上限",
-                    settings.max_concurrent
-                ),
+                t!(
+                    "recorder.concurrency_limit_with_max",
+                    max = settings.max_concurrent.to_string()
+                )
+                .to_string(),
             ));
         }
         let plugin = self.plugins.get_loaded(plugin_id).ok_or_else(|| {
-            AppError::new("PLUGIN_NOT_FOUND", "插件不存在或已被卸载，请重新解析网址")
+            AppError::new(
+                "PLUGIN_NOT_FOUND",
+                t!("recorder.plugin_not_found").to_string(),
+            )
         })?;
         if !plugin.enabled {
-            return Err(AppError::new("PLUGIN_DISABLED", "插件尚未启用"));
+            return Err(AppError::new(
+                "PLUGIN_DISABLED",
+                t!("recorder.plugin_disabled").to_string(),
+            ));
         }
         let stream = self.plugins.resolve_with_plugin(&plugin, url)?;
         let quality = pick_quality(&stream, quality_id, false)?;
@@ -345,18 +354,23 @@ impl RecorderManager {
             self.media.unregister_preview(&preview_token);
             let _ = fs::remove_dir_all(&work_dir);
             self.emit_change();
-            return Err(AppError::internal(format!("无法启动录制线程: {e}")));
+            return Err(AppError::internal(
+                t!("recorder.spawn_thread_failed", error = e.to_string()).to_string(),
+            ));
         }
         Ok(view)
     }
 
     pub fn stop_recording(&self, id: &str) -> AppResult<()> {
         let Some(shared) = self.find_session(id) else {
-            return Err(AppError::not_found("录制任务"));
+            return Err(AppError::not_found(t!("nouns.recording_task")));
         };
         let status = shared.view.read().status.clone();
         if !status.is_active() {
-            return Err(AppError::new("NOT_RECORDING", "该任务已经结束"));
+            return Err(AppError::new(
+                "NOT_RECORDING",
+                t!("recorder.task_ended").to_string(),
+            ));
         }
         if status == SessionStatus::Finalizing {
             return Ok(());
@@ -395,10 +409,13 @@ impl RecorderManager {
     pub fn dismiss_session(&self, id: &str) -> AppResult<()> {
         let mut sessions = self.sessions.write();
         let Some(pos) = sessions.iter().position(|s| s.view.read().id == id) else {
-            return Err(AppError::not_found("录制任务"));
+            return Err(AppError::not_found(t!("nouns.recording_task")));
         };
         if sessions[pos].view.read().status.is_active() {
-            return Err(AppError::new("TASK_ACTIVE", "任务仍在进行中，无法清除"));
+            return Err(AppError::new(
+                "TASK_ACTIVE",
+                t!("recorder.task_active_cannot_dismiss").to_string(),
+            ));
         }
         sessions.remove(pos);
         drop(sessions);
@@ -448,12 +465,12 @@ impl RecorderManager {
             }
             let crashed = !session.status.is_terminal();
             let error = if crashed {
-                Some("应用上次未正常退出，录制已中断。已完成的分片仍然保留。".to_string())
+                Some(t!("recorder.recovery_crash_error").to_string())
             } else {
                 session
                     .error
                     .clone()
-                    .or_else(|| Some("录制曾中断，已保留未合成的分片".into()))
+                    .or_else(|| Some(t!("recorder.recovery_interrupted_error").to_string()))
             };
             items.push(RecoveryItem {
                 id: session.id.clone(),
@@ -488,18 +505,24 @@ impl RecorderManager {
         let Some(session) = Self::read_session_file(&work_dir) else {
             return Err(AppError::new(
                 "RECOVERY_NOT_FOUND",
-                "找不到可恢复的录制任务",
+                t!("recorder.recovery_not_found").to_string(),
             ));
         };
         if let Some(shared) = self.find_session(id) {
             if shared.view.read().status.is_active() {
-                return Err(AppError::new("TASK_ACTIVE", "该任务仍在进行中"));
+                return Err(AppError::new(
+                    "TASK_ACTIVE",
+                    t!("recorder.task_active").to_string(),
+                ));
             }
         }
         match action {
             RecoveryAction::Discard => {
-                fs::remove_dir_all(&work_dir)
-                    .map_err(|e| AppError::internal(format!("无法删除未完成的录制文件: {e}")))?;
+                fs::remove_dir_all(&work_dir).map_err(|e| {
+                    AppError::internal(
+                        t!("recorder.delete_unfinished_failed", error = e.to_string()).to_string(),
+                    )
+                })?;
                 self.emit_change();
                 Ok(())
             }
@@ -507,7 +530,7 @@ impl RecorderManager {
                 if self.active_recording_count() >= self.settings.read().max_concurrent {
                     return Err(AppError::new(
                         "CONCURRENCY_LIMIT",
-                        "同时进行的录制已达上限，请先停止一个任务",
+                        t!("recorder.concurrency_limit").to_string(),
                     ));
                 }
                 let tools = self.ffmpeg.tools()?;
@@ -529,7 +552,9 @@ impl RecorderManager {
                     Err(e) => {
                         // Keep the session + segments and surface the failure through the error.
                         session.status = SessionStatus::Interrupted;
-                        session.error = Some(format!("合成失败：{}", e.message));
+                        session.error = Some(
+                            t!("recorder.finalize_failed", error = e.message.clone()).to_string(),
+                        );
                         session.error_details = e.details.clone();
                         let _ = persist_session(&work_dir, &session);
                         self.emit_change();
@@ -551,19 +576,19 @@ impl RecorderManager {
         if self.active_recording_count() >= settings.max_concurrent {
             return Err(AppError::new(
                 "CONCURRENCY_LIMIT",
-                "同时进行的录制已达上限，请先停止一个任务",
+                t!("recorder.concurrency_limit").to_string(),
             ));
         }
         let plugin = self.plugins.get_loaded(&session.plugin_id).ok_or_else(|| {
             AppError::new(
                 "PLUGIN_NOT_FOUND",
-                "原插件未安装或已被卸载，请先重新安装该插件再继续录制",
+                t!("recorder.continue_plugin_not_found").to_string(),
             )
         })?;
         if !plugin.enabled {
             return Err(AppError::new(
                 "PLUGIN_DISABLED",
-                "原插件当前未启用，无法继续录制",
+                t!("recorder.continue_plugin_disabled").to_string(),
             ));
         }
         let token = format!(
@@ -639,7 +664,11 @@ impl RecorderManager {
                     None,
                 );
             })
-            .map_err(|e| AppError::internal(format!("无法启动续录线程: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("recorder.resume_thread_failed", error = e.to_string()).to_string(),
+                )
+            })?;
         Ok(())
     }
 }
@@ -670,7 +699,7 @@ fn pick_quality(
         if !fallback_to_default {
             return Err(AppError::new(
                 "QUALITY_UNAVAILABLE",
-                "所选画质已不可用，请重新解析该网址",
+                t!("recorder.quality_unavailable").to_string(),
             ));
         }
     }
@@ -683,7 +712,7 @@ fn pick_quality(
         .qualities
         .first()
         .cloned()
-        .ok_or_else(|| AppError::new("PLUGIN_RESULT", "插件没有返回可用画质"))
+        .ok_or_else(|| AppError::new("PLUGIN_RESULT", t!("recorder.no_qualities").to_string()))
 }
 
 fn persist_session(work_dir: &Path, session: &SessionFile) -> AppResult<()> {
@@ -786,7 +815,11 @@ fn prepare_mouflon_pair(quality: &StreamQuality) -> AppResult<Option<SegmentDecr
     if spec.scheme != "mouflon-v2" {
         return Err(AppError::new(
             "MOULFON_DECRYPT_FAILED",
-            format!("不支持的分片解密方案 `{}`", spec.scheme),
+            t!(
+                "mouflon.unsupported_decrypt_scheme",
+                scheme = spec.scheme.clone()
+            )
+            .to_string(),
         ));
     }
     let usable = spec.pairs.iter().find(|pair| {
@@ -800,7 +833,7 @@ fn prepare_mouflon_pair(quality: &StreamQuality) -> AppResult<Option<SegmentDecr
         Some(pair) => Ok(Some(pair.clone())),
         None => Err(AppError::new(
             "MOULFON_KEY_MISSING",
-            "插件未提供可用的 Mouflon 解密密钥流，无法录制该频道",
+            t!("recorder.mouflon_keystream_unavailable").to_string(),
         )),
     }
 }
@@ -874,7 +907,8 @@ fn run_session(
                             break LoopEnd::Stopped;
                         }
                         failures += 1;
-                        let message = format!("重新解析直播地址失败：{}", e.message);
+                        let message =
+                            t!("recorder.resolve_failed", error = e.message.clone()).to_string();
                         let details = e.details.clone();
                         if !auto_reconnect || failures > MAX_AUTO_RETRIES {
                             mark_interrupted(
@@ -892,12 +926,15 @@ fn run_session(
                         {
                             let mut view = shared.view.write();
                             view.reconnect_attempt = failures;
-                            view.error = Some(format!(
-                                "重新解析失败，{:.0} 秒后进行第 {}/{} 次重连…",
-                                backoff(failures).as_secs_f32(),
-                                failures,
-                                MAX_AUTO_RETRIES
-                            ));
+                            view.error = Some(
+                                t!(
+                                    "recorder.reconnecting_resolve_failed",
+                                    seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
+                                    attempt = failures.to_string(),
+                                    max = MAX_AUTO_RETRIES.to_string()
+                                )
+                                .to_string(),
+                            );
                             view.error_details = details.clone();
                         }
                         session.error = Some(message);
@@ -927,7 +964,7 @@ fn run_session(
                 &mut session,
                 &tools,
                 &work_dir,
-                format!("无法创建录制目录：{e}"),
+                t!("recorder.create_run_dir_failed", error = e.to_string()).to_string(),
                 None,
                 base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
             );
@@ -988,7 +1025,8 @@ fn run_session(
                 run.ended_at = Some(now);
                 run.reason = Some("input_failed".into());
             }
-            let message = format!("无法准备直播输入：{}", e.message);
+            let message =
+                t!("recorder.prepare_input_failed", error = e.message.clone()).to_string();
             failures += 1;
             let should_retry = auto_reconnect && failures <= MAX_AUTO_RETRIES;
             if !should_retry {
@@ -1008,12 +1046,15 @@ fn run_session(
                 let mut view = shared.view.write();
                 view.status = SessionStatus::Reconnecting;
                 view.reconnect_attempt = failures;
-                view.error = Some(format!(
-                    "准备直播输入失败，{:.0} 秒后进行第 {}/{} 次重连…",
-                    backoff(failures).as_secs_f32(),
-                    failures,
-                    MAX_AUTO_RETRIES
-                ));
+                view.error = Some(
+                    t!(
+                        "recorder.reconnecting_input_failed",
+                        seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
+                        attempt = failures.to_string(),
+                        max = MAX_AUTO_RETRIES.to_string()
+                    )
+                    .to_string(),
+                );
                 view.error_details = Some(message.clone());
             }
             session.status = SessionStatus::Reconnecting;
@@ -1043,7 +1084,7 @@ fn run_session(
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let message = format!("无法启动 ffmpeg：{e}");
+                let message = t!("recorder.ffmpeg_spawn_failed", error = e.to_string()).to_string();
                 failures += 1;
                 let should_retry = auto_reconnect && failures <= MAX_AUTO_RETRIES;
                 if !should_retry {
@@ -1062,9 +1103,14 @@ fn run_session(
                 {
                     let mut view = shared.view.write();
                     view.status = SessionStatus::Reconnecting;
-                    view.error = Some(format!(
-                        "启动 ffmpeg 失败，正在进行第 {failures}/{MAX_AUTO_RETRIES} 次重试…"
-                    ));
+                    view.error = Some(
+                        t!(
+                            "recorder.reconnecting_ffmpeg_spawn_failed",
+                            attempt = failures.to_string(),
+                            max = MAX_AUTO_RETRIES.to_string()
+                        )
+                        .to_string(),
+                    );
                     view.error_details = Some(message);
                 }
                 session.status = SessionStatus::Reconnecting;
@@ -1116,9 +1162,10 @@ fn run_session(
                 killed_by_watchdog = true;
                 let _ = child.kill();
                 let _ = child.wait();
+                let watchdog_line = t!("recorder.watchdog_stalled_detail").to_string();
                 shared
                     .control
-                    .push_stderr("[watchdog] 超过 30 秒没有新的媒体数据".into());
+                    .push_stderr(format!("[watchdog] {watchdog_line}"));
                 break None;
             }
             if last_tick.elapsed() >= Duration::from_secs(1) {
@@ -1221,12 +1268,15 @@ fn run_session(
             let mut view = shared.view.write();
             view.status = SessionStatus::Reconnecting;
             view.reconnect_attempt = failures;
-            view.error = Some(format!(
-                "连接中断，{:.0} 秒后进行第 {}/{} 次重连…",
-                backoff(failures).as_secs_f32(),
-                failures,
-                MAX_AUTO_RETRIES
-            ));
+            view.error = Some(
+                t!(
+                    "recorder.reconnecting_connection_lost",
+                    seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
+                    attempt = failures.to_string(),
+                    max = MAX_AUTO_RETRIES.to_string()
+                )
+                .to_string(),
+            );
             view.error_details = if tail.trim().is_empty() {
                 None
             } else {
@@ -1330,7 +1380,7 @@ fn finish_and_finalize(
             manager.emit_finished(shared.view.read().clone());
         }
         Err(e) => {
-            let message = format!("合成失败：{}", e.message);
+            let message = t!("recorder.finalize_failed", error = e.message.clone()).to_string();
             let details = e.details.clone();
             {
                 let mut view = shared.view.write();
@@ -1419,10 +1469,10 @@ fn mark_interrupted(
 
 fn summarize_ffmpeg_error(tail: &str, code: Option<i32>, killed_by_watchdog: bool) -> String {
     if killed_by_watchdog {
-        return "直播流超过 30 秒没有返回新的媒体数据，已中断".into();
+        return t!("recorder.stream_stalled").to_string();
     }
     // Pick the last non-banner line, which usually contains ffmpeg's actual error.
-    let line = tail
+    let line: String = tail
         .lines()
         .rev()
         .map(|l| l.trim())
@@ -1433,11 +1483,17 @@ fn summarize_ffmpeg_error(tail: &str, code: Option<i32>, killed_by_watchdog: boo
                 && !l.starts_with("size=")
                 && !l.starts_with("Press [q]")
         })
-        .unwrap_or("ffmpeg 异常退出");
+        .map(|l| l.to_string())
+        .unwrap_or_else(|| t!("recorder.ffmpeg_exited_unexpectedly").to_string());
     let line: String = line.chars().take(220).collect();
     match code {
-        Some(c) => format!("直播流中断（ffmpeg 退出码 {c}）：{line}"),
-        None => format!("直播流中断：{line}"),
+        Some(c) => t!(
+            "recorder.stream_interrupted_with_code",
+            code = c.to_string(),
+            line = line
+        )
+        .to_string(),
+        None => t!("recorder.stream_interrupted", line = line).to_string(),
     }
 }
 

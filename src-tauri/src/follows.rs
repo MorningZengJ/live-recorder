@@ -93,7 +93,7 @@ impl FollowService {
             return Ok(FollowMutationResult {
                 follow,
                 created,
-                warning: Some("该关注项正在刷新中，请稍后再试".into()),
+                warning: Some(t!("follows.refresh_in_progress_retry").to_string()),
             });
         }
         let follow_id = follow.id.clone();
@@ -112,12 +112,12 @@ impl FollowService {
         let follow = self
             .library
             .follow_get(id)?
-            .ok_or_else(|| AppError::not_found("关注项"))?;
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))?;
         if !self.begin_inflight(id) {
             return Ok(FollowMutationResult {
                 follow,
                 created: false,
-                warning: Some("该关注项正在刷新中".into()),
+                warning: Some(t!("follows.refresh_in_progress").to_string()),
             });
         }
         let result = self.refresh_inner(follow, true);
@@ -133,17 +133,17 @@ impl FollowService {
     pub fn set_interval(&self, id: &str, seconds: i64) -> AppResult<Follow> {
         if seconds != 0 && !(MIN_REFRESH_SECONDS..=MAX_REFRESH_SECONDS).contains(&seconds) {
             return Err(AppError::invalid_input(
-                "刷新间隔需为关闭，或 1 分钟到 7 天（60–604800 秒）",
+                t!("follows.invalid_interval").to_string(),
             ));
         }
         if self.library.follow_get(id)?.is_none() {
-            return Err(AppError::not_found("关注项"));
+            return Err(AppError::not_found(t!("nouns.follow_item")));
         }
         self.library
             .follow_set_interval(id, seconds, &util::now_iso())?;
         self.library
             .follow_get(id)?
-            .ok_or_else(|| AppError::not_found("关注项"))
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))
     }
 
     pub fn remove(&self, id: &str) -> AppResult<()> {
@@ -242,7 +242,7 @@ impl FollowService {
                     warning = Some(
                         profile
                             .message
-                            .unwrap_or_else(|| "主播当前未开播".to_string()),
+                            .unwrap_or_else(|| t!("follows.not_live").to_string()),
                     );
                 }
             }
@@ -250,14 +250,12 @@ impl FollowService {
                 if err.code == "NOT_LIVE" {
                     follow.status = "offline".to_string();
                     follow.last_error = None;
-                    warning = Some(format!(
-                        "{}（链接已保存，开播后刷新可补全封面）",
-                        err.message
-                    ));
+                    warning =
+                        Some(t!("follows.not_live_link_saved", error = err.message).to_string());
                 } else {
                     follow.status = "unknown".to_string();
                     follow.last_error = Some(err.message.clone());
-                    warning = Some(format!("已保存链接，但解析失败：{}", err.message));
+                    warning = Some(t!("follows.resolve_failed", error = err.message).to_string());
                 }
             }
         }
@@ -351,12 +349,16 @@ pub fn interval_due(interval_seconds: i64, last_checked_ms: i64, now_ms: i64) ->
 fn normalize_url(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(AppError::invalid_input("请输入直播链接"));
+        return Err(AppError::invalid_input(
+            t!("follows.url_required").to_string(),
+        ));
     }
     let parsed = url::Url::parse(trimmed)
-        .map_err(|_| AppError::invalid_input("请输入合法的网址（以 http:// 或 https:// 开头）"))?;
+        .map_err(|_| AppError::invalid_input(t!("follows.url_invalid").to_string()))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::invalid_input("只支持 http/https 链接"));
+        return Err(AppError::invalid_input(
+            t!("follows.url_scheme").to_string(),
+        ));
     }
     Ok(trimmed.to_string())
 }

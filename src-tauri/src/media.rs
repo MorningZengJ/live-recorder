@@ -33,14 +33,17 @@ pub struct MediaServer {
 
 impl MediaServer {
     pub fn start(library: Arc<Library>) -> AppResult<Arc<Self>> {
-        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| AppError::internal(format!("无法启动本地媒体服务: {e}")))?;
-        std_listener
-            .set_nonblocking(true)
-            .map_err(|e| AppError::internal(format!("无法配置本地媒体服务: {e}")))?;
+        let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
+            AppError::internal(t!("media.bind_failed", error = e.to_string()).to_string())
+        })?;
+        std_listener.set_nonblocking(true).map_err(|e| {
+            AppError::internal(t!("media.configure_failed", error = e.to_string()).to_string())
+        })?;
         let port = std_listener
             .local_addr()
-            .map_err(|e| AppError::internal(format!("无法获取媒体服务端口: {e}")))?
+            .map_err(|e| {
+                AppError::internal(t!("media.port_failed", error = e.to_string()).to_string())
+            })?
             .port();
         let previews = Arc::new(RwLock::new(HashMap::new()));
         let hls_rewrites = Arc::new(RwLock::new(HashMap::new()));
@@ -75,7 +78,11 @@ impl MediaServer {
                     let _ = axum::serve(listener, app).await;
                 });
             })
-            .map_err(|e| AppError::internal(format!("无法启动媒体服务线程: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("media.thread_spawn_failed", error = e.to_string()).to_string(),
+                )
+            })?;
         Ok(Arc::new(Self {
             port,
             previews,
@@ -145,7 +152,11 @@ impl MediaServer {
 async fn hls_rewrite_handler(State(ctx): State<MediaCtx>, Path(token): Path<String>) -> Response {
     let state = ctx.hls_rewrites.read().get(&token).cloned();
     let Some(state) = state else {
-        return (StatusCode::NOT_FOUND, "rewritten playlist not found").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            t!("media.playlist_not_found").to_string(),
+        )
+            .into_response();
     };
     let playlist = state.read().clone();
     (
@@ -164,7 +175,11 @@ async fn preview_handler(
     Path((token, path)): Path<(String, String)>,
 ) -> Response {
     let Some(state) = ctx.previews.read().get(&token).cloned() else {
-        return (StatusCode::NOT_FOUND, "preview session not found").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            t!("media.preview_not_found").to_string(),
+        )
+            .into_response();
     };
     if path == "live.m3u8" || path == "index.m3u8" {
         // HLS.js retries 5xx responses while waiting for the first segment. Returning an empty
@@ -176,7 +191,7 @@ async fn preview_handler(
                     (header::RETRY_AFTER, "1"),
                     (header::CACHE_CONTROL, "no-store"),
                 ],
-                "waiting for the first segment",
+                t!("media.waiting_first_segment").to_string(),
             )
                 .into_response();
         }
@@ -194,20 +209,24 @@ async fn preview_handler(
     let parts: Vec<&str> = path.split('/').collect();
     if parts.len() == 3 && parts[0] == "seg" {
         let Ok(run_no) = parts[1].parse::<usize>() else {
-            return (StatusCode::BAD_REQUEST, "bad run index").into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                t!("media.bad_run_index").to_string(),
+            )
+                .into_response();
         };
         let file = parts[2];
         if !is_safe_segment_name(file) || run_no == 0 {
-            return (StatusCode::BAD_REQUEST, "bad segment").into_response();
+            return (StatusCode::BAD_REQUEST, t!("media.bad_segment").to_string()).into_response();
         }
         let runs = state.runs();
         let Some(run_dir) = runs.get(run_no - 1) else {
-            return (StatusCode::NOT_FOUND, "run not found").into_response();
+            return (StatusCode::NOT_FOUND, t!("media.run_not_found").to_string()).into_response();
         };
         let seg_path = run_dir.join(file);
         serve_file(&seg_path, &HeaderMap::new(), &Method::GET).await
     } else {
-        (StatusCode::NOT_FOUND, "not found").into_response()
+        (StatusCode::NOT_FOUND, t!("media.not_found").to_string()).into_response()
     }
 }
 
@@ -219,11 +238,17 @@ async fn media_handler(
 ) -> Response {
     let rec = match ctx.library.get(&id) {
         Ok(Some(r)) => r,
-        _ => return (StatusCode::NOT_FOUND, "recording not found").into_response(),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                t!("media.recording_not_found").to_string(),
+            )
+                .into_response()
+        }
     };
     let path = PathBuf::from(&rec.output_path);
     if !path.is_file() {
-        return (StatusCode::NOT_FOUND, "file missing").into_response();
+        return (StatusCode::NOT_FOUND, t!("media.file_missing").to_string()).into_response();
     }
     serve_file(&path, &headers, &method).await
 }
@@ -231,14 +256,20 @@ async fn media_handler(
 async fn thumb_handler(State(ctx): State<MediaCtx>, Path(id): Path<String>) -> Response {
     let rec = match ctx.library.get(&id) {
         Ok(Some(r)) => r,
-        _ => return (StatusCode::NOT_FOUND, "recording not found").into_response(),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                t!("media.recording_not_found").to_string(),
+            )
+                .into_response()
+        }
     };
     let Some(thumb) = rec.thumbnail_path else {
-        return (StatusCode::NOT_FOUND, "no thumbnail").into_response();
+        return (StatusCode::NOT_FOUND, t!("media.no_thumbnail").to_string()).into_response();
     };
     let path = PathBuf::from(thumb);
     if !path.is_file() {
-        return (StatusCode::NOT_FOUND, "no thumbnail").into_response();
+        return (StatusCode::NOT_FOUND, t!("media.no_thumbnail").to_string()).into_response();
     }
     serve_file(&path, &HeaderMap::new(), &Method::GET).await
 }
@@ -246,14 +277,24 @@ async fn thumb_handler(State(ctx): State<MediaCtx>, Path(id): Path<String>) -> R
 async fn follow_cover_handler(State(ctx): State<MediaCtx>, Path(id): Path<String>) -> Response {
     let follow = match ctx.library.follow_get(&id) {
         Ok(Some(f)) => f,
-        _ => return (StatusCode::NOT_FOUND, "follow not found").into_response(),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                t!("media.follow_not_found").to_string(),
+            )
+                .into_response()
+        }
     };
     let Some(cover) = follow.cover_path else {
-        return (StatusCode::NOT_FOUND, "no cover").into_response();
+        return (StatusCode::NOT_FOUND, t!("media.no_cover").to_string()).into_response();
     };
     let path = PathBuf::from(cover);
     if !path.is_file() {
-        return (StatusCode::NOT_FOUND, "cover file missing").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            t!("media.cover_file_missing").to_string(),
+        )
+            .into_response();
     }
     serve_file(&path, &HeaderMap::new(), &Method::GET).await
 }
@@ -329,7 +370,13 @@ fn parse_range(header_value: &str, total: u64) -> Option<Result<(u64, u64), ()>>
 async fn serve_file(path: &FsPath, headers: &HeaderMap, method: &Method) -> Response {
     let meta = match tokio::fs::metadata(path).await {
         Ok(m) if m.is_file() => m,
-        _ => return (StatusCode::NOT_FOUND, "file not found").into_response(),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                t!("media.file_not_found").to_string(),
+            )
+                .into_response()
+        }
     };
     let total = meta.len();
     let content_type = content_type_for(path);
@@ -353,10 +400,20 @@ async fn serve_file(path: &FsPath, headers: &HeaderMap, method: &Method) -> Resp
     let length = if total == 0 { 0 } else { end - start + 1 };
     let mut file = match tokio::fs::File::open(path).await {
         Ok(f) => f,
-        Err(_) => return (StatusCode::NOT_FOUND, "file not found").into_response(),
+        Err(_) => {
+            return (
+                StatusCode::NOT_FOUND,
+                t!("media.file_not_found").to_string(),
+            )
+                .into_response()
+        }
     };
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "seek failed").into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            t!("media.seek_failed").to_string(),
+        )
+            .into_response();
     }
     let mut builder = Response::builder()
         .status(status)

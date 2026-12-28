@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AudioLines,
   CheckCircle2,
@@ -60,6 +61,7 @@ export function TrimDialog({
   onShowLibrary,
   notify,
 }: TrimDialogProps) {
+  const { t } = useTranslation(["editorDialogs", "common"]);
   const audioOnlyByContainer = isAudioOnlyRecording(recording);
   const [info, setInfo] = useState<MediaInfo | null>(null);
   const [probing, setProbing] = useState(true);
@@ -75,8 +77,8 @@ export function TrimDialog({
   const [saveMode, setSaveMode] = useState<SaveMode>("new");
   const [title, setTitle] = useState(
     initialMode === "audio" || audioOnlyByContainer
-      ? `${recording.title} 音频`
-      : `${recording.title} 剪辑`,
+      ? t("trim.defaultTitle.audio", { title: recording.title })
+      : t("trim.defaultTitle.video", { title: recording.title }),
   );
   const [titleTouched, setTitleTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -126,8 +128,12 @@ export function TrimDialog({
   // Default title follows the output kind until the user edits it.
   useEffect(() => {
     if (titleTouched) return;
-    setTitle(`${recording.title} ${outputKind === "audio" ? "音频" : "剪辑"}`);
-  }, [outputKind, recording.title, titleTouched]);
+    setTitle(
+      outputKind === "audio"
+        ? t("trim.defaultTitle.audio", { title: recording.title })
+        : t("trim.defaultTitle.video", { title: recording.title }),
+    );
+  }, [outputKind, recording.title, titleTouched, t]);
 
   // Fast mode only applies to video output.
   useEffect(() => {
@@ -216,15 +222,15 @@ export function TrimDialog({
 
   const rangeError = useMemo(() => {
     if (probing) return null;
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return "请输入有效的起止时间";
-    if (startMs < 0) return "起点不能小于 0";
-    if (endMs <= startMs) return "终点必须晚于起点";
-    if (endMs - startMs < MIN_CLIP_MS) return "裁剪片段至少需要 0.1 秒";
-    if (info && endMs > info.durationMs + 50) return "终点超出素材时长";
-    if (outputKind === "video" && info && !info.hasVideo) return "该素材没有视频，无法导出视频";
-    if (outputKind === "audio" && info && !info.hasAudio) return "该素材没有音频，无法导出音频";
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return t("trim.validation.invalidRange");
+    if (startMs < 0) return t("trim.validation.negativeStart");
+    if (endMs <= startMs) return t("trim.validation.endNotAfterStart");
+    if (endMs - startMs < MIN_CLIP_MS) return t("trim.validation.tooShort");
+    if (info && endMs > info.durationMs + 50) return t("trim.validation.endBeyondDuration");
+    if (outputKind === "video" && info && !info.hasVideo) return t("trim.validation.noVideo");
+    if (outputKind === "audio" && info && !info.hasAudio) return t("trim.validation.noAudio");
     return null;
-  }, [probing, startMs, endMs, info, outputKind]);
+  }, [probing, startMs, endMs, info, outputKind, t]);
 
   const submit = async () => {
     if (rangeError) {
@@ -269,7 +275,13 @@ export function TrimDialog({
     if (Number.isFinite(ms)) setCurrentMs(ms);
   };
 
-  const modalTitle = succeeded ? "导出完成" : activeJob ? "正在导出" : failed ? "导出未完成" : "裁剪 / 导出音频";
+  const modalTitle = succeeded
+    ? t("shared.modalTitle.succeeded")
+    : activeJob
+      ? t("shared.modalTitle.active")
+      : failed
+        ? t("shared.modalTitle.failed")
+        : t("trim.modalTitle.default");
   const subtitle = `${recording.title} · ${formatEditorTime(durationMs, false)}`;
 
   let footer: ReactNode;
@@ -277,7 +289,7 @@ export function TrimDialog({
     footer = (
       <>
         <Button variant="secondary" onClick={onShowLibrary}>
-          返回资料库
+          {t("shared.actions.backToLibrary")}
         </Button>
         <Button
           variant="primary"
@@ -285,24 +297,24 @@ export function TrimDialog({
           disabled={!job.recordingId}
           onClick={() => job.recordingId && onPlay(job.recordingId)}
         >
-          {job.replaced ? "播放原录制" : "播放成片"}
+          {job.replaced ? t("shared.actions.playOriginal") : t("shared.actions.playResult")}
         </Button>
       </>
     );
   } else if (activeJob && job) {
     footer = (
       <Button variant="outline-danger" onClick={() => onCancelJob(job.id)}>
-        取消导出
+        {t("shared.actions.cancelExport")}
       </Button>
     );
   } else if (failed) {
     footer = (
       <>
         <Button variant="ghost" onClick={onClose}>
-          关闭
+          {t("common:actions.close")}
         </Button>
         <Button variant="primary" onClick={resetJob}>
-          返回修改
+          {t("shared.actions.backToEdit")}
         </Button>
       </>
     );
@@ -310,7 +322,7 @@ export function TrimDialog({
     footer = (
       <>
         <Button variant="ghost" onClick={onClose} disabled={submitting}>
-          取消
+          {t("common:actions.cancel")}
         </Button>
         <Button
           variant="primary"
@@ -319,7 +331,7 @@ export function TrimDialog({
           icon={!submitting ? outputKind === "audio" ? <FileAudio size={14} /> : <Scissors size={14} /> : undefined}
           onClick={() => void submit()}
         >
-          {outputKind === "audio" ? "导出音频" : "开始裁剪"}
+          {outputKind === "audio" ? t("trim.actions.exportAudio") : t("trim.actions.startTrim")}
         </Button>
       </>
     );
@@ -349,15 +361,17 @@ export function TrimDialog({
             <CheckCircle2 size={26} />
           </div>
           <div className="font-display text-[17px] font-semibold text-paper">
-            {job.replaced ? "已替换原录制" : "已导出并加入资料库"}
+            {job.replaced ? t("shared.success.replacedTitle") : t("shared.success.exportedTitle")}
           </div>
           <p className="max-w-md text-[12.5px] leading-relaxed text-muted">
             {job.replaced
-              ? "原文件已更新，时长、大小与缩略图已同步刷新。"
-              : "新条目已保存到资料库，可以立即播放或继续剪辑。"}
-            {job.usedFallback ? " 快速无损裁剪不可用，已自动改用精确重编码。" : ""}
+              ? t("trim.success.replacedDescription")
+              : t("trim.success.exportedDescription")}
+            {job.usedFallback ? ` ${t("trim.success.fallbackNote")}` : ""}
           </p>
-          {job.message && job.message !== "已替换原录制" && (
+          {/* Replaced jobs carry a generic confirmation message that duplicates the heading;
+              only show extra notes such as fallback details. */}
+          {job.message && (!job.replaced || job.usedFallback) && (
             <div className="text-[11.5px] text-muted/80">{job.message}</div>
           )}
         </div>
@@ -367,7 +381,7 @@ export function TrimDialog({
             <Loader2 size={18} className="animate-spin text-info-400" />
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-paper">{job.title}</div>
-              <div className="text-[11.5px] text-muted">{job.message ?? "正在导出…"}</div>
+              <div className="text-[11.5px] text-muted">{job.message ?? t("shared.progress.defaultMessage")}</div>
             </div>
             <div className="font-mono text-[13px] text-info-400">{Math.round(job.progress * 100)}%</div>
           </div>
@@ -378,19 +392,23 @@ export function TrimDialog({
             />
           </div>
           <div className="flex items-center justify-between text-[11px] text-muted">
-            <span>{job.status === "queued" ? "排队等待中，前面还有其他导出任务" : "正在编码，请保持应用运行"}</span>
-            {job.speed && <span className="font-mono">速度 {job.speed}</span>}
+            <span>{job.status === "queued" ? t("shared.progress.queued") : t("shared.progress.encoding")}</span>
+            {job.speed && <span className="font-mono">{t("shared.progress.speed", { speed: job.speed })}</span>}
           </div>
         </div>
       ) : failed && job ? (
         <div className="space-y-3">
           <ErrorPanel
-            title={job.status === "cancelled" ? "已取消导出" : "导出失败"}
-            message={job.status === "cancelled" ? "任务已取消，没有生成新文件。" : job.error ?? "未知错误"}
+            title={job.status === "cancelled" ? t("shared.failure.cancelledTitle") : t("shared.failure.failedTitle")}
+            message={
+              job.status === "cancelled"
+                ? t("trim.failure.cancelledMessage")
+                : job.error ?? t("common:unknown.error")
+            }
             details={job.message}
           />
           <div className="text-[12px] leading-relaxed text-muted">
-            可以调整参数后重试；如果原文件正被播放器占用，请先停止播放再选择替换原录制。
+            {t("trim.failure.hint")}
           </div>
         </div>
       ) : (
@@ -428,14 +446,14 @@ export function TrimDialog({
                 </div>
               )}
             <div className="flex w-full flex-wrap items-center gap-2 text-[11.5px] text-muted">
-                <span className="font-mono tabular-nums text-paper/80">当前 {formatEditorTime(currentMs)}</span>
+                <span className="font-mono tabular-nums text-paper/80">{t("trim.preview.current", { time: formatEditorTime(currentMs) })}</span>
                 <button
                   type="button"
                   onClick={setStartFromCurrent}
                   disabled={probing || currentMs >= endMs - MIN_CLIP_MS}
                   className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[11px] text-paper/75 transition-colors hover:bg-white/[0.08] hover:text-paper disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  设为起点
+                  {t("trim.actions.setStart")}
                 </button>
                 <button
                   type="button"
@@ -443,7 +461,7 @@ export function TrimDialog({
                   disabled={probing || currentMs <= startMs + MIN_CLIP_MS}
                   className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[11px] text-paper/75 transition-colors hover:bg-white/[0.08] hover:text-paper disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  设为终点
+                  {t("trim.actions.setEnd")}
                 </button>
               </div>
           </div>
@@ -453,11 +471,11 @@ export function TrimDialog({
             className="no-scrollbar flex min-h-0 flex-col gap-3 overflow-y-auto"
           >
             <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">裁剪范围</div>
+              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">{t("trim.range.title")}</div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11.5px] text-muted">
-                    起点（秒）
+                    {t("trim.range.startLabel")}
                     <input
                       type="number"
                       min={0}
@@ -476,7 +494,7 @@ export function TrimDialog({
                 </div>
                 <div>
                   <label className="block text-[11.5px] text-muted">
-                    终点（秒）
+                    {t("trim.range.endLabel")}
                     <input
                       type="number"
                       min={startMs / 1000}
@@ -495,25 +513,25 @@ export function TrimDialog({
                 </div>
               </div>
               <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11.5px]">
-                <span className="text-muted">片段时长</span>
+                <span className="text-muted">{t("trim.range.duration")}</span>
                 <span className="font-mono text-paper/85">{formatEditorTime(Math.max(0, endMs - startMs))}</span>
               </div>
             </div>
             {probing && (
               <div className="flex items-center gap-2 text-[11.5px] text-muted">
                 <Loader2 size={13} className="animate-spin" />
-                正在读取素材信息…
+                {t("trim.range.probing")}
               </div>
             )}
-            {probeError && <Notice tone="warn">读取素材信息失败：{probeError}</Notice>}
+            {probeError && <Notice tone="warn">{t("trim.range.probeError", { error: probeError })}</Notice>}
 
             <div>
-              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">输出内容</div>
+              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">{t("shared.fields.output")}</div>
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.07] bg-black/20 p-1">
                 {(
                   [
-                    { key: "video" as const, label: "视频（MP4）", icon: Video, disabled: info ? !info.hasVideo : false },
-                    { key: "audio" as const, label: "仅音频", icon: FileAudio, disabled: info ? !info.hasAudio : false },
+                    { key: "video" as const, label: t("shared.fields.videoMp4"), icon: Video, disabled: info ? !info.hasVideo : false },
+                    { key: "audio" as const, label: t("shared.fields.audioOnly"), icon: FileAudio, disabled: info ? !info.hasAudio : false },
                   ]
                 ).map((option) => {
                   const Icon = option.icon;
@@ -537,10 +555,10 @@ export function TrimDialog({
               </div>
               {outputKind === "audio" && (
                 <div className="mt-2 flex items-center gap-2">
-                  <span className="text-[11px] text-muted">音频格式</span>
+                  <span className="text-[11px] text-muted">{t("shared.fields.audioFormat")}</span>
                   {saveMode === "replace" ? (
                     <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-1 font-mono text-[11px] text-paper/75">
-                      {replaceAudioFormat.toUpperCase()}（保持原格式）
+                      {t("shared.fields.keepOriginalFormat", { format: replaceAudioFormat.toUpperCase() })}
                     </span>
                   ) : (
                     <div className="inline-flex gap-1 rounded-lg border border-white/[0.07] bg-black/20 p-0.5">
@@ -566,12 +584,12 @@ export function TrimDialog({
             </div>
 
             <div>
-              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">裁剪方式</div>
+              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">{t("trim.mode.title")}</div>
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.07] bg-black/20 p-1">
                 {(
                   [
-                    { key: "precise" as const, label: "精确（重编码）" },
-                    { key: "fast" as const, label: "快速无损" },
+                    { key: "precise" as const, label: t("trim.mode.precise") },
+                    { key: "fast" as const, label: t("trim.mode.fast") },
                   ]
                 ).map((option) => {
                   const disabled = option.key === "fast" && outputKind === "audio";
@@ -594,12 +612,12 @@ export function TrimDialog({
               </div>
               <div className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
                 {trimMode === "fast"
-                  ? "不重新编码、导出很快；切点会吸附到最近关键帧，实际起止时间可能偏移几秒。失败时自动回退到精确重编码。"
-                  : "逐帧精确裁剪，兼容任意编码与音频提取；耗时取决于片段长度。"}
+                  ? t("trim.mode.fastHint")
+                  : t("trim.mode.preciseHint")}
               </div>
             </div>
             {rangeError && <Notice tone="warn">{rangeError}</Notice>}
-            {submitError && <ErrorPanel title="无法开始导出" message={submitError} compact />}
+            {submitError && <ErrorPanel title={t("shared.errors.startFailed")} message={submitError} compact />}
           </div>
 
           <div
@@ -607,7 +625,7 @@ export function TrimDialog({
             className="no-scrollbar flex min-h-0 flex-col gap-3 overflow-y-auto"
           >
             <div>
-              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">保存方式</div>
+              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">{t("shared.fields.saveMode")}</div>
               <div className="space-y-1.5">
                 <label
                   className={cx(
@@ -625,8 +643,8 @@ export function TrimDialog({
                     className="mt-0.5 accent-[var(--color-rec-500)]"
                   />
                   <span>
-                    <span className="font-medium">另存为新录制</span>
-                    <span className="block text-[10.5px] leading-relaxed text-muted">保留原文件，结果作为新条目进入资料库。</span>
+                    <span className="font-medium">{t("shared.fields.saveAsNew")}</span>
+                    <span className="block text-[10.5px] leading-relaxed text-muted">{t("trim.save.newHint")}</span>
                   </span>
                 </label>
                 <label
@@ -648,13 +666,13 @@ export function TrimDialog({
                     className="mt-0.5 accent-[var(--color-warn-400)]"
                   />
                   <span>
-                    <span className="font-medium">替换原录制</span>
+                    <span className="font-medium">{t("shared.fields.replaceOriginal")}</span>
                     <span className="block text-[10.5px] leading-relaxed text-muted">
                       {canReplace
-                        ? "用裁剪结果覆盖原文件并更新资料库（时长、大小、缩略图）；请先停止播放原文件。"
+                        ? t("trim.save.replaceHint")
                         : outputKind === "audio" && info?.hasVideo
-                          ? "从视频提取音频不能替换原视频，请另存为新录制。"
-                          : "仅单段裁剪且保持原文件容器格式时可用。"}
+                          ? t("trim.save.replaceUnavailableAudio")
+                          : t("trim.save.replaceUnavailableGeneric")}
                     </span>
                   </span>
                 </label>
@@ -662,7 +680,7 @@ export function TrimDialog({
             </div>
 
             <div>
-              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">名称</div>
+              <div className="mb-1.5 text-[11.5px] font-medium text-paper/75">{t("shared.fields.name")}</div>
               <input
                 value={title}
                 maxLength={120}
@@ -670,11 +688,11 @@ export function TrimDialog({
                   setTitleTouched(true);
                   setTitle(event.target.value);
                 }}
-                placeholder="导出文件的名称"
+                placeholder={t("shared.fields.namePlaceholder")}
                 className="input-base h-9 text-[12.5px]"
               />
               <div className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
-                新条目会继承来源录制的作者、插件与来源网址；保存到原录制所在文件夹。
+                {t("trim.name.hint")}
               </div>
             </div>
           </div>

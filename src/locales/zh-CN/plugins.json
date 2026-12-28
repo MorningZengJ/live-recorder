@@ -1,0 +1,177 @@
+{
+  "tabs": {
+    "installed": "已安装",
+    "store": "插件商店",
+    "local": "本地安装"
+  },
+  "installed": {
+    "summary_other": "{{count}} 个插件启用 · 解析时按列表顺序尝试，首个成功结果生效",
+    "hotReloadHint": "修改插件文件会自动热重载",
+    "emptyTitle": "还没有安装插件",
+    "emptyDescription": "应用本身不解析任何网站。可以从商店安装社区插件，或加载本地开发中的插件包。",
+    "browseStore": "浏览插件商店",
+    "securityNote": "插件是第三方代码。应用通过 QuickJS 沙箱执行插件，并要求插件声明所需的网络域名；插件无法访问文件、进程或应用内部数据。安装前请确认来源可信。卸载插件不会删除已有的录制文件。"
+  },
+  "card": {
+    "notLoaded": "未加载",
+    "pendingPermissions": "待确认权限",
+    "noDescription": "这个插件没有提供说明。",
+    "toggleLabel": "启用 {{name}}",
+    "details": "详情",
+    "approveReload": "确认权限并热重载",
+    "reload": "重新加载",
+    "hideDetails": "收起详细信息",
+    "permissionsAndSource": "权限与来源",
+    "moveUp": "上移插件",
+    "moveUpHint": "提高解析优先级",
+    "moveDown": "下移插件",
+    "moveDownHint": "降低解析优先级",
+    "reloadFromDisk": "从磁盘热重载",
+    "reloadAction": "重载",
+    "uninstall": "卸载",
+    "approvedDomains": "已授权域名",
+    "noNetwork": "无网络权限",
+    "source": "来源",
+    "pluginId": "插件 id：<mono>{{id}}</mono>",
+    "allMatchRules": "全部匹配规则"
+  },
+  "local": {
+    "zip": {
+      "title": "安装 zip 包",
+      "description": "选择插件发布包。压缩包根目录或唯一顶层目录下需包含 live-recorder-plugin.json。",
+      "action": "选择 zip 文件"
+    },
+    "folder": {
+      "title": "安装本地文件夹",
+      "description": "复制一份已构建好的插件目录到应用插件目录，安装后与来源目录不再关联。",
+      "action": "选择插件文件夹"
+    },
+    "link": {
+      "title": "链接开发目录",
+      "description": "不复制文件，持续监听目录变化并热重载。适合插件开发；运行 TypeScript 构建工具并输出可用的 JS 入口。",
+      "action": "选择开发目录"
+    },
+    "conventions": {
+      "title": "插件包约定",
+      "storeHeading": "GitHub 商店收录",
+      "storeTopic": "仓库添加 topic <code>live-recorder-plugin</code>",
+      "storeRelease": "Release 附带 <code>live-recorder-plugin.zip</code>",
+      "storeLatestOnly": "商店只安装最新 Release 中的资产，不执行仓库脚本",
+      "structureHeading": "目录结构",
+      "optional": "可选",
+      "manifestHeading": "清单示例",
+      "entryNote": "插件入口必须是打包后的单文件 ESM，导出 <code>resolve(ctx, { url })</code>。SDK、构建模板和完整 API 文档见仓库 <code>docs/plugin-api.md</code> 与 <code>packages/plugin-sdk</code>。"
+    }
+  },
+  "toasts": {
+    "reloaded": "{{name}} 已热重载",
+    "unchanged": "插件没有变化",
+    "uninstalled": "已卸载 {{name}}",
+    "installed": "插件已安装并热加载，无需重启应用",
+    "updatesAvailable_other": "发现 {{count}} 个插件可更新",
+    "updateCheckFailed": "检查更新失败",
+    "allUpToDate": "已安装插件都是最新版本",
+    "tokenSaved": "GitHub Token 已保存",
+    "tokenCleared": "已清除 GitHub Token"
+  },
+  "removeDialog": {
+    "title": "卸载插件？",
+    "message": "将停用并删除「{{name}}」的插件文件。正在进行的录制不会中断，已有视频文件不受影响。",
+    "messageLinked": "将停用并删除「{{name}}」的插件文件。开发链接模式只解除关联，不会删除你的原始目录。正在进行的录制不会中断，已有视频文件不受影响。",
+    "confirm": "卸载插件"
+  },
+  "approveDialog": {
+    "title": "确认新的网络权限",
+    "message": "插件「{{name}}」的新版本请求访问以下新域名。确认后将热重载并启用新版本。",
+    "confirm": "确认并热重载"
+  },
+  "store": {
+    "searchPlaceholder": "搜索插件名称、说明，或粘贴 owner/repo / GitHub 仓库网址",
+    "search": "搜索",
+    "checkUpdates": "检查更新",
+    "dataSource": "数据来自 GitHub topic：<code>live-recorder-plugin</code>",
+    "releaseNote": "安装使用最新 Release 的 live-recorder-plugin.zip",
+    "rateLimitHint": "遇到限流？配置 GitHub Token（私有仓库与按下载数排序）",
+    "token": {
+      "title": "GitHub Token（可选）",
+      "description": "公开仓库无需 Token；私有仓库需要 Token 对该仓库有读取权限（classic PAT 需 repo scope；fine-grained PAT 需授权该仓库并授予 Contents: Read）。私有仓库同样需要添加 topic <code>live-recorder-plugin</code> 并发布包含 <code>live-recorder-plugin.zip</code> 的 Release 才会出现在搜索结果中；未加 topic 的私有仓库可直接粘贴 owner/repo。有 Token 时按 Release 资产累计下载数与 Star 排序，无 Token 时按 Star 排序。Token 保存在 Windows 凭据管理器，不写入配置文件；仅发送给 GitHub API，不会转发给插件。",
+      "collapse": "收起",
+      "replace": "更换 Token",
+      "configure": "配置 Token",
+      "placeholderSaved": "已保存 Token，输入新值可替换",
+      "placeholder": "ghp_… 或 github_pat_…",
+      "hide": "隐藏 Token",
+      "show": "显示 Token",
+      "save": "保存 Token",
+      "note": "商店只下载 Release 资产，不会执行仓库中的构建脚本；公开仓库可直接下载，私有仓库需使用 GitHub API 资产端点授权下载。遇到“API 触发限流”或权限不足时可以检查或更换 Token。"
+    },
+    "installError": {
+      "title": "插件下载或更新失败"
+    },
+    "loadError": {
+      "title": "无法加载插件商店"
+    },
+    "empty": {
+      "searchTitle": "没有找到匹配的插件",
+      "title": "商店还没有收录插件",
+      "searchDescription": "没有仓库同时匹配“{{query}}”与 topic live-recorder-plugin。私有仓库同样需要添加该 topic 并发布 Release，配置有读取权限的 Token 后才会出现在搜索结果中；也可以直接粘贴 owner/repo 或仓库网址检查。",
+      "description": "当一个 GitHub 仓库添加 live-recorder-plugin topic 并在 Release 中附带 live-recorder-plugin.zip 后，就会出现在这里。私有仓库也需要 topic 与 Release，并配置有读取权限的 Token；未加 topic 的仓库可直接粘贴 owner/repo 或仓库网址安装。",
+      "viewAll": "查看全部",
+      "learnGithub": "了解 GitHub 配置"
+    },
+    "private": {
+      "title": "私有仓库",
+      "badge": "私有仓库",
+      "pinned": "置顶"
+    },
+    "public": {
+      "heading_other": "公开仓库 · {{count}} 个",
+      "disclaimer": "第三方插件 · 安装前请确认来源与权限",
+      "limited": "GitHub 返回的结果较多，当前仅对前 100 个仓库排序并分页。",
+      "emptyTitle": "没有匹配的公开仓库",
+      "emptySearchDescription": "没有公开仓库同时匹配“{{query}}”与 topic live-recorder-plugin。可以查看全部公开仓库，或直接粘贴 owner/repo / 仓库网址。",
+      "emptyDescription": "当前没有可展示的公开插件仓库。"
+    },
+    "sort": {
+      "downloads": "按下载数与 Star 排序",
+      "stars": "按 Star 排序"
+    },
+    "repoCount_other": "{{count}} 个",
+    "card": {
+      "updateAvailable": "可更新 {{tag}}",
+      "installed": "已安装",
+      "noDescription": "这个仓库还没有填写说明。",
+      "missingTopic": "未添加 topic live-recorder-plugin，不会出现在商店搜索结果中",
+      "downloadsTitle": "插件 Release 资产累计下载数",
+      "downloads_other": "下载 {{value}}",
+      "updatedAt": "更新于 {{time}}",
+      "updateCheckFailed": "检查更新失败",
+      "update": "更新",
+      "install": "安装"
+    },
+    "pagination": {
+      "summary": "第 {{page}} / {{total}} 页 · 每页 {{size}} 个",
+      "previous": "上一页",
+      "next": "下一页"
+    }
+  },
+  "install": {
+    "titleInstall": "确认安装插件",
+    "titleUpdate": "确认更新插件",
+    "subtitle": "第三方插件由社区作者提供，请确认来源与权限后再启用。",
+    "updateTo": "更新到 v{{version}}",
+    "installEnable": "安装并启用",
+    "author": "作者：{{author}}",
+    "replaces": "将替换已安装版本 v{{version}}",
+    "networkPermissions": "网络权限",
+    "noNetworkPermissions": "此插件未请求任何网络访问权限。",
+    "newBadge": "新增",
+    "sandboxNote": "插件只能在已授权的域名上发起网络请求，无法读取本地文件、运行程序或访问应用数据。",
+    "matchPatterns": "匹配的网址",
+    "moreRules_other": "以及另外 {{count}} 条规则",
+    "approvalUpdateNotice": "新版本请求了额外的网络权限。确认后才会热更新，运行中的录制不会中断。",
+    "approvalInstallNotice": "安装前请确认上方域名的访问权限。插件代码在受限的 QuickJS 沙箱中运行。",
+    "approvalConsent": "我了解该插件来自第三方，并同意授予上述网络访问权限",
+    "installedNotice": "安装后立即生效，无需重启应用。你可以在 设置 → 插件 随时禁用或卸载。"
+  }
+}

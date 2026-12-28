@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Check, Download, ExternalLink, Globe, Package, ShieldAlert } from "lucide-react";
 import type { StagedPluginInfo } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
@@ -12,6 +13,7 @@ interface InstallConfirmModalProps {
 }
 
 export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirmModalProps) {
+  const { t } = useTranslation(["plugins", "common"]);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; details?: string | null; code?: string } | null>(null);
@@ -54,13 +56,13 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
     <Modal
       open={true}
       onClose={handleClose}
-      title={isUpdate ? "确认更新插件" : "确认安装插件"}
-      subtitle="第三方插件由社区作者提供，请确认来源与权限后再启用。"
+      title={isUpdate ? t("install.titleUpdate") : t("install.titleInstall")}
+      subtitle={t("install.subtitle")}
       width="max-w-xl"
       footer={
         <>
           <Button variant="ghost" onClick={handleClose} disabled={busy}>
-            取消
+            {t("common:actions.cancel")}
           </Button>
           <Button
             variant="primary"
@@ -69,7 +71,7 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
             disabled={!canConfirm}
             icon={isUpdate ? <Download size={15} /> : <Package size={15} />}
           >
-            {isUpdate ? `更新到 v${m.version}` : "安装并启用"}
+            {isUpdate ? t("install.updateTo", { version: m.version }) : t("install.installEnable")}
           </Button>
         </>
       }
@@ -101,12 +103,12 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
                 </span>
               )}
               {staged.source.originalPath && <span className="max-w-[280px] truncate">{staged.source.originalPath}</span>}
-              {m.author && <span>作者：{m.author}</span>}
+              {m.author && <span>{t("install.author", { author: m.author })}</span>}
             </div>
             {m.description && <p className="mt-2 text-[12.5px] leading-relaxed text-paper/70">{m.description}</p>}
             {isUpdate && (
               <div className="mt-2 text-[11.5px] text-info-400">
-                将替换已安装版本 v{staged.replacesVersion}
+                {t("install.replaces", { version: staged.replacesVersion })}
               </div>
             )}
           </div>
@@ -115,11 +117,11 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
         <div>
           <div className="mb-2 flex items-center gap-2 text-[12.5px] font-medium text-paper/85">
             <Globe size={14} className="text-muted" />
-            网络权限
+            {t("install.networkPermissions")}
           </div>
           {staged.networkPermissions.length === 0 ? (
             <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-3 text-[12.5px] text-muted">
-              此插件未请求任何网络访问权限。
+              {t("install.noNetworkPermissions")}
             </div>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -133,25 +135,29 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
                   }
                 >
                   {domain}
-                  {newSet.has(domain) && <span className="ml-1.5 font-sans text-[10px] opacity-80">新增</span>}
+                  {newSet.has(domain) && <span className="ml-1.5 font-sans text-[10px] opacity-80">{t("install.newBadge")}</span>}
                 </span>
               ))}
             </div>
           )}
           <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
-            插件只能在已授权的域名上发起网络请求，无法读取本地文件、运行程序或访问应用数据。
+            {t("install.sandboxNote")}
           </p>
         </div>
 
         <div>
-          <div className="mb-2 text-[12.5px] font-medium text-paper/85">匹配的网址</div>
+          <div className="mb-2 text-[12.5px] font-medium text-paper/85">{t("install.matchPatterns")}</div>
           <div className="space-y-1.5">
             {m.match.slice(0, 4).map((p) => (
               <div key={p} className="truncate rounded-lg bg-black/25 px-3 py-1.5 font-mono text-[11.5px] text-paper/65">
                 {p}
               </div>
             ))}
-            {m.match.length > 4 && <div className="text-[11.5px] text-muted">以及另外 {m.match.length - 4} 条规则</div>}
+            {m.match.length > 4 && (
+              <div className="text-[11.5px] text-muted">
+                {t("install.moreRules", { count: m.match.length - 4 })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -162,8 +168,8 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
                 <ShieldAlert size={15} className="mt-0.5 shrink-0" />
                 <span>
                   {isUpdate
-                    ? "新版本请求了额外的网络权限。确认后才会热更新，运行中的录制不会中断。"
-                    : "安装前请确认上方域名的访问权限。插件代码在受限的 QuickJS 沙箱中运行。"}
+                    ? t("install.approvalUpdateNotice")
+                    : t("install.approvalInstallNotice")}
                 </span>
               </div>
             </Notice>
@@ -183,12 +189,12 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
                 className="sr-only"
               />
               <span className="text-[12.5px] leading-relaxed text-paper/80">
-                我了解该插件来自第三方，并同意授予上述网络访问权限
+                {t("install.approvalConsent")}
               </span>
             </label>
           </div>
         ) : (
-          <Notice tone="neutral">安装后立即生效，无需重启应用。你可以在 设置 → 插件 随时禁用或卸载。</Notice>
+          <Notice tone="neutral">{t("install.installedNotice")}</Notice>
         )}
 
         {error && <ErrorPanel message={error.message} details={error.details} code={error.code} compact />}

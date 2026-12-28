@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Trans, useTranslation } from "react-i18next";
 import { AlertTriangle, Loader2, Radio, RotateCw } from "lucide-react";
 import type { Bootstrap, EditJobView, PageKey, SessionView, SettingsTab } from "./lib/types";
 import { api, normalizeError } from "./lib/ipc";
@@ -13,6 +14,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { Button, ConfirmDialog, ToastStack, type ToastItem } from "./components/ui";
 
 export default function App() {
+  const { t, i18n } = useTranslation(["app", "common"]);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [loadError, setLoadError] = useState<{ message: string; details?: string | null; code?: string } | null>(null);
   const [page, setPage] = useState<PageKey>("record");
@@ -83,6 +85,13 @@ export default function App() {
     void refresh();
   }, [refresh]);
 
+  const resolvedLanguage = bootstrap?.resolvedLanguage;
+  useEffect(() => {
+    if (resolvedLanguage && i18n.resolvedLanguage !== resolvedLanguage) {
+      void i18n.changeLanguage(resolvedLanguage);
+    }
+  }, [resolvedLanguage, i18n]);
+
   useEffect(() => {
     let disposed = false;
     api
@@ -143,11 +152,23 @@ export default function App() {
           return { ...prev, sessions: prev.sessions.map((s) => (s.id === view.id ? view : s)) };
         });
         if (view.status === "completed") {
-          notify("success", `「${view.title}」已录制完成并加入资料库`);
+          notify("success", t("app:toasts.sessionCompleted", { title: view.title }));
         } else if (view.status === "interrupted") {
-          notify("error", `「${view.title}」录制中断：${view.error ?? "已保留未合成分片"}`);
+          notify(
+            "error",
+            t("app:toasts.sessionInterrupted", {
+              title: view.title,
+              error: view.error ?? t("app:toasts.sessionInterruptedFallback"),
+            }),
+          );
         } else {
-          notify("error", `「${view.title}」录制失败：${view.error ?? "未知错误"}`);
+          notify(
+            "error",
+            t("app:toasts.sessionFailed", {
+              title: view.title,
+              error: view.error ?? t("app:toasts.unknownError"),
+            }),
+          );
         }
         scheduleRefresh();
       }),
@@ -166,9 +187,15 @@ export default function App() {
         const current = pageRef.current;
         if (current === "editor" || current === "library") return;
         if (job.status === "succeeded") {
-          notify("success", `「${job.title}」${job.replaced ? "已替换原录制" : "已导出并加入资料库"}`);
+          notify(
+            "success",
+            t(job.replaced ? "app:toasts.jobReplaced" : "app:toasts.jobSucceeded", { title: job.title }),
+          );
         } else if (job.status === "failed") {
-          notify("error", `「${job.title}」导出失败：${job.error ?? "未知错误"}`);
+          notify(
+            "error",
+            t("app:toasts.jobFailed", { title: job.title, error: job.error ?? t("app:toasts.unknownError") }),
+          );
         }
       }),
       add<void>("app://confirm-quit", () => setConfirmQuitOpen(true)),
@@ -181,7 +208,7 @@ export default function App() {
       unlisteners.forEach((fn) => fn());
       if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
     };
-  }, [notify, scheduleRefresh]);
+  }, [notify, scheduleRefresh, t]);
 
   const goToPage = useCallback((next: PageKey, sessionId?: string, nextSettingsTab?: SettingsTab) => {
     if (next === "watch" && sessionId) setWatchId(sessionId);
@@ -269,7 +296,7 @@ export default function App() {
         </div>
         {loadError ? (
           <div className="max-w-md text-center">
-            <div className="font-display text-lg font-semibold text-paper">应用初始化失败</div>
+            <div className="font-display text-lg font-semibold text-paper">{t("app:initFailed")}</div>
             <p className="mt-1.5 text-[13px] leading-relaxed text-paper/65">{loadError.message}</p>
             {loadError.details && (
               <pre className="selectable mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-white/[0.07] bg-black/30 p-3 text-left font-mono text-[11px] text-paper/50">
@@ -278,7 +305,7 @@ export default function App() {
             )}
             <div className="mt-4 flex justify-center gap-2">
               <Button variant="primary" onClick={() => void refresh()} icon={<RotateCw size={14} />}>
-                重试
+                {t("common:actions.retry")}
               </Button>
             </div>
           </div>
@@ -287,7 +314,7 @@ export default function App() {
             <div className="font-display text-[15px] font-semibold text-paper/90">Live Recorder</div>
             <div className="mt-1 flex items-center gap-2 text-[12px] text-muted">
               <Loader2 size={13} className="animate-spin" />
-              正在加载插件与录制状态…
+              {t("app:loading")}
             </div>
           </div>
         )}
@@ -395,17 +422,17 @@ export default function App() {
 
       <ConfirmDialog
         open={confirmQuitOpen}
-        title="停止录制并退出？"
+        title={t("app:quit.title")}
         message={
-          <span>
-            当前有 <strong className="text-paper">{activeCount}</strong> 个录制任务。退出前会先停止录制、写完全部分片并尝试合成视频，可能需要等待一段时间。
-            <br />
-            <br />
-            请勿在合成过程中强制结束进程，否则未完成的录制需要在下次启动时恢复。
-          </span>
+          <Trans
+            t={t}
+            i18nKey="app:quit.message"
+            values={{ count: activeCount }}
+            components={{ strong: <strong className="text-paper" /> }}
+          />
         }
-        confirmLabel={quitting ? "正在停止…" : "停止并退出"}
-        cancelLabel="继续录制"
+        confirmLabel={quitting ? t("app:quit.stopping") : t("app:quit.confirm")}
+        cancelLabel={t("app:quit.cancel")}
         danger
         busy={quitting}
         onCancel={() => setConfirmQuitOpen(false)}
@@ -414,10 +441,10 @@ export default function App() {
 
       <ConfirmDialog
         open={pendingNav !== null}
-        title="放弃未保存的剪辑？"
-        message="离开剪辑台后，尚未导出的时间线改动会丢失。已导出的成片不受影响。"
-        confirmLabel="放弃并离开"
-        cancelLabel="继续编辑"
+        title={t("app:unsavedEditor.title")}
+        message={t("app:unsavedEditor.message")}
+        confirmLabel={t("app:unsavedEditor.confirm")}
+        cancelLabel={t("app:unsavedEditor.cancel")}
         danger
         onCancel={() => setPendingNav(null)}
         onConfirm={() => {

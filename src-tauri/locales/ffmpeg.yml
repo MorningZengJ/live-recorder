@@ -1,0 +1,84 @@
+_version: 2
+
+ffmpeg:
+  client_init_failed:
+    en: "Could not create the download client: %{error}"
+    zh-CN: "创建下载客户端失败: %{error}"
+  github_connect_failed:
+    en: "Could not connect to GitHub to query the ffmpeg version: %{error}"
+    zh-CN: "无法连接 GitHub 查询 ffmpeg 版本：%{error}"
+  latest_version_failed:
+    en: "Could not query the latest ffmpeg version (HTTP %{status})"
+    zh-CN: "查询 ffmpeg 最新版本失败（HTTP %{status}）"
+  release_parse_failed:
+    en: "Could not parse the ffmpeg release information: %{error}"
+    zh-CN: "解析 ffmpeg 发布信息失败：%{error}"
+  invalid_version_upstream:
+    en: "The upstream returned an invalid ffmpeg version"
+    zh-CN: "上游返回了无效的 ffmpeg 版本号"
+  essentials_asset_missing:
+    en: "Could not find the essentials_build archive in the upstream release"
+    zh-CN: "上游 Release 中找不到 essentials_build 压缩包"
+  checksum_download_failed:
+    en: "Could not download the SHA-256 checksum: %{error}"
+    zh-CN: "下载 SHA-256 校验值失败：%{error}"
+  checksum_download_http_failed:
+    en: "Could not download the SHA-256 checksum (HTTP %{status})"
+    zh-CN: "下载 SHA-256 校验值失败（HTTP %{status}）"
+  checksum_invalid_format:
+    en: "The SHA-256 checksum returned by the upstream has an invalid format"
+    zh-CN: "上游返回的 SHA-256 校验值格式无效"
+  invalid_version:
+    en: "Invalid ffmpeg version"
+    zh-CN: "无效的 ffmpeg 版本号"
+  download_failed:
+    en: "Could not download ffmpeg: %{error}"
+    zh-CN: "下载 ffmpeg 失败：%{error}"
+  download_http_failed:
+    en: "Could not download ffmpeg (HTTP %{status})"
+    zh-CN: "下载 ffmpeg 失败（HTTP %{status}）"
+  package_too_large:
+    en: "The ffmpeg archive exceeds the size limit"
+    zh-CN: "ffmpeg 压缩包体积超出上限"
+  download_interrupted:
+    en: "ffmpeg download was interrupted: %{error}"
+    zh-CN: "下载 ffmpeg 中断：%{error}"
+  checksum_mismatch:
+    en: "ffmpeg package SHA-256 checksum mismatch (expected %{expected}, got %{actual})"
+    zh-CN: "ffmpeg 安装包 SHA-256 校验失败（期望 %{expected}，实际 %{actual}）"
+  archive_corrupt:
+    en: "The ffmpeg archive is corrupt: %{error}"
+    zh-CN: "ffmpeg 压缩包损坏：%{error}"
+  archive_read_failed:
+    en: "Could not read the archive: %{error}"
+    zh-CN: "读取压缩包失败：%{error}"
+  archive_entry_too_large:
+    en: "Archive entry %{name} has an abnormal size"
+    zh-CN: "压缩包内 %{name} 体积异常"
+  missing_binaries:
+    en: "The ffmpeg archive is missing ffmpeg.exe or ffprobe.exe"
+    zh-CN: "ffmpeg 压缩包中缺少 ffmpeg.exe 或 ffprobe.exe"
+  extracted_ffmpeg_unrunnable:
+    en: "The downloaded ffmpeg cannot run"
+    zh-CN: "下载的 ffmpeg 无法运行"
+  replace_dir_failed:
+    en: "Could not replace the existing ffmpeg directory (it may still be in use by a recording task): %{error}"
+    zh-CN: "无法替换已有 ffmpeg 目录（可能仍被录制任务占用）：%{error}"
+  custom_path_invalid:
+    en: "The custom path is invalid or ffprobe is missing; fell back to other detection results"
+    zh-CN: "自定义路径无效或 ffprobe 缺失，已回退到其他检测结果"
+  custom_path_missing:
+    en: "The custom ffmpeg path does not exist; fell back to other detection results"
+    zh-CN: "自定义的 ffmpeg 路径不存在，已回退到其他检测结果"
+  not_detected:
+    en: "ffmpeg was not detected. Download it or specify the ffmpeg path manually"
+    zh-CN: "未检测到 ffmpeg，请下载或手动指定 ffmpeg 路径"
+  missing:
+    en: "No usable ffmpeg was detected. Go to Settings → Recording Engine to download it or specify a path"
+    zh-CN: "未检测到可用的 ffmpeg，请到“设置 → 录制引擎”下载或指定路径"
+  ffprobe_run_failed:
+    en: "Could not run ffprobe: %{error}"
+    zh-CN: "无法运行 ffprobe: %{error}"
+  ffprobe_parse_failed:
+    en: "Could not parse ffprobe output: %{error}"
+    zh-CN: "解析 ffprobe 输出失败: %{error}"

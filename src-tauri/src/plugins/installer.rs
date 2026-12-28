@@ -83,7 +83,11 @@ fn find_package_root(extracted: &Path) -> AppResult<PathBuf> {
     }
     Err(AppError::new(
         "PLUGIN_MANIFEST",
-        format!("压缩包根目录缺少 {MANIFEST_FILE}"),
+        t!(
+            "plugins.installer.zip_missing_manifest",
+            file = MANIFEST_FILE
+        )
+        .to_string(),
     ))
 }
 
@@ -94,7 +98,7 @@ fn write_staged_meta(
 ) -> AppResult<()> {
     let rel = package_root
         .strip_prefix(staging_dir)
-        .map_err(|_| AppError::internal("失效的暂存路径"))?
+        .map_err(|_| AppError::internal(t!("plugins.installer.invalid_staging_path").to_string()))?
         .to_string_lossy()
         .replace('\\', "/");
     let meta = StagedMeta {
@@ -136,29 +140,46 @@ fn safe_zip_entry_path(name: &str) -> Option<PathBuf> {
 
 /// Extract an untrusted zip into `dest` with size, file-count, traversal and symlink protections.
 fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
-    let file = File::open(zip_path)
-        .map_err(|e| AppError::new("PLUGIN_INSTALL", format!("无法打开插件压缩包: {e}")))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| AppError::new("PLUGIN_INSTALL", format!("不是有效的 zip 压缩包: {e}")))?;
+    let file = File::open(zip_path).map_err(|e| {
+        AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.open_zip_failed", error = e).to_string(),
+        )
+    })?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.invalid_zip", error = e).to_string(),
+        )
+    })?;
     if archive.len() > MAX_PACKAGE_FILES * 2 {
-        return Err(AppError::new("PLUGIN_INSTALL", "压缩包内条目数量超过上限"));
+        return Err(AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.zip_too_many_entries").to_string(),
+        ));
     }
     fs::create_dir_all(dest)?;
     let mut total_written: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| AppError::new("PLUGIN_INSTALL", format!("读取压缩包条目失败: {e}")))?;
+        let mut entry = archive.by_index(i).map_err(|e| {
+            AppError::new(
+                "PLUGIN_INSTALL",
+                t!("plugins.installer.read_zip_entry_failed", error = e).to_string(),
+            )
+        })?;
         let raw_name = entry.name().to_string();
         if let Some(mode) = entry.unix_mode() {
             if mode & 0o170000 == 0o120000 {
-                return Err(AppError::new("PLUGIN_INSTALL", "压缩包不得包含符号链接"));
+                return Err(AppError::new(
+                    "PLUGIN_INSTALL",
+                    t!("plugins.installer.zip_symlink").to_string(),
+                ));
             }
         }
         let Some(rel) = safe_zip_entry_path(&raw_name) else {
             return Err(AppError::new(
                 "PLUGIN_INSTALL",
-                format!("压缩包包含不安全的路径: {raw_name}"),
+                t!("plugins.installer.zip_unsafe_path", path = raw_name).to_string(),
             ));
         };
         let out_path = dest.join(rel);
@@ -173,18 +194,22 @@ fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
         if total_written.saturating_add(declared) > MAX_PACKAGE_BYTES {
             return Err(AppError::new(
                 "PLUGIN_INSTALL",
-                "插件解压后体积超过 40 MB 上限",
+                t!("plugins.installer.zip_extracted_too_large").to_string(),
             ));
         }
         let mut out = File::create(&out_path)?;
         let mut limited = (&mut entry).take(MAX_PACKAGE_BYTES - total_written + 1);
-        let written = std::io::copy(&mut limited, &mut out)
-            .map_err(|e| AppError::new("PLUGIN_INSTALL", format!("解压失败: {e}")))?;
+        let written = std::io::copy(&mut limited, &mut out).map_err(|e| {
+            AppError::new(
+                "PLUGIN_INSTALL",
+                t!("plugins.installer.extract_failed", error = e).to_string(),
+            )
+        })?;
         total_written += written;
         if total_written > MAX_PACKAGE_BYTES {
             return Err(AppError::new(
                 "PLUGIN_INSTALL",
-                "插件解压后体积超过 40 MB 上限",
+                t!("plugins.installer.zip_extracted_too_large").to_string(),
             ));
         }
         out.flush().ok();
@@ -200,7 +225,10 @@ fn copy_dir_safely(
     total: &mut u64,
 ) -> AppResult<()> {
     if depth > MAX_DEPTH {
-        return Err(AppError::new("PLUGIN_INSTALL", "插件目录层级过深"));
+        return Err(AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.dir_too_deep").to_string(),
+        ));
     }
     fs::create_dir_all(dest)?;
     for entry in fs::read_dir(src)?.flatten() {
@@ -210,7 +238,7 @@ fn copy_dir_safely(
         if meta.file_type().is_symlink() {
             return Err(AppError::new(
                 "PLUGIN_INSTALL",
-                format!("插件目录不得包含符号链接: {name}"),
+                t!("plugins.installer.dir_symlink", name = name).to_string(),
             ));
         }
         if meta.is_dir() {
@@ -223,14 +251,14 @@ fn copy_dir_safely(
             if *counter > MAX_PACKAGE_FILES {
                 return Err(AppError::new(
                     "PLUGIN_INSTALL",
-                    "插件目录内文件数量超过上限",
+                    t!("plugins.installer.dir_too_many_files").to_string(),
                 ));
             }
             *total = total.saturating_add(meta.len());
             if *total > MAX_PACKAGE_BYTES {
                 return Err(AppError::new(
                     "PLUGIN_INSTALL",
-                    "插件目录体积超过 40 MB 上限",
+                    t!("plugins.installer.dir_too_large").to_string(),
                 ));
             }
             fs::copy(&path, dest.join(&name))?;
@@ -277,11 +305,16 @@ pub fn stage_zip(
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
     if !zip_path.is_file() {
-        return Err(AppError::invalid_input("选择的插件压缩包不存在"));
+        return Err(AppError::invalid_input(
+            t!("plugins.installer.zip_not_found").to_string(),
+        ));
     }
     let meta = fs::metadata(zip_path)?;
     if meta.len() > MAX_PACKAGE_BYTES * 2 {
-        return Err(AppError::new("PLUGIN_INSTALL", "插件压缩包过大"));
+        return Err(AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.zip_too_large").to_string(),
+        ));
     }
     let (id, dir) = new_staging_dir(staging_root)?;
     let package = dir.join("package");
@@ -323,7 +356,10 @@ pub fn stage_zip_bytes(
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
     if bytes.len() as u64 > MAX_PACKAGE_BYTES * 2 {
-        return Err(AppError::new("PLUGIN_INSTALL", "插件压缩包过大"));
+        return Err(AppError::new(
+            "PLUGIN_INSTALL",
+            t!("plugins.installer.zip_too_large").to_string(),
+        ));
     }
     fs::create_dir_all(staging_root)?;
     let tmp = staging_root.join(format!("download-{}.zip", uuid::Uuid::new_v4().simple()));
@@ -348,7 +384,9 @@ pub fn stage_folder(
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
     if !folder.is_dir() {
-        return Err(AppError::invalid_input("选择的插件目录不存在"));
+        return Err(AppError::invalid_input(
+            t!("plugins.installer.folder_not_found").to_string(),
+        ));
     }
     let (id, dir) = new_staging_dir(staging_root)?;
     let package = dir.join("package");
@@ -390,10 +428,13 @@ pub fn inspect_linked_folder(
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
     if !folder.is_dir() {
-        return Err(AppError::invalid_input("选择的插件目录不存在"));
+        return Err(AppError::invalid_input(
+            t!("plugins.installer.folder_not_found").to_string(),
+        ));
     }
-    let canonical = fs::canonicalize(folder)
-        .map_err(|e| AppError::invalid_input(format!("无法读取插件目录: {e}")))?;
+    let canonical = fs::canonicalize(folder).map_err(|e| {
+        AppError::invalid_input(t!("plugins.installer.read_folder_failed", error = e).to_string())
+    })?;
     let manifest = validate_manifest_file(&canonical)?;
     let source = PluginSource::linked(&canonical.to_string_lossy());
     Ok(build_info(
@@ -416,17 +457,24 @@ pub fn linked_path_from_token(token: &str) -> Option<PathBuf> {
 
 fn read_staged_meta(staging_root: &Path, id: &str) -> AppResult<(PathBuf, StagedMeta)> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(AppError::invalid_input("无效的插件暂存标识"));
+        return Err(AppError::invalid_input(
+            t!("plugins.installer.invalid_staging_id").to_string(),
+        ));
     }
     let dir = staging_root.join(id);
-    let meta: StagedMeta = util::read_json(&dir.join("meta.json"))
-        .ok_or_else(|| AppError::new("STAGING_EXPIRED", "插件暂存已失效，请重新选择安装包"))?;
-    let root = util::safe_join(&dir, &meta.package_root)
-        .ok_or_else(|| AppError::internal("插件暂存目录无效"))?;
+    let meta: StagedMeta = util::read_json(&dir.join("meta.json")).ok_or_else(|| {
+        AppError::new(
+            "STAGING_EXPIRED",
+            t!("plugins.installer.staging_expired").to_string(),
+        )
+    })?;
+    let root = util::safe_join(&dir, &meta.package_root).ok_or_else(|| {
+        AppError::internal(t!("plugins.installer.invalid_staging_dir").to_string())
+    })?;
     if !root.is_dir() {
         return Err(AppError::new(
             "STAGING_EXPIRED",
-            "插件暂存目录已被清理，请重试",
+            t!("plugins.installer.staging_dir_cleaned").to_string(),
         ));
     }
     Ok((root, meta))

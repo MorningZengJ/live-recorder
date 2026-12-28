@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Download,
@@ -91,7 +92,8 @@ export function ExportDialog({
   onPlayRecording,
   onReturnToLibrary,
 }: ExportDialogProps) {
-  const [title, setTitle] = useState(project.name.trim() || "剪辑成片");
+  const { t } = useTranslation(["editorDialogs", "common"]);
+  const [title, setTitle] = useState(project.name.trim() || t("export.defaultTitle"));
   const [outputKind, setOutputKind] = useState<OutputKind>("video");
   const [audioFormat, setAudioFormat] = useState<AudioFormat>("m4a");
   const [sizeKey, setSizeKey] = useState<SizeOption["key"]>("project");
@@ -166,11 +168,11 @@ export function ExportDialog({
     footer = (
       <>
         <Button variant="secondary" icon={<FolderOpen size={13} />} onClick={onReturnToLibrary}>
-          返回资料库
+          {t("shared.actions.backToLibrary")}
         </Button>
         {!job.replaced && (
           <Button variant="ghost" onClick={onClose}>
-            继续编辑
+            {t("export.actions.continueEditing")}
           </Button>
         )}
         <Button
@@ -179,21 +181,21 @@ export function ExportDialog({
           disabled={!job.recordingId}
           onClick={() => job.recordingId && onPlayRecording(job.recordingId)}
         >
-          {job.replaced ? "播放原录制" : "播放成片"}
+          {job.replaced ? t("shared.actions.playOriginal") : t("shared.actions.playResult")}
         </Button>
       </>
     );
   } else if (active && job) {
     footer = (
       <Button variant="outline-danger" onClick={() => onCancelJob(job.id)}>
-        取消导出
+        {t("shared.actions.cancelExport")}
       </Button>
     );
   } else if (failed && job) {
     footer = (
       <>
         <Button variant="ghost" onClick={onClose}>
-          关闭
+          {t("common:actions.close")}
         </Button>
         <Button
           variant="primary"
@@ -203,7 +205,7 @@ export function ExportDialog({
             setSubmitError(null);
           }}
         >
-          返回修改
+          {t("shared.actions.backToEdit")}
         </Button>
       </>
     );
@@ -211,7 +213,7 @@ export function ExportDialog({
     footer = (
       <>
         <Button variant="ghost" onClick={onClose} disabled={submitting}>
-          取消
+          {t("common:actions.cancel")}
         </Button>
         <Button
           variant="primary"
@@ -220,20 +222,26 @@ export function ExportDialog({
           icon={!submitting ? <Download size={14} /> : undefined}
           onClick={() => void submit()}
         >
-          开始导出
+          {t("export.actions.startExport")}
         </Button>
       </>
     );
   }
 
-  const modalTitle = succeeded ? "导出完成" : active ? "正在导出" : failed ? "导出未完成" : "导出剪辑";
+  const modalTitle = succeeded
+    ? t("shared.modalTitle.succeeded")
+    : active
+      ? t("shared.modalTitle.active")
+      : failed
+        ? t("shared.modalTitle.failed")
+        : t("export.modalTitle.default");
 
   return (
     <Modal
       open
       onClose={closeIfIdle}
       title={modalTitle}
-      subtitle={`${project.name || "未命名剪辑"} · ${formatEditorTime(durationMs)}`}
+      subtitle={`${project.name || t("export.untitledProject")} · ${formatEditorTime(durationMs)}`}
       width="max-w-2xl"
       dismissOnBackdrop={!active}
       footer={footer}
@@ -244,12 +252,12 @@ export function ExportDialog({
             <CheckCircle2 size={26} />
           </div>
           <div className="font-display text-[17px] font-semibold text-paper">
-            {job.replaced ? "已替换原录制" : "已导出并加入资料库"}
+            {job.replaced ? t("shared.success.replacedTitle") : t("shared.success.exportedTitle")}
           </div>
           <p className="max-w-md text-[12.5px] leading-relaxed text-muted">
             {job.replaced
-              ? "原文件已被成片覆盖，资料库中的时长、大小与缩略图已同步更新。"
-              : "成片已保存到资料库，可以立即播放或继续调整时间线后重新导出。"}
+              ? t("export.success.replacedDescription")
+              : t("export.success.exportedDescription")}
           </p>
           {job.message && <div className="text-[11.5px] text-muted/80">{job.message}</div>}
         </div>
@@ -259,7 +267,7 @@ export function ExportDialog({
             <Loader2 size={18} className="animate-spin text-info-400" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-medium text-paper">{job.title}</div>
-              <div className="text-[11.5px] text-muted">{job.message ?? "正在导出…"}</div>
+              <div className="text-[11.5px] text-muted">{job.message ?? t("shared.progress.defaultMessage")}</div>
             </div>
             <div className="font-mono text-[13px] text-info-400">{Math.round(job.progress * 100)}%</div>
           </div>
@@ -271,45 +279,49 @@ export function ExportDialog({
           </div>
           <div className="flex items-center justify-between text-[11px] text-muted">
             <span>
-              {job.status === "queued" ? "排队等待中，前面还有其他导出任务" : "正在编码，请保持应用运行"}
+              {job.status === "queued" ? t("shared.progress.queued") : t("shared.progress.encoding")}
             </span>
-            {job.speed && <span className="font-mono">速度 {job.speed}</span>}
+            {job.speed && <span className="font-mono">{t("shared.progress.speed", { speed: job.speed })}</span>}
           </div>
           {saveMode === "replace" && (
-            <Notice tone="info">替换原录制期间预览已卸载，导出结束后自动恢复。</Notice>
+            <Notice tone="info">{t("export.notice.replacePreview")}</Notice>
           )}
         </div>
       ) : failed && job ? (
         <div className="space-y-3">
           <ErrorPanel
-            title={job.status === "cancelled" ? "已取消导出" : "导出失败"}
-            message={job.status === "cancelled" ? "任务已取消，成片没有写入资料库。" : job.error ?? "未知错误"}
+            title={job.status === "cancelled" ? t("shared.failure.cancelledTitle") : t("shared.failure.failedTitle")}
+            message={
+              job.status === "cancelled"
+                ? t("export.failure.cancelledMessage")
+                : job.error ?? t("common:unknown.error")
+            }
             details={job.message}
           />
           <div className="text-[12px] leading-relaxed text-muted">
-            可以调整时间线或导出参数后重试；如果原文件正被播放器占用，请先停止播放再选择替换原录制。
+            {t("export.failure.hint")}
           </div>
         </div>
       ) : (
         <div className="space-y-3.5">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">名称</span>
+              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">{t("shared.fields.name")}</span>
               <input
                 value={title}
                 maxLength={120}
                 onChange={(event) => setTitle(event.target.value)}
-                placeholder="导出文件的名称"
+                placeholder={t("shared.fields.namePlaceholder")}
                 className="input-base h-9 text-[12.5px]"
               />
             </label>
             <div>
-              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">输出内容</span>
+              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">{t("shared.fields.output")}</span>
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.07] bg-black/20 p-1">
                 {(
                   [
-                    { key: "video" as const, label: "视频 MP4", icon: Video },
-                    { key: "audio" as const, label: "仅音频", icon: FileAudio },
+                    { key: "video" as const, label: t("export.outputVideo"), icon: Video },
+                    { key: "audio" as const, label: t("shared.fields.audioOnly"), icon: FileAudio },
                   ]
                 ).map((option) => {
                   const Icon = option.icon;
@@ -337,10 +349,10 @@ export function ExportDialog({
 
           {outputKind === "audio" && (
             <div className="flex items-center gap-2">
-              <span className="text-[11.5px] text-muted">音频格式</span>
+              <span className="text-[11.5px] text-muted">{t("shared.fields.audioFormat")}</span>
               {saveMode === "replace" ? (
                 <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-1 font-mono text-[11px] text-paper/75">
-                  {replaceAudioFormat.toUpperCase()}（保持原格式）
+                  {t("shared.fields.keepOriginalFormat", { format: replaceAudioFormat.toUpperCase() })}
                 </span>
               ) : (
                 <div className="inline-flex gap-1 rounded-lg border border-white/[0.07] bg-black/20 p-0.5">
@@ -364,7 +376,7 @@ export function ExportDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">分辨率</span>
+              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">{t("export.resolution.label")}</span>
               <select
                 value={sizeKey}
                 onChange={(event) => setSizeKey(event.target.value as SizeOption["key"])}
@@ -372,13 +384,15 @@ export function ExportDialog({
               >
                 {sizes.map((option) => (
                   <option key={option.key} value={option.key}>
-                    {option.key === "project" ? `项目画布 · ${option.label}` : option.label}
+                    {option.key === "project"
+                      ? t("export.resolution.projectCanvas", { label: option.label })
+                      : option.label}
                   </option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">帧率</span>
+              <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">{t("export.frameRate.label")}</span>
               <select
                 value={fps}
                 onChange={(event) => setFps(Number(event.target.value))}
@@ -388,7 +402,9 @@ export function ExportDialog({
                   .sort((a, b) => a - b)
                   .map((option) => (
                     <option key={option} value={option}>
-                      {option} fps{option === project.fps ? "（项目）" : ""}
+                      {option === project.fps
+                        ? t("export.frameRate.optionProject", { fps: option })
+                        : t("export.frameRate.option", { fps: option })}
                     </option>
                   ))}
               </select>
@@ -396,7 +412,7 @@ export function ExportDialog({
           </div>
 
           <div>
-            <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">保存方式</span>
+            <span className="mb-1.5 block text-[11.5px] font-medium text-paper/75">{t("shared.fields.saveMode")}</span>
             <div className="space-y-1.5">
               <label
                 className={cx(
@@ -414,9 +430,9 @@ export function ExportDialog({
                   className="mt-0.5 accent-[var(--color-rec-500)]"
                 />
                 <span>
-                  <span className="font-medium">另存为新录制</span>
+                  <span className="font-medium">{t("shared.fields.saveAsNew")}</span>
                   <span className="block text-[10.5px] leading-relaxed text-muted">
-                    成片作为新条目进入资料库，原素材保持不变。
+                    {t("export.save.newHint")}
                   </span>
                 </span>
               </label>
@@ -439,13 +455,15 @@ export function ExportDialog({
                   className="mt-0.5 accent-[var(--color-warn-400)]"
                 />
                 <span>
-                  <span className="font-medium">替换原录制</span>
+                  <span className="font-medium">{t("shared.fields.replaceOriginal")}</span>
                   <span className="block text-[10.5px] leading-relaxed text-muted">
                     {replaceable
-                      ? `用成片覆盖「${targetRecording?.title ?? "原录制"}」并更新资料库；导出期间预览会暂停。`
+                      ? t("export.save.replaceHint", {
+                          title: targetRecording?.title ?? t("export.save.originalRecording"),
+                        })
                       : outputKind === "audio"
-                        ? "仅当工程只有一个纯音频片段且从时间线 0 开始时才能替换原录制。"
-                        : "仅当工程只有一个片段、从时间线 0 开始且素材格式兼容时才能替换原录制。"}
+                        ? t("export.save.replaceUnavailableAudio")
+                        : t("export.save.replaceUnavailableGeneric")}
                   </span>
                 </span>
               </label>
@@ -460,7 +478,7 @@ export function ExportDialog({
             </span>
           </div>
 
-          {submitError && <ErrorPanel title="无法开始导出" message={submitError} compact />}
+          {submitError && <ErrorPanel title={t("shared.errors.startFailed")} message={submitError} compact />}
         </div>
       )}
     </Modal>

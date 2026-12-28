@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, Redo2, Scissors, Undo2 } from "lucide-react";
 import type {
   Bootstrap,
@@ -93,6 +94,7 @@ export function EditorPage({
   onPlayRecording,
   notify,
 }: EditorPageProps) {
+  const { t } = useTranslation(["editor", "common"]);
   const [project, setProject] = useState<EditProject>(() => newEmptyProject());
   const [past, setPast] = useState<EditProject[]>([]);
   const [future, setFuture] = useState<EditProject[]>([]);
@@ -164,7 +166,7 @@ export function EditorPage({
       const firstName = ids
         .map((id) => bootstrap.library.find((rec) => rec.id === id)?.title)
         .find((title): title is string => Boolean(title));
-      if (firstName) next = { ...next, name: `${firstName} 剪辑` };
+      if (firstName) next = { ...next, name: t("page.derivedName", { name: firstName }) };
       if (firstVideoInfo) {
         next = updateProjectSettings(next, {
           width: firstVideoInfo.width ?? next.width,
@@ -245,25 +247,25 @@ export function EditorPage({
     (clipId: string) => {
       const found = findClip(projectRef.current, clipId);
       if (!found) {
-        notify("error", "片段不存在");
+        notify("error", t("toasts.clipMissing"));
         return;
       }
       setClipboard({ clip: { ...found.clip } });
-      notify("info", "片段已复制，可在播放头粘贴");
+      notify("info", t("toasts.clipCopied"));
     },
-    [notify],
+    [notify, t],
   );
 
   const pasteClip = useCallback(
     (trackId?: string | null) => {
       const target = trackId ?? selectedTrackId;
       if (!target) {
-        notify("error", "请先选择目标轨道");
+        notify("error", t("toasts.selectTrackFirst"));
         return;
       }
       commit(pasteClipAt(projectRef.current, clipboard, target, player.timeMs, infoById));
     },
-    [clipboard, commit, infoById, notify, player.timeMs, selectedTrackId],
+    [clipboard, commit, infoById, notify, player.timeMs, selectedTrackId, t],
   );
 
   const deleteClip = useCallback(
@@ -332,14 +334,14 @@ export function EditorPage({
       const current = projectRef.current;
       const kind = findTrack(current, trackId)?.kind;
       if (kind && current.tracks.filter((track) => track.kind === kind).length <= 1) {
-        notify("error", "至少保留一条同类轨道");
+        notify("error", t("toasts.keepOneTrack"));
         return;
       }
       if (!commit(removeTrack(current, trackId))) return;
       setSelectedTrackId((selected) => (selected === trackId ? null : selected));
       setSelectedClipId(null);
     },
-    [commit, notify],
+    [commit, notify, t],
   );
 
   const updateProjectSettingsPatch = useCallback(
@@ -403,9 +405,9 @@ export function EditorPage({
     setSuspended(false);
     if (activeJob.status === "succeeded") {
       setBaseline(JSON.stringify(projectRef.current));
-      notify("success", activeJob.replaced ? "已替换原录制" : "剪辑已导出并加入资料库");
+      notify("success", activeJob.replaced ? t("toasts.exportReplaced") : t("toasts.exportAdded"));
     } else if (activeJob.status === "failed") {
-      notify("error", `导出失败：${activeJob.error ?? "未知错误"}`);
+      notify("error", t("toasts.exportFailed", { message: activeJob.error ?? t("common:unknown.error") }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeJob?.id, activeJob?.status]);
@@ -413,12 +415,12 @@ export function EditorPage({
   const exportRunning = Boolean(activeJob && !isTerminal(activeJob.status));
 
   const commitProjectName = useCallback(() => {
-    const trimmed = nameDraft.trim() || "未命名剪辑";
+    const trimmed = nameDraft.trim() || t("page.untitledProject");
     if (trimmed !== projectRef.current.name) {
       apply(updateProjectSettings(projectRef.current, { name: trimmed }));
     }
     setNameDraft(trimmed);
-  }, [apply, nameDraft]);
+  }, [apply, nameDraft, t]);
 
   const menuItems = useMemo<ContextMenuItem[]>(() => {
     if (!menu) return [];
@@ -429,26 +431,26 @@ export function EditorPage({
       const end = found ? start + (found.clip.sourceEndMs - found.clip.sourceStartMs) : 0;
       const inside = player.timeMs > start && player.timeMs < end;
       return [
-        { id: "split", label: "在播放头分割", hint: "S", disabled: !inside, onSelect: () => splitClip(clipId) },
-        { id: "copy", label: "复制片段", hint: "Ctrl+C", onSelect: () => copyClip(clipId) },
-        { id: "paste", label: "粘贴到播放头", hint: "Ctrl+V", disabled: !clipboard, onSelect: () => pasteClip() },
-        { id: "duplicate", label: "复制到新轨道", onSelect: () => duplicateToNewTrack(clipId) },
+        { id: "split", label: t("menu.splitAtPlayhead"), hint: "S", disabled: !inside, onSelect: () => splitClip(clipId) },
+        { id: "copy", label: t("menu.copyClip"), hint: "Ctrl+C", onSelect: () => copyClip(clipId) },
+        { id: "paste", label: t("menu.pasteAtPlayhead"), hint: "Ctrl+V", disabled: !clipboard, onSelect: () => pasteClip() },
+        { id: "duplicate", label: t("menu.duplicateToNewTrack"), onSelect: () => duplicateToNewTrack(clipId) },
         {
           id: "mute",
-          label: found?.clip.muted ? "取消片段静音" : "静音片段",
+          label: found?.clip.muted ? t("menu.unmuteClip") : t("menu.muteClip"),
           separatorBefore: true,
           onSelect: () => toggleClipMute(clipId),
         },
-        { id: "delete", label: "删除片段", hint: "Del", danger: true, onSelect: () => deleteClip(clipId) },
+        { id: "delete", label: t("menu.deleteClip"), hint: "Del", danger: true, onSelect: () => deleteClip(clipId) },
       ];
     }
     const trackId = menu.trackId;
     const items: ContextMenuItem[] = [
-      { id: "add-video", label: "添加视频轨", onSelect: () => addTrackOfKind("video") },
-      { id: "add-audio", label: "添加音频轨", onSelect: () => addTrackOfKind("audio") },
+      { id: "add-video", label: t("menu.addVideoTrack"), onSelect: () => addTrackOfKind("video") },
+      { id: "add-audio", label: t("menu.addAudioTrack"), onSelect: () => addTrackOfKind("audio") },
       {
         id: "paste",
-        label: "粘贴到播放头",
+        label: t("menu.pasteAtPlayhead"),
         hint: "Ctrl+V",
         separatorBefore: true,
         disabled: !clipboard,
@@ -460,7 +462,7 @@ export function EditorPage({
       const sameKind = project.tracks.filter((item) => item.kind === track?.kind).length;
       items.push({
         id: "remove-track",
-        label: "删除该轨道",
+        label: t("menu.removeTrack"),
         danger: true,
         separatorBefore: true,
         disabled: sameKind <= 1,
@@ -480,6 +482,7 @@ export function EditorPage({
     project,
     removeTrackById,
     splitClip,
+    t,
     toggleClipMute,
   ]);
 
@@ -582,13 +585,13 @@ export function EditorPage({
     <div className="flex min-h-[560px] flex-col gap-3 lg:h-[calc(100vh-56px)] lg:min-h-0 lg:overflow-hidden">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={goLibrary}>
-          返回资料库
+          {t("page.backToLibrary")}
         </Button>
         <span className="h-4 w-px bg-white/[0.1]" />
         <input
           value={nameDraft}
           maxLength={80}
-          aria-label="项目名称"
+          aria-label={t("page.projectName")}
           onChange={(event) => setNameDraft(event.target.value)}
           onBlur={commitProjectName}
           onKeyDown={(event) => {
@@ -597,7 +600,7 @@ export function EditorPage({
               event.currentTarget.blur();
             }
           }}
-          placeholder="未命名剪辑"
+          placeholder={t("page.untitledProject")}
           className="input-base h-8 w-[220px] py-0 text-[12.5px]"
         />
         <span className="font-mono text-[10.5px] text-muted">
@@ -606,8 +609,8 @@ export function EditorPage({
         <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
-            aria-label="撤销"
-            title="撤销 (Ctrl+Z)"
+            aria-label={t("page.undo")}
+            title={t("page.undoTitle")}
             disabled={!past.length}
             onClick={undo}
             className={cx(
@@ -618,8 +621,8 @@ export function EditorPage({
           </button>
           <button
             type="button"
-            aria-label="重做"
-            title="重做 (Ctrl+Shift+Z)"
+            aria-label={t("page.redo")}
+            title={t("page.redoTitle")}
             disabled={!future.length}
             onClick={redo}
             className="grid h-8 w-8 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-paper/70 transition-colors hover:bg-white/[0.07] hover:text-paper disabled:cursor-not-allowed disabled:opacity-35"
@@ -631,10 +634,10 @@ export function EditorPage({
             size="sm"
             icon={<Download size={13} />}
             disabled={clipCount === 0 || exportRunning || suspended}
-            title={clipCount === 0 ? "时间线为空，先添加素材" : "导出剪辑"}
+            title={clipCount === 0 ? t("page.exportEmptyTitle") : t("page.exportTitle")}
             onClick={() => setExportOpen(true)}
           >
-            导出
+            {t("page.export")}
           </Button>
         </div>
       </div>
@@ -735,7 +738,7 @@ export function EditorPage({
       {clipCount === 0 && (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-[11.5px] text-muted">
           <Scissors size={12} />
-          从左侧素材箱添加素材，或右键素材卡片在剪辑台打开。拖到时间线上拼接，空格键预览，I/O 键用播放头裁剪。
+          {t("page.emptyHint")}
         </div>
       )}
 
@@ -743,7 +746,7 @@ export function EditorPage({
         <ContextMenu
           anchor={menu.anchor}
           items={menuItems}
-          ariaLabel={menu.clipId ? "片段操作" : "轨道操作"}
+          ariaLabel={menu.clipId ? t("menu.clipActions") : t("menu.trackActions")}
           onClose={() => setMenu(null)}
         />
       )}

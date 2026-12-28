@@ -1,9 +1,10 @@
 import { Check, Loader2, Radio, RefreshCw, TriangleAlert, WifiOff } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { SessionStatus } from "../lib/types";
-import { STATUS_LABEL } from "../lib/format";
 import { cx } from "../lib/format";
 
 export function SessionStatusBadge({ status, className }: { status: SessionStatus; className?: string }) {
+  const { t } = useTranslation("common");
   const style: Record<SessionStatus, { icon: React.ReactNode; cls: string }> = {
     starting: { icon: <Loader2 size={11} className="animate-spin" />, cls: "border-white/10 bg-white/[0.05] text-paper/65" },
     recording: { icon: <span className="live-dot" />, cls: "border-rec-500/30 bg-rec-500/[0.1] text-rec-400" },
@@ -23,7 +24,7 @@ export function SessionStatusBadge({ status, className }: { status: SessionStatu
       )}
     >
       {s.icon}
-      {STATUS_LABEL[status]}
+      {t(`status.${status}`)}
     </span>
   );
 }

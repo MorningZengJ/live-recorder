@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import {
   ArrowDown,
   ArrowUp,
@@ -56,6 +57,7 @@ interface PluginsPanelProps {
 }
 
 export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps) {
+  const { t } = useTranslation(["plugins", "common"]);
   const [tab, setTab] = useState<Tab>("installed");
   const [staged, setStaged] = useState<StagedPluginInfo | null>(null);
   const [toggleBusy, setToggleBusy] = useState<string | null>(null);
@@ -88,9 +90,12 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
       if (result.issue) {
         notify("error", result.issue.message);
       } else if (result.reloaded) {
-        notify("success", `${plugin.name} 已热重载${result.version ? ` · v${result.version}` : ""}`);
+        notify(
+          "success",
+          t("toasts.reloaded", { name: plugin.name }) + (result.version ? ` · v${result.version}` : ""),
+        );
       } else {
-        notify("info", "插件没有变化");
+        notify("info", t("toasts.unchanged"));
       }
       setApproveTarget(null);
       onRefresh();
@@ -106,7 +111,7 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
     setRemoveBusy(true);
     try {
       await api.removePlugin(removeTarget.id);
-      notify("success", `已卸载 ${removeTarget.name}`);
+      notify("success", t("toasts.uninstalled", { name: removeTarget.name }));
       setRemoveTarget(null);
       onRefresh();
     } catch (e) {
@@ -157,19 +162,19 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex w-fit items-center gap-1 rounded-xl border border-white/[0.07] bg-black/20 p-1">
           <TabButton active={tab === "installed"} onClick={() => setTab("installed")} icon={<Boxes size={14} />}>
-            已安装
+            {t("tabs.installed")}
             <span className="ml-0.5 rounded-md bg-white/[0.06] px-1.5 text-[10.5px] text-paper/55">{plugins.length}</span>
           </TabButton>
           <TabButton active={tab === "store"} onClick={() => setTab("store")} icon={<Store size={14} />}>
-            插件商店
+            {t("tabs.store")}
           </TabButton>
           <TabButton active={tab === "local"} onClick={() => setTab("local")} icon={<FolderInput size={14} />}>
-            本地安装
+            {t("tabs.local")}
           </TabButton>
         </div>
         {tab !== "local" && (
           <Button variant="secondary" size="sm" onClick={() => setTab("local")} icon={<Plus size={14} />}>
-            本地安装
+            {t("tabs.local")}
           </Button>
         )}
       </div>
@@ -178,12 +183,12 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="text-[11.5px] text-muted">
-              {enabledCount} 个插件启用 · 解析时按列表顺序尝试，首个成功结果生效
+              {t("installed.summary", { count: enabledCount })}
             </div>
             <div className="flex items-center gap-3 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <Zap size={11} className="text-ok-400" />
-                修改插件文件会自动热重载
+                {t("installed.hotReloadHint")}
               </span>
             </div>
           </div>
@@ -191,15 +196,15 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
             <div className="panel">
               <EmptyState
                 icon={<Package size={26} />}
-                title="还没有安装插件"
-                description="应用本身不解析任何网站。可以从商店安装社区插件，或加载本地开发中的插件包。"
+                title={t("installed.emptyTitle")}
+                description={t("installed.emptyDescription")}
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button variant="primary" onClick={() => setTab("store")} icon={<Store size={15} />}>
-                      浏览插件商店
+                      {t("installed.browseStore")}
                     </Button>
                     <Button variant="secondary" onClick={() => setTab("local")} icon={<FolderInput size={15} />}>
-                      本地安装
+                      {t("tabs.local")}
                     </Button>
                   </div>
                 }
@@ -232,8 +237,7 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
           <div className="panel-flat mt-4 flex items-start gap-3 p-4">
             <ShieldAlert size={16} className="mt-0.5 shrink-0 text-muted" />
             <p className="text-[11.5px] leading-relaxed text-muted">
-              插件是第三方代码。应用通过 QuickJS 沙箱执行插件，并要求插件声明所需的网络域名；插件无法访问文件、进程或应用内部数据。
-              安装前请确认来源可信。卸载插件不会删除已有的录制文件。
+              {t("installed.securityNote")}
             </p>
           </div>
         </div>
@@ -253,27 +257,27 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
           <div className="grid gap-3 lg:grid-cols-3">
             <LocalCard
               icon={<Upload size={20} />}
-              title="安装 zip 包"
-              description="选择插件发布包。压缩包根目录或唯一顶层目录下需包含 live-recorder-plugin.json。"
-              actionLabel="选择 zip 文件"
+              title={t("local.zip.title")}
+              description={t("local.zip.description")}
+              actionLabel={t("local.zip.action")}
               busy={localBusy === "zip"}
               disabled={localBusy !== null}
               onClick={() => pickLocal("zip")}
             />
             <LocalCard
               icon={<FolderInput size={20} />}
-              title="安装本地文件夹"
-              description="复制一份已构建好的插件目录到应用插件目录，安装后与来源目录不再关联。"
-              actionLabel="选择插件文件夹"
+              title={t("local.folder.title")}
+              description={t("local.folder.description")}
+              actionLabel={t("local.folder.action")}
               busy={localBusy === "folder"}
               disabled={localBusy !== null}
               onClick={() => pickLocal("folder")}
             />
             <LocalCard
               icon={<Link2 size={20} />}
-              title="链接开发目录"
-              description="不复制文件，持续监听目录变化并热重载。适合插件开发；运行 TypeScript 构建工具并输出可用的 JS 入口。"
-              actionLabel="选择开发目录"
+              title={t("local.link.title")}
+              description={t("local.link.description")}
+              actionLabel={t("local.link.action")}
               busy={localBusy === "link"}
               disabled={localBusy !== null}
               onClick={() => pickLocal("link")}
@@ -283,34 +287,34 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
 
           <div className="panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display text-[14px] font-semibold text-paper">插件包约定</h3>
+              <h3 className="font-display text-[14px] font-semibold text-paper">{t("local.conventions.title")}</h3>
               <Badge tone="outline">API v1</Badge>
             </div>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted">GitHub 商店收录</div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-muted">{t("local.conventions.storeHeading")}</div>
                 <ul className="mt-2 space-y-1.5 text-[12px] leading-relaxed text-paper/70">
                   <li>
-                    · 仓库添加 topic <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[11px] text-rec-400">live-recorder-plugin</code>
+                    · <Trans ns="plugins" i18nKey="local.conventions.storeTopic" components={{ code: <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[11px] text-rec-400" /> }} />
                   </li>
                   <li>
-                    · Release 附带 <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[11px]">live-recorder-plugin.zip</code>
+                    · <Trans ns="plugins" i18nKey="local.conventions.storeRelease" components={{ code: <code className="rounded bg-black/30 px-1 py-0.5 font-mono text-[11px]" /> }} />
                   </li>
-                  <li>· 商店只安装最新 Release 中的资产，不执行仓库脚本</li>
+                  <li>· {t("local.conventions.storeLatestOnly")}</li>
                 </ul>
               </div>
               <div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted">目录结构</div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-muted">{t("local.conventions.structureHeading")}</div>
                 <pre className="mt-2 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/30 p-3 font-mono text-[11px] leading-relaxed text-paper/65">
 {`live-recorder-plugin.json
 dist/index.js
-icon.png (可选)
-README.md (可选)`}
+icon.png (${t("local.conventions.optional")})
+README.md (${t("local.conventions.optional")})`}
                 </pre>
               </div>
             </div>
             <div className="mt-4">
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">清单示例</div>
+              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">{t("local.conventions.manifestHeading")}</div>
               <pre className="overflow-x-auto rounded-xl border border-white/[0.06] bg-black/30 p-3.5 font-mono text-[11px] leading-relaxed text-paper/65">
 {`{
   "schemaVersion": 1,
@@ -325,9 +329,11 @@ README.md (可选)`}
               </pre>
             </div>
             <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
-              插件入口必须是打包后的单文件 ESM，导出 <code className="font-mono text-paper/70">resolve(ctx, {"{ url }"})</code>。
-              SDK、构建模板和完整 API 文档见仓库 <code className="font-mono text-paper/70">docs/plugin-api.md</code> 与{" "}
-              <code className="font-mono text-paper/70">packages/plugin-sdk</code>。
+              <Trans
+                ns="plugins"
+                i18nKey="local.conventions.entryNote"
+                components={{ code: <code className="font-mono text-paper/70" /> }}
+              />
             </p>
           </div>
         </div>
@@ -338,7 +344,7 @@ README.md (可选)`}
         onClose={(installed) => {
           setStaged(null);
           if (installed) {
-            notify("success", "插件已安装并热加载，无需重启应用");
+            notify("success", t("toasts.installed"));
             onRefresh();
             setTab("installed");
           }
@@ -348,17 +354,18 @@ README.md (可选)`}
 
       <ConfirmDialog
         open={removeTarget !== null}
-        title="卸载插件？"
+        title={t("removeDialog.title")}
         message={
           <span>
-            将停用并删除「{removeTarget?.name}」的插件文件。
-            {removeTarget?.source.kind === "linked"
-              ? "开发链接模式只解除关联，不会删除你的原始目录。"
-              : ""}
-            正在进行的录制不会中断，已有视频文件不受影响。
+            {t(
+              removeTarget?.source.kind === "linked"
+                ? "removeDialog.messageLinked"
+                : "removeDialog.message",
+              { name: removeTarget?.name },
+            )}
           </span>
         }
-        confirmLabel="卸载插件"
+        confirmLabel={t("removeDialog.confirm")}
         danger
         busy={removeBusy}
         onCancel={() => setRemoveTarget(null)}
@@ -367,10 +374,10 @@ README.md (可选)`}
 
       <ConfirmDialog
         open={approveTarget !== null}
-        title="确认新的网络权限"
+        title={t("approveDialog.title")}
         message={
           <div className="space-y-2">
-            <p>插件「{approveTarget?.plugin.name}」的新版本请求访问以下新域名。确认后将热重载并启用新版本。</p>
+            <p>{t("approveDialog.message", { name: approveTarget?.plugin.name })}</p>
             <div className="flex flex-wrap gap-1.5">
               {approveTarget?.issue.pendingNetwork.map((d) => (
                 <span key={d} className="rounded-lg border border-warn-400/25 bg-warn-400/[0.07] px-2 py-1 font-mono text-[11px] text-warn-400">
@@ -380,7 +387,7 @@ README.md (可选)`}
             </div>
           </div>
         }
-        confirmLabel="确认并热重载"
+        confirmLabel={t("approveDialog.confirm")}
         busy={reloadBusy === approveTarget?.plugin.id}
         onCancel={() => setApproveTarget(null)}
         onConfirm={() => {
@@ -446,6 +453,7 @@ function PluginCard({
   onMoveDown: () => void;
   onExpand: () => void;
 }) {
+  const { t } = useTranslation(["plugins", "common"]);
   const pending = plugin.issue?.kind === "pending_permissions";
   const hasError = plugin.issue && !pending;
   return (
@@ -475,11 +483,11 @@ function PluginCard({
               <Badge tone={plugin.source.kind === "store" ? "violet" : plugin.source.kind === "linked" ? "info" : "outline"}>
                 {pluginSourceLabel(plugin.source.kind)}
               </Badge>
-              {!plugin.loaded && <Badge tone="warn">未加载</Badge>}
-              {pending && <Badge tone="warn">待确认权限</Badge>}
+              {!plugin.loaded && <Badge tone="warn">{t("card.notLoaded")}</Badge>}
+              {pending && <Badge tone="warn">{t("card.pendingPermissions")}</Badge>}
             </div>
             <div className="mt-2 line-clamp-2 text-[11.5px] leading-relaxed text-muted">
-              {plugin.description || "这个插件没有提供说明。"}
+              {plugin.description || t("card.noDescription")}
             </div>
           </div>
         </div>
@@ -500,13 +508,13 @@ function PluginCard({
               {plugin.networkPermissions.length > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-black/25 px-2 py-0.5 text-[10.5px] text-paper/45">
                   <Globe size={10} />
-                  {plugin.networkPermissions.length} 个域名
+                  {t("common:counts.domains", { count: plugin.networkPermissions.length })}
                 </span>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <span className="text-[11px] text-muted">{plugin.enabled ? "已启用" : "已停用"}</span>
-              <Toggle checked={plugin.enabled} onChange={onToggle} disabled={toggleBusy} label={`启用 ${plugin.name}`} />
+              <span className="text-[11px] text-muted">{plugin.enabled ? t("common:enabled") : t("common:disabled")}</span>
+              <Toggle checked={plugin.enabled} onChange={onToggle} disabled={toggleBusy} label={t("card.toggleLabel", { name: plugin.name })} />
             </div>
           </div>
 
@@ -527,7 +535,7 @@ function PluginCard({
                   )}
                   {plugin.issue.details && (
                     <details className="mt-1.5">
-                      <summary className="cursor-pointer text-[11px] text-muted hover:text-paper/75">详情</summary>
+                      <summary className="cursor-pointer text-[11px] text-muted hover:text-paper/75">{t("card.details")}</summary>
                       <pre className="selectable mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-black/30 p-2.5 font-mono text-[10.5px] text-paper/55">
                         {plugin.issue.details}
                       </pre>
@@ -536,11 +544,11 @@ function PluginCard({
                   <div className="mt-2 flex gap-2">
                     {pending ? (
                       <Button size="sm" variant="secondary" onClick={onApprovePermissions}>
-                        确认权限并热重载
+                        {t("card.approveReload")}
                       </Button>
                     ) : (
                       <Button size="sm" variant="secondary" onClick={onReload} loading={reloadBusy}>
-                        重新加载
+                        {t("card.reload")}
                       </Button>
                     )}
                   </div>
@@ -556,14 +564,14 @@ function PluginCard({
               className="inline-flex items-center gap-1 text-[11px] text-muted transition-colors hover:text-paper/80"
             >
               <ChevronDown size={12} className={"transition-transform " + (expanded ? "rotate-180" : "")} />
-              {expanded ? "收起详细信息" : "权限与来源"}
+              {expanded ? t("card.hideDetails") : t("card.permissionsAndSource")}
               <span className="ml-1 font-mono text-[10px] text-muted/60">gen {plugin.generation || "—"}</span>
             </button>
             <div className="flex items-center gap-1">
-              <Button size="sm" variant="ghost" onClick={onMoveUp} disabled={first} aria-label="上移插件" title="提高解析优先级">
+              <Button size="sm" variant="ghost" onClick={onMoveUp} disabled={first} aria-label={t("card.moveUp")} title={t("card.moveUpHint")}>
                 <ArrowUp size={13} />
               </Button>
-              <Button size="sm" variant="ghost" onClick={onMoveDown} disabled={last} aria-label="下移插件" title="降低解析优先级">
+              <Button size="sm" variant="ghost" onClick={onMoveDown} disabled={last} aria-label={t("card.moveDown")} title={t("card.moveDownHint")}>
                 <ArrowDown size={13} />
               </Button>
               <Button
@@ -572,9 +580,9 @@ function PluginCard({
                 onClick={onReload}
                 loading={reloadBusy}
                 icon={!reloadBusy ? <RefreshCw size={12} /> : undefined}
-                title="从磁盘热重载"
+                title={t("card.reloadFromDisk")}
               >
-                重载
+                {t("card.reloadAction")}
               </Button>
               <Button
                 size="sm"
@@ -583,7 +591,7 @@ function PluginCard({
                 icon={<Trash2 size={12} />}
                 className="text-muted hover:bg-rec-500/10 hover:text-rec-400"
               >
-                卸载
+                {t("card.uninstall")}
               </Button>
             </div>
           </div>
@@ -591,10 +599,10 @@ function PluginCard({
           {expanded && (
             <div className="mt-3 grid gap-3 rounded-xl border border-white/[0.055] bg-black/15 p-3 sm:grid-cols-2">
               <div>
-                <div className="text-[10.5px] uppercase tracking-wider text-muted">已授权域名</div>
+                <div className="text-[10.5px] uppercase tracking-wider text-muted">{t("card.approvedDomains")}</div>
                 <div className="mt-1.5 space-y-1">
                   {plugin.networkPermissions.length === 0 ? (
-                    <span className="text-[11.5px] text-muted">无网络权限</span>
+                    <span className="text-[11.5px] text-muted">{t("card.noNetwork")}</span>
                   ) : (
                     plugin.networkPermissions.map((d) => (
                       <div key={d} className="flex items-center gap-1.5 font-mono text-[10.5px] text-paper/55">
@@ -606,7 +614,7 @@ function PluginCard({
                 </div>
               </div>
               <div>
-                <div className="text-[10.5px] uppercase tracking-wider text-muted">来源</div>
+                <div className="text-[10.5px] uppercase tracking-wider text-muted">{t("card.source")}</div>
                 <div className="mt-1.5 space-y-1 text-[11px] text-paper/55">
                   {plugin.source.repo && (
                     <div className="flex items-center gap-1.5 font-mono">
@@ -618,12 +626,19 @@ function PluginCard({
                   {plugin.source.originalPath && (
                     <div className="break-all font-mono text-[10.5px]">{plugin.source.originalPath}</div>
                   )}
-                  <div>插件 id：<span className="font-mono">{plugin.id}</span></div>
+                  <div>
+                    <Trans
+                      ns="plugins"
+                      i18nKey="card.pluginId"
+                      values={{ id: plugin.id }}
+                      components={{ mono: <span className="font-mono" /> }}
+                    />
+                  </div>
                 </div>
               </div>
               {plugin.matchPatterns.length > 0 && (
                 <div className="sm:col-span-2">
-                  <div className="text-[10.5px] uppercase tracking-wider text-muted">全部匹配规则</div>
+                  <div className="text-[10.5px] uppercase tracking-wider text-muted">{t("card.allMatchRules")}</div>
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {plugin.matchPatterns.map((p) => (
                       <span key={p} className="rounded bg-white/[0.035] px-1.5 py-0.5 font-mono text-[10px] text-paper/45">
@@ -700,6 +715,7 @@ function StoreTab({
   onRefresh: () => void;
   setStaged: (s: StagedPluginInfo | null) => void;
 }) {
+  const { t } = useTranslation(["plugins", "common"]);
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -802,7 +818,7 @@ function StoreTab({
       const hasToken = await api.setGithubToken(clear ? null : token.trim() || null);
       setTokenSaved(hasToken);
       setToken("");
-      notify("success", hasToken ? "GitHub Token 已保存" : "已清除 GitHub Token");
+      notify("success", hasToken ? t("toasts.tokenSaved") : t("toasts.tokenCleared"));
       onRefresh();
       // The token changes which private repositories GitHub returns and enables
       // download-count ranking; drop cached/visible results and refresh from page 1.
@@ -844,9 +860,9 @@ function StoreTab({
       setUpdates(map);
       const count = result.filter((u) => u.updateAvailable).length;
       const failures = result.filter((u) => u.error);
-      if (count > 0) notify("success", `发现 ${count} 个插件可更新`);
-      else if (failures.length > 0) notify("error", failures[0].error ?? "检查更新失败");
-      else notify("info", "已安装插件都是最新版本");
+      if (count > 0) notify("success", t("toasts.updatesAvailable", { count }));
+      else if (failures.length > 0) notify("error", failures[0].error ?? t("toasts.updateCheckFailed"));
+      else notify("info", t("toasts.allUpToDate"));
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -887,13 +903,13 @@ function StoreTab({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索插件名称、说明，或粘贴 owner/repo / GitHub 仓库网址"
+              placeholder={t("store.searchPlaceholder")}
               className="input-base h-10 pl-9"
               spellCheck={false}
             />
           </div>
           <Button type="submit" variant="primary" loading={loading} icon={!loading ? <Search size={14} /> : undefined}>
-            搜索
+            {t("store.search")}
           </Button>
           <Button
             type="button"
@@ -902,22 +918,22 @@ function StoreTab({
             loading={checking}
             icon={!checking ? <RefreshCw size={14} /> : undefined}
           >
-            检查更新
+            {t("store.checkUpdates")}
           </Button>
         </form>
         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
           <span className="inline-flex items-center gap-1.5">
             <Globe size={11} />
-            数据来自 GitHub topic：<code className="font-mono text-paper/60">live-recorder-plugin</code>
+            <Trans ns="plugins" i18nKey="store.dataSource" components={{ code: <code className="font-mono text-paper/60" /> }} />
           </span>
-          <span>安装使用最新 Release 的 {`live-recorder-plugin.zip`}</span>
+          <span>{t("store.releaseNote")}</span>
           {!bootstrap.githubTokenSet && (
             <button
               type="button"
               onClick={openTokenConfig}
               className="text-paper/55 underline decoration-white/15 underline-offset-2 hover:text-paper"
             >
-              遇到限流？配置 GitHub Token（私有仓库与按下载数排序）
+              {t("store.rateLimitHint")}
             </button>
           )}
         </div>
@@ -931,16 +947,20 @@ function StoreTab({
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-paper">
-                GitHub Token（可选）
-                {tokenSaved && <Badge tone="ok">已保存</Badge>}
+                {t("store.token.title")}
+                {tokenSaved && <Badge tone="ok">{t("common:actions.saved")}</Badge>}
               </div>
               <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                公开仓库无需 Token；私有仓库需要 Token 对该仓库有读取权限（classic PAT 需 repo scope；fine-grained PAT 需授权该仓库并授予 Contents: Read）。私有仓库同样需要添加 topic <code className="font-mono text-paper/65">live-recorder-plugin</code> 并发布包含 <code className="font-mono text-paper/65">live-recorder-plugin.zip</code> 的 Release 才会出现在搜索结果中；未加 topic 的私有仓库可直接粘贴 owner/repo。有 Token 时按 Release 资产累计下载数与 Star 排序，无 Token 时按 Star 排序。Token 保存在 Windows 凭据管理器，不写入配置文件；仅发送给 GitHub API，不会转发给插件。
+                <Trans
+                  ns="plugins"
+                  i18nKey="store.token.description"
+                  components={{ code: <code className="font-mono text-paper/65" /> }}
+                />
               </div>
             </div>
           </div>
           <Button size="sm" variant="ghost" onClick={() => setTokenOpen((v) => !v)}>
-            {tokenOpen ? "收起" : tokenSaved ? "更换 Token" : "配置 Token"}
+            {tokenOpen ? t("store.token.collapse") : tokenSaved ? t("store.token.replace") : t("store.token.configure")}
           </Button>
         </div>
         {tokenOpen && (
@@ -952,7 +972,7 @@ function StoreTab({
                   type={showToken ? "text" : "password"}
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder={tokenSaved ? "已保存 Token，输入新值可替换" : "ghp_… 或 github_pat_…"}
+                  placeholder={tokenSaved ? t("store.token.placeholderSaved") : t("store.token.placeholder")}
                   className="input-base pr-10 font-mono text-[12px]"
                   spellCheck={false}
                   autoComplete="off"
@@ -961,7 +981,7 @@ function StoreTab({
                   type="button"
                   onClick={() => setShowToken((v) => !v)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted transition-colors hover:text-paper"
-                  aria-label={showToken ? "隐藏 Token" : "显示 Token"}
+                  aria-label={showToken ? t("store.token.hide") : t("store.token.show")}
                 >
                   {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
@@ -972,7 +992,7 @@ function StoreTab({
                 loading={savingToken}
                 disabled={!token.trim()}
               >
-                保存 Token
+                {t("store.token.save")}
               </Button>
               {tokenSaved && (
                 <Button
@@ -981,12 +1001,12 @@ function StoreTab({
                   disabled={savingToken}
                   icon={<Trash2 size={13} />}
                 >
-                  清除
+                  {t("common:actions.clear")}
                 </Button>
               )}
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              商店只下载 Release 资产，不会执行仓库中的构建脚本；公开仓库可直接下载，私有仓库需使用 GitHub API 资产端点授权下载。遇到“API 触发限流”或权限不足时可以检查或更换 Token。
+              {t("store.token.note")}
             </p>
           </div>
         )}
@@ -995,21 +1015,21 @@ function StoreTab({
       {installError && (
         <div className="panel p-4">
           <ErrorPanel
-            title="插件下载或更新失败"
+            title={t("store.installError.title")}
             message={installError.message}
             details={installError.details}
             code={installError.code}
             action={
               <>
                 <Button size="sm" variant="secondary" onClick={retryInstall} disabled={inspecting !== null}>
-                  重试
+                  {t("common:actions.retry")}
                 </Button>
                 {(installError.code === "GITHUB_AUTH" ||
                   installError.code === "GITHUB_FORBIDDEN" ||
                   installError.code === "GITHUB_NOT_FOUND" ||
                   installError.code === "STORE_DOWNLOAD") && (
                   <Button size="sm" variant="ghost" onClick={openTokenConfig}>
-                    配置 Token
+                    {t("store.token.configure")}
                   </Button>
                 )}
               </>
@@ -1021,7 +1041,7 @@ function StoreTab({
       {error ? (
         <div className="panel p-4">
           <ErrorPanel
-            title="无法加载插件商店"
+            title={t("store.loadError.title")}
             message={error.message}
             details={error.details}
             code={error.code}
@@ -1032,14 +1052,14 @@ function StoreTab({
                   variant="secondary"
                   onClick={() => void load(submittedQuery, 1, { force: true })}
                 >
-                  重试
+                  {t("common:actions.retry")}
                 </Button>
                 {(error.code === "GITHUB_RATE_LIMIT" ||
                   error.code === "GITHUB_AUTH" ||
                   error.code === "GITHUB_FORBIDDEN" ||
                   error.code === "GITHUB_NOT_FOUND") && (
                   <Button size="sm" variant="ghost" onClick={openTokenConfig}>
-                    配置 Token
+                    {t("store.token.configure")}
                   </Button>
                 )}
               </>
@@ -1063,11 +1083,11 @@ function StoreTab({
         <div className="panel">
           <EmptyState
             icon={<Store size={25} />}
-            title={submittedQuery ? "没有找到匹配的插件" : "商店还没有收录插件"}
+            title={submittedQuery ? t("store.empty.searchTitle") : t("store.empty.title")}
             description={
               submittedQuery
-                ? `没有仓库同时匹配“${submittedQuery}”与 topic live-recorder-plugin。私有仓库同样需要添加该 topic 并发布 Release，配置有读取权限的 Token 后才会出现在搜索结果中；也可以直接粘贴 owner/repo 或仓库网址检查。`
-                : "当一个 GitHub 仓库添加 live-recorder-plugin topic 并在 Release 中附带 live-recorder-plugin.zip 后，就会出现在这里。私有仓库也需要 topic 与 Release，并配置有读取权限的 Token；未加 topic 的仓库可直接粘贴 owner/repo 或仓库网址安装。"
+                ? t("store.empty.searchDescription", { query: submittedQuery })
+                : t("store.empty.description")
             }
             action={
               submittedQuery ? (
@@ -1080,11 +1100,11 @@ function StoreTab({
                     void load("", 1);
                   }}
                 >
-                  查看全部
+                  {t("store.empty.viewAll")}
                 </Button>
               ) : (
                 <Button variant="secondary" size="sm" onClick={openTokenConfig} icon={<Globe size={13} />}>
-                  了解 GitHub 配置
+                  {t("store.empty.learnGithub")}
                 </Button>
               )
             }
@@ -1098,12 +1118,12 @@ function StoreTab({
                 <span className="inline-flex items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 font-medium text-paper/80">
                     <KeyRound size={12} />
-                    私有仓库
+                    {t("store.private.title")}
                   </span>
-                  <Badge tone="info">置顶</Badge>
-                  <span>{privateTotal} 个</span>
+                  <Badge tone="info">{t("store.private.pinned")}</Badge>
+                  <span>{t("store.repoCount", { count: privateTotal })}</span>
                 </span>
-                <span>{downloadsRanked ? "按下载数与 Star 排序" : "按 Star 排序"}</span>
+                <span>{downloadsRanked ? t("store.sort.downloads") : t("store.sort.stars")}</span>
               </div>
               <div className="grid gap-3 lg:grid-cols-2">
                 {privateItems.map((item) => (
@@ -1123,27 +1143,27 @@ function StoreTab({
 
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] text-muted">
-              <span>公开仓库 · {total} 个</span>
+              <span>{t("store.public.heading", { count: total })}</span>
               <span className="inline-flex flex-wrap items-center gap-1.5">
-                <span>{downloadsRanked ? "按下载数与 Star 排序" : "按 Star 排序"}</span>
+                <span>{downloadsRanked ? t("store.sort.downloads") : t("store.sort.stars")}</span>
                 <span className="text-muted/50">·</span>
-                <span>第三方插件 · 安装前请确认来源与权限</span>
+                <span>{t("store.public.disclaimer")}</span>
               </span>
             </div>
             {limited && (
               <div className="px-1 text-[10.5px] text-warn-400/90">
-                GitHub 返回的结果较多，当前仅对前 100 个仓库排序并分页。
+                {t("store.public.limited")}
               </div>
             )}
             {items.length === 0 ? (
               <div className="panel">
                 <EmptyState
                   icon={<Store size={25} />}
-                  title="没有匹配的公开仓库"
+                  title={t("store.public.emptyTitle")}
                   description={
                     submittedQuery
-                      ? `没有公开仓库同时匹配“${submittedQuery}”与 topic live-recorder-plugin。可以查看全部公开仓库，或直接粘贴 owner/repo / 仓库网址。`
-                      : "当前没有可展示的公开插件仓库。"
+                      ? t("store.public.emptySearchDescription", { query: submittedQuery })
+                      : t("store.public.emptyDescription")
                   }
                   action={
                     submittedQuery ? (
@@ -1156,7 +1176,7 @@ function StoreTab({
                           void load("", 1);
                         }}
                       >
-                        查看全部
+                        {t("store.empty.viewAll")}
                       </Button>
                     ) : undefined
                   }
@@ -1208,6 +1228,7 @@ function StoreCard({
   disabled: boolean;
   onInspect: (repo: string) => void;
 }) {
+  const { t } = useTranslation(["plugins", "common"]);
   const hasUpdate = update?.updateAvailable ?? false;
   const isInstalled = installed || item.installed;
 
@@ -1225,19 +1246,19 @@ function StoreCard({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="truncate font-display text-[13.5px] font-semibold text-paper">{item.name}</span>
             <span className="truncate font-mono text-[10px] text-muted">{item.owner}</span>
-            {item.isPrivate && <Badge tone="info">私有仓库</Badge>}
+            {item.isPrivate && <Badge tone="info">{t("store.private.badge")}</Badge>}
             {isInstalled && (
               <Badge tone={hasUpdate ? "warn" : "ok"}>
-                {hasUpdate ? `可更新 ${update?.latestTag ?? ""}` : "已安装"}
+                {hasUpdate ? t("store.card.updateAvailable", { tag: update?.latestTag ?? "" }) : t("store.card.installed")}
               </Badge>
             )}
           </div>
           <div className="mt-1 line-clamp-2 min-h-[34px] text-[11.5px] leading-relaxed text-muted">
-            {item.description || "这个仓库还没有填写说明。"}
+            {item.description || t("store.card.noDescription")}
           </div>
           {!item.topics.includes("live-recorder-plugin") && (
             <div className="mt-1 text-[10.5px] leading-relaxed text-warn-400/90">
-              未添加 topic live-recorder-plugin，不会出现在商店搜索结果中
+              {t("store.card.missingTopic")}
             </div>
           )}
         </div>
@@ -1248,14 +1269,14 @@ function StoreCard({
           {item.stars}
         </span>
         {item.downloads != null && (
-          <span className="inline-flex items-center gap-1" title="插件 Release 资产累计下载数">
+          <span className="inline-flex items-center gap-1" title={t("store.card.downloadsTitle")}>
             <Download size={11} />
-            下载 {formatCompactNumber(item.downloads)}
+            {t("store.card.downloads", { count: item.downloads, value: formatCompactNumber(item.downloads) })}
           </span>
         )}
-        {item.updatedAt && <span>更新于 {formatRelative(item.updatedAt)}</span>}
+        {item.updatedAt && <span>{t("store.card.updatedAt", { time: formatRelative(item.updatedAt) })}</span>}
         <span className="truncate font-mono">{item.repo}</span>
-        {update?.error && <span className="text-rec-400/80">检查更新失败</span>}
+        {update?.error && <span className="text-rec-400/80">{t("store.card.updateCheckFailed")}</span>}
       </div>
       <div className="mt-3 flex items-center justify-between border-t border-white/[0.055] pt-2.5">
         <span className="truncate font-mono text-[10.5px] text-muted/60">{item.repo}</span>
@@ -1271,7 +1292,7 @@ function StoreCard({
             disabled={disabled || (isInstalled && !hasUpdate)}
             icon={!hasUpdate && !isInstalled ? <DownloadCloud size={12} /> : undefined}
           >
-            {hasUpdate ? "更新" : isInstalled ? "已安装" : "安装"}
+            {hasUpdate ? t("store.card.update") : isInstalled ? t("store.card.installed") : t("store.card.install")}
           </Button>
         </div>
       </div>
@@ -1318,12 +1339,13 @@ function Pagination({
   loading: boolean;
   onChange: (page: number) => void;
 }) {
+  const { t } = useTranslation(["plugins", "common"]);
   if (totalPages <= 0) return null;
   const pages = pageWindow(page, totalPages);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-1 pt-3">
       <span className="text-[11px] text-muted">
-        第 {page} / {totalPages} 页 · 每页 {pageSize} 个
+        {t("store.pagination.summary", { page, total: totalPages, size: pageSize })}
       </span>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button
@@ -1332,7 +1354,7 @@ function Pagination({
           onClick={() => onChange(page - 1)}
           disabled={loading || page <= 1}
         >
-          上一页
+          {t("store.pagination.previous")}
         </Button>
         {pages.map((p, idx) =>
           p === "ellipsis" ? (
@@ -1362,7 +1384,7 @@ function Pagination({
           onClick={() => onChange(page + 1)}
           disabled={loading || page >= totalPages}
         >
-          下一页
+          {t("store.pagination.next")}
         </Button>
       </div>
     </div>

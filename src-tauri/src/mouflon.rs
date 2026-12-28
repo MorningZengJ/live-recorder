@@ -36,17 +36,29 @@ fn encrypted_token_range(encoded_url: &str) -> Option<(&str, std::ops::Range<usi
 
 pub fn decrypt_mouflon_url(encoded_url: &str, keystream: &[u8]) -> AppResult<String> {
     if keystream.is_empty() {
-        return Err(AppError::new("MOULFON_KEY_MISSING", "Mouflon 密钥流为空"));
+        return Err(AppError::new(
+            "MOULFON_KEY_MISSING",
+            t!("mouflon.keystream_empty").to_string(),
+        ));
     }
-    let (token, range) = encrypted_token_range(encoded_url)
-        .ok_or_else(|| AppError::new("MOULFON_DECRYPT_FAILED", "无法识别 Mouflon 加密分片 URL"))?;
+    let (token, range) = encrypted_token_range(encoded_url).ok_or_else(|| {
+        AppError::new(
+            "MOULFON_DECRYPT_FAILED",
+            t!("mouflon.encrypted_url_unrecognized").to_string(),
+        )
+    })?;
     let mut reversed: String = token.chars().rev().collect();
     while reversed.len() % 4 != 0 {
         reversed.push('=');
     }
     let cipher = base64::engine::general_purpose::STANDARD
         .decode(reversed.as_bytes())
-        .map_err(|_| AppError::new("MOULFON_DECRYPT_FAILED", "Mouflon 分片 URL 令牌解码失败"))?;
+        .map_err(|_| {
+            AppError::new(
+                "MOULFON_DECRYPT_FAILED",
+                t!("mouflon.token_decode_failed").to_string(),
+            )
+        })?;
     let plain: Vec<u8> = cipher
         .iter()
         .enumerate()
@@ -55,7 +67,7 @@ pub fn decrypt_mouflon_url(encoded_url: &str, keystream: &[u8]) -> AppResult<Str
     let plain = String::from_utf8(plain).map_err(|_| {
         AppError::new(
             "MOULFON_DECRYPT_FAILED",
-            "Mouflon 分片 URL 解密结果不是有效文本",
+            t!("mouflon.decrypted_not_text").to_string(),
         )
     })?;
     if plain.is_empty()
@@ -65,7 +77,7 @@ pub fn decrypt_mouflon_url(encoded_url: &str, keystream: &[u8]) -> AppResult<Str
     {
         return Err(AppError::new(
             "MOULFON_DECRYPT_FAILED",
-            "Mouflon 分片 URL 解密结果无效（密钥不匹配）",
+            t!("mouflon.decrypted_invalid").to_string(),
         ));
     }
     let mut out = String::with_capacity(encoded_url.len() + plain.len());
@@ -79,7 +91,7 @@ pub fn append_mouflon_pair(url: &str, psch: &str, pkey: &str) -> AppResult<Strin
     if !valid_token(psch) || !valid_token(pkey) {
         return Err(AppError::new(
             "MOULFON_DECRYPT_FAILED",
-            "Mouflon 参数格式无效",
+            t!("mouflon.invalid_params").to_string(),
         ));
     }
     let Ok(mut parsed) = url::Url::parse(url) else {
@@ -115,14 +127,16 @@ fn valid_token(value: &str) -> bool {
 pub fn parse_keystream_hex(text: &str) -> std::result::Result<Vec<u8>, String> {
     let text = text.trim();
     if text.len() % 2 != 0 {
-        return Err("keystream 十六进制长度必须为偶数".to_string());
+        return Err(t!("mouflon.keystream_hex_odd_length").to_string());
     }
-    let bytes = hex::decode(text).map_err(|_| "keystream 不是合法十六进制".to_string())?;
+    let bytes = hex::decode(text).map_err(|_| t!("mouflon.keystream_hex_invalid").to_string())?;
     if bytes.len() < MIN_KEYSTREAM_BYTES {
-        return Err(format!(
-            "keystream 至少需要 {MIN_KEYSTREAM_BYTES} 字节（当前 {} 字节）",
-            bytes.len()
-        ));
+        return Err(t!(
+            "mouflon.keystream_too_short",
+            min = MIN_KEYSTREAM_BYTES.to_string(),
+            actual = bytes.len().to_string()
+        )
+        .to_string());
     }
     Ok(bytes)
 }

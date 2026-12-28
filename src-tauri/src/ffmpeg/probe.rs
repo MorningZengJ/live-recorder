@@ -129,12 +129,12 @@ pub fn probe_media(ffprobe: &Path, path: &Path) -> Result<ProbeInfo, String> {
         .arg(path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("无法运行 ffprobe: {e}"))?;
+        .map_err(|e| t!("ffmpeg.ffprobe_run_failed", error = e).to_string())?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     let parsed: FfprobeOut = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("解析 ffprobe 输出失败: {e}"))?;
+        .map_err(|e| t!("ffmpeg.ffprobe_parse_failed", error = e).to_string())?;
     let mut info = ProbeInfo {
         streams: parsed.streams.len(),
         ..Default::default()

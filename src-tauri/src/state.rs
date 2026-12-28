@@ -32,10 +32,9 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(app: &AppHandle) -> AppResult<Arc<Self>> {
-        let data_dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| AppError::internal(format!("无法确定应用数据目录: {e}")))?;
+        let data_dir = app.path().app_data_dir().map_err(|e| {
+            AppError::internal(t!("app.data_dir_failed", error = e.to_string()).to_string())
+        })?;
         let default_output = app
             .path()
             .video_dir()
@@ -44,6 +43,7 @@ impl AppState {
         let paths = AppPaths::new(data_dir, default_output);
         paths.ensure_dirs()?;
         let settings = load_settings(&paths);
+        crate::i18n::apply(&settings.language);
         crate::net::set_proxy(Some(settings.proxy.clone()));
         let ffmpeg = Arc::new(FfmpegManager::new(
             paths.clone(),
@@ -129,26 +129,35 @@ pub fn wire_callbacks(app: &AppHandle, state: &Arc<AppState>) {
                 if state.settings.read().notifications {
                     use tauri_plugin_notification::NotificationExt;
                     let (title, body) = match view.status {
-                        crate::recorder::models::SessionStatus::Completed => {
-                            ("录制完成", format!("{} 已合成完成", view.title))
-                        }
+                        crate::recorder::models::SessionStatus::Completed => (
+                            t!("notify.completed_title").to_string(),
+                            t!("notify.completed_body", title = view.title.clone()).to_string(),
+                        ),
                         crate::recorder::models::SessionStatus::Interrupted => (
-                            "录制中断",
-                            format!(
-                                "{}：{}",
-                                view.title,
-                                view.error
+                            t!("notify.interrupted_title").to_string(),
+                            t!(
+                                "notify.interrupted_body",
+                                title = view.title.clone(),
+                                error = view
+                                    .error
                                     .clone()
-                                    .unwrap_or_else(|| "已保留未合成的分片".into())
-                            ),
+                                    .unwrap_or_else(
+                                        || t!("notify.unfinalized_segments").to_string()
+                                    )
+                            )
+                            .to_string(),
                         ),
                         _ => (
-                            "录制失败",
-                            format!(
-                                "{}：{}",
-                                view.title,
-                                view.error.clone().unwrap_or_else(|| "录制失败".into())
-                            ),
+                            t!("notify.failed_title").to_string(),
+                            t!(
+                                "notify.failed_body",
+                                title = view.title.clone(),
+                                error = view
+                                    .error
+                                    .clone()
+                                    .unwrap_or_else(|| t!("notify.failed_fallback").to_string())
+                            )
+                            .to_string(),
                         ),
                     };
                     let _ = handle
@@ -171,7 +180,7 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+pub(crate) fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let Some(state) = app.try_state::<Arc<AppState>>() else {
         return Ok(());
     };
@@ -188,20 +197,25 @@ fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .count();
     let status_text = if recording > 0 {
-        format!("录制中：{recording} 个任务")
+        t!("tray.status_recording", count = recording).to_string()
     } else {
-        "当前没有录制任务".to_string()
+        t!("tray.status_idle").to_string()
     };
-    let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", &t!("tray.show"), true, None::<&str>)?;
     let status_item = MenuItem::with_id(app, "status", &status_text, false, None::<&str>)?;
-    let stop_item =
-        MenuItem::with_id(app, "stop_all", "停止全部录制", recording > 0, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出 Live Recorder", true, None::<&str>)?;
+    let stop_item = MenuItem::with_id(
+        app,
+        "stop_all",
+        &t!("tray.stop_all"),
+        recording > 0,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", &t!("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &status_item, &stop_item, &quit_item])?;
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_menu(Some(menu));
         let tooltip = if recording > 0 {
-            format!("Live Recorder — 录制中 {recording} 个任务")
+            t!("tray.tooltip_recording", count = recording).to_string()
         } else {
             "Live Recorder".to_string()
         };
@@ -211,10 +225,11 @@ fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 }
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-    let status_item = MenuItem::with_id(app, "status", "当前没有录制任务", false, None::<&str>)?;
-    let stop_item = MenuItem::with_id(app, "stop_all", "停止全部录制", false, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出 Live Recorder", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", &t!("tray.show"), true, None::<&str>)?;
+    let status_item =
+        MenuItem::with_id(app, "status", &t!("tray.status_idle"), false, None::<&str>)?;
+    let stop_item = MenuItem::with_id(app, "stop_all", &t!("tray.stop_all"), false, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", &t!("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &status_item, &stop_item, &quit_item])?;
     let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)

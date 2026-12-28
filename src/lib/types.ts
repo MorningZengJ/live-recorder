@@ -4,6 +4,14 @@ export interface AppErrorShape {
   details?: string | null;
 }
 
+export type SupportedLanguage = "en" | "zh-CN";
+export type LanguagePreference = "system" | SupportedLanguage;
+
+export interface LanguageView {
+  preference: LanguagePreference;
+  resolved: SupportedLanguage;
+}
+
 export interface Settings {
   outputDir: string;
   filenameTemplate: string;
@@ -17,6 +25,7 @@ export interface Settings {
   activeManagedFfmpeg: string | null;
   segmentSeconds: number;
   proxy: string;
+  language: LanguagePreference;
 }
 
 export interface PluginSource {
@@ -263,6 +272,7 @@ export interface Bootstrap {
   githubTokenSet: boolean;
   appVersion: string;
   dataDir: string;
+  resolvedLanguage: SupportedLanguage;
 }
 
 export interface StoreListing {

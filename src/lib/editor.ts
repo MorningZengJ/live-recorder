@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import type {
   EditClip,
   EditProject,
@@ -105,7 +106,9 @@ export function findClip(
   return null;
 }
 
-export function newEmptyProject(name = "未命名剪辑"): EditProject {
+export function newEmptyProject(
+  name = i18n.t("editor:validation.untitledProject"),
+): EditProject {
   return {
     name,
     width: 1920,
@@ -139,18 +142,25 @@ export function pickDefaultTrack(
   return project.tracks.find((track) => track.kind === preferredKind && isTrackCompatible(track, info)) ?? null;
 }
 
+function maxTracksError(kind: TrackKind, max: number): string {
+  return i18n.t("editor:validation.maxTracks", {
+    max,
+    kind: i18n.t(kind === "video" ? "editor:validation.kind.video" : "editor:validation.kind.audio"),
+  });
+}
+
 function checkProjectLimits(project: EditProject): string | null {
   if (countTracks(project, "video") > MAX_VIDEO_TRACKS) {
-    return `最多只能有 ${MAX_VIDEO_TRACKS} 条视频轨`;
+    return i18n.t("editor:validation.maxVideoTracks", { max: MAX_VIDEO_TRACKS });
   }
   if (countTracks(project, "audio") > MAX_AUDIO_TRACKS) {
-    return `最多只能有 ${MAX_AUDIO_TRACKS} 条音频轨`;
+    return i18n.t("editor:validation.maxAudioTracks", { max: MAX_AUDIO_TRACKS });
   }
   if (projectClipCount(project) > MAX_CLIPS) {
-    return `最多只能有 ${MAX_CLIPS} 个片段`;
+    return i18n.t("editor:validation.maxClips", { max: MAX_CLIPS });
   }
   if (projectDurationMs(project) > MAX_PROJECT_DURATION_MS) {
-    return "项目时长不能超过 24 小时";
+    return i18n.t("editor:validation.projectTooLong");
   }
   return null;
 }
@@ -159,7 +169,7 @@ export function addTrack(project: EditProject, kind: TrackKind): EditResult {
   if (countTracks(project, kind) >= (kind === "video" ? MAX_VIDEO_TRACKS : MAX_AUDIO_TRACKS)) {
     return {
       ok: false,
-      error: `最多只能有 ${kind === "video" ? MAX_VIDEO_TRACKS : MAX_AUDIO_TRACKS} 条${kind === "video" ? "视频" : "音频"}轨`,
+      error: maxTracksError(kind, kind === "video" ? MAX_VIDEO_TRACKS : MAX_AUDIO_TRACKS),
     };
   }
   const next = cloneProject(project);
@@ -182,7 +192,7 @@ export function addTrack(project: EditProject, kind: TrackKind): EditResult {
 export function removeTrack(project: EditProject, trackId: string): EditResult {
   const next = cloneProject(project);
   const index = next.tracks.findIndex((track) => track.id === trackId);
-  if (index < 0) return { ok: false, error: "轨道不存在" };
+  if (index < 0) return { ok: false, error: i18n.t("editor:validation.trackMissing") };
   next.tracks.splice(index, 1);
   return { ok: true, project: next };
 }
@@ -199,13 +209,15 @@ export function addClipFromSource(
 ): EditResult {
   const { info } = source;
   if (!info.hasVideo && !info.hasAudio) {
-    return { ok: false, error: "该素材没有可用的音频或视频流" };
+    return { ok: false, error: i18n.t("editor:validation.noMediaStreams") };
   }
   const target = pickDefaultTrack(project, info, options.trackId);
   if (!target) {
     return {
       ok: false,
-      error: info.hasVideo ? "没有可用的视频轨，请先添加视频轨" : "没有可用的音频轨，请先添加音频轨",
+      error: info.hasVideo
+        ? i18n.t("editor:validation.noVideoTrack")
+        : i18n.t("editor:validation.noAudioTrack"),
     };
   }
   if (!isTrackCompatible(target, info)) {
@@ -213,13 +225,13 @@ export function addClipFromSource(
       ok: false,
       error:
         target.kind === "video"
-          ? "纯音频素材不能放到视频轨道"
-          : "该素材没有音频，不能放到音频轨道",
+          ? i18n.t("editor:validation.audioOnlyOnVideoTrack")
+          : i18n.t("editor:validation.noAudioOnAudioTrack"),
     };
   }
   const durationMs = info.durationMs > 0 ? info.durationMs : source.recording.durationMs;
   if (durationMs < MIN_CLIP_MS) {
-    return { ok: false, error: "素材太短（至少 0.1 秒）" };
+    return { ok: false, error: i18n.t("editor:validation.mediaTooShort") };
   }
   const next = cloneProject(project);
   const nextTrack = next.tracks.find((t) => t.id === target.id)!;
@@ -239,7 +251,7 @@ export function addClipFromSource(
     opacity: 1,
   };
   if (!canPlaceClip(nextTrack, candidate, candidate.id)) {
-    return { ok: false, error: "该位置与轨道上的其他片段重叠" };
+    return { ok: false, error: i18n.t("editor:validation.overlap") };
   }
   nextTrack.clips.push(candidate);
   nextTrack.clips.sort((a, b) => a.timelineStartMs - b.timelineStartMs);
@@ -305,8 +317,12 @@ function trackKindCompatibleWithSource(
 ): string | null {
   const info = sourceInfoFor(infoById, sourceId);
   if (!info) return null;
-  if (track.kind === "video" && !info.hasVideo) return "纯音频素材不能放到视频轨道";
-  if (track.kind === "audio" && !info.hasAudio) return "该素材没有音频，不能放到音频轨道";
+  if (track.kind === "video" && !info.hasVideo) {
+    return i18n.t("editor:validation.audioOnlyOnVideoTrack");
+  }
+  if (track.kind === "audio" && !info.hasAudio) {
+    return i18n.t("editor:validation.noAudioOnAudioTrack");
+  }
   return null;
 }
 
@@ -318,16 +334,16 @@ export function moveClip(
   options: { clamp?: boolean; infoById?: Record<string, MediaInfo> } = {},
 ): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const target = findTrack(project, targetTrackId);
-  if (!target) return { ok: false, error: "目标轨道不存在" };
+  if (!target) return { ok: false, error: i18n.t("editor:validation.targetTrackMissing") };
   const compatError = trackKindCompatibleWithSource(target, found.clip.sourceId, options.infoById);
   if (compatError) return { ok: false, error: compatError };
   const duration = clipDurationMs(found.clip);
   let start = Math.max(0, Math.round(desiredStartMs));
   if (options.clamp) {
     const clamped = clampClipStart(target, clipId, start, duration);
-    if (clamped === null) return { ok: false, error: "目标轨道没有足够的空间" };
+    if (clamped === null) return { ok: false, error: i18n.t("editor:validation.targetTrackNoSpace") };
     start = clamped;
   }
   const next = cloneProject(project);
@@ -337,7 +353,7 @@ export function moveClip(
   const [clip] = nextSource.clips.splice(idx, 1);
   clip.timelineStartMs = start;
   if (!canPlaceClip(nextTarget, clip, clipId)) {
-    return { ok: false, error: "该位置与轨道上的其他片段重叠" };
+    return { ok: false, error: i18n.t("editor:validation.overlap") };
   }
   nextTarget.clips.push(clip);
   nextTarget.clips.sort((a, b) => a.timelineStartMs - b.timelineStartMs);
@@ -353,7 +369,7 @@ export function trimClipStart(
   desiredTimelineStartMs: number,
 ): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const { track, clip } = found;
   const duration = clipDurationMs(clip);
   const prevEnd = track.clips
@@ -361,7 +377,9 @@ export function trimClipStart(
     .reduce((max, c) => Math.max(max, clipTimelineEndMs(c)), 0);
   const minStart = Math.max(prevEnd, clip.timelineStartMs - clip.sourceStartMs, 0);
   const maxStart = clip.timelineStartMs + duration - MIN_CLIP_MS;
-  if (minStart > maxStart) return { ok: false, error: "片段太短，无法继续裁剪" };
+  if (minStart > maxStart) {
+    return { ok: false, error: i18n.t("editor:validation.clipTooShortToTrim") };
+  }
   const newStart = Math.round(Math.min(Math.max(desiredTimelineStartMs, minStart), maxStart));
   const delta = newStart - clip.timelineStartMs;
   const next = cloneProject(project);
@@ -379,7 +397,7 @@ export function trimClipEnd(
   infoById?: Record<string, MediaInfo>,
 ): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const { track, clip } = found;
   const info = sourceInfoFor(infoById, clip.sourceId);
   const sourceMax = info?.durationMs && info.durationMs > 0 ? info.durationMs : clip.sourceEndMs;
@@ -392,7 +410,9 @@ export function trimClipEnd(
     Number.isFinite(nextStart) ? nextStart : Number.POSITIVE_INFINITY,
     clip.timelineStartMs + (maxSourceEnd - clip.sourceStartMs),
   );
-  if (maxEnd < minEnd) return { ok: false, error: "片段太短，无法继续裁剪" };
+  if (maxEnd < minEnd) {
+    return { ok: false, error: i18n.t("editor:validation.clipTooShortToTrim") };
+  }
   const newEnd = Math.round(Math.min(Math.max(desiredTimelineEndMs, minEnd), maxEnd));
   const next = cloneProject(project);
   const nextFound = findClip(next, clipId)!;
@@ -414,13 +434,13 @@ export function trimClipEdge(
 
 export function splitClipAt(project: EditProject, clipId: string, atMs: number): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const { clip } = found;
   const at = Math.round(atMs);
   const start = clip.timelineStartMs;
   const end = clipTimelineEndMs(clip);
   if (at - start < MIN_CLIP_MS || end - at < MIN_CLIP_MS) {
-    return { ok: false, error: "播放头需位于片段内部，且两侧至少保留 0.1 秒" };
+    return { ok: false, error: i18n.t("editor:validation.playheadInside") };
   }
   const next = cloneProject(project);
   const nextFound = findClip(next, clipId)!;
@@ -441,7 +461,7 @@ export function splitClipAt(project: EditProject, clipId: string, atMs: number):
 
 export function removeClip(project: EditProject, clipId: string): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const next = cloneProject(project);
   const track = next.tracks.find((t) => t.id === found.track.id)!;
   track.clips = track.clips.filter((clip) => clip.id !== clipId);
@@ -451,14 +471,14 @@ export function removeClip(project: EditProject, clipId: string): EditResult {
 /** Clone a clip onto a brand-new track of the same kind, keeping timing and settings. */
 export function duplicateClipToNewTrack(project: EditProject, clipId: string): EditResult {
   const found = findClip(project, clipId);
-  if (!found) return { ok: false, error: "片段不存在" };
+  if (!found) return { ok: false, error: i18n.t("editor:validation.clipMissing") };
   const kind = found.track.kind;
   const maxTracks = kind === "video" ? MAX_VIDEO_TRACKS : MAX_AUDIO_TRACKS;
   if (countTracks(project, kind) >= maxTracks) {
-    return { ok: false, error: `最多只能有 ${maxTracks} 条${kind === "video" ? "视频" : "音频"}轨` };
+    return { ok: false, error: maxTracksError(kind, maxTracks) };
   }
   if (projectClipCount(project) >= MAX_CLIPS) {
-    return { ok: false, error: `最多只能有 ${MAX_CLIPS} 个片段` };
+    return { ok: false, error: i18n.t("editor:validation.maxClips", { max: MAX_CLIPS }) };
   }
   const next = cloneProject(project);
   const trackIndex = next.tracks.findIndex((t) => t.id === found.track.id);
@@ -492,9 +512,9 @@ export function pasteClipAt(
   timelineStartMs: number,
   infoById?: Record<string, MediaInfo>,
 ): EditResult {
-  if (!clipboard) return { ok: false, error: "剪贴板为空" };
+  if (!clipboard) return { ok: false, error: i18n.t("editor:validation.clipboardEmpty") };
   const target = findTrack(project, trackId);
-  if (!target) return { ok: false, error: "目标轨道不存在" };
+  if (!target) return { ok: false, error: i18n.t("editor:validation.targetTrackMissing") };
   const compatError = trackKindCompatibleWithSource(target, clipboard.clip.sourceId, infoById);
   if (compatError) return { ok: false, error: compatError };
   const next = cloneProject(project);
@@ -505,7 +525,7 @@ export function pasteClipAt(
     timelineStartMs: Math.max(0, Math.round(timelineStartMs)),
   };
   if (!canPlaceClip(nextTrack, candidate, candidate.id)) {
-    return { ok: false, error: "播放头位置与轨道上的其他片段重叠" };
+    return { ok: false, error: i18n.t("editor:validation.playheadOverlap") };
   }
   nextTrack.clips.push(candidate);
   nextTrack.clips.sort((a, b) => a.timelineStartMs - b.timelineStartMs);

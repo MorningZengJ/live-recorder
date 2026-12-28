@@ -8,14 +8,18 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { Bootstrap, PageKey } from "../lib/types";
 import { cx } from "../lib/format";
 
-const NAV: Array<{ key: PageKey; label: string; icon: LucideIcon; hint: string }> = [
-  { key: "record", label: "录制", icon: Radio, hint: "监控与抓取直播" },
-  { key: "follows", label: "关注", icon: Heart, hint: "关注的主播与开播状态" },
-  { key: "library", label: "资料库", icon: Library, hint: "已保存的视频" },
-  { key: "settings", label: "设置", icon: Settings, hint: "引擎、插件与后台选项" },
+type NavLabelKey = "nav.record" | "nav.follows" | "nav.library" | "nav.settings";
+type NavHintKey = "nav.recordHint" | "nav.followsHint" | "nav.libraryHint" | "nav.settingsHint";
+
+const NAV: Array<{ key: PageKey; labelKey: NavLabelKey; icon: LucideIcon; hintKey: NavHintKey }> = [
+  { key: "record", labelKey: "nav.record", icon: Radio, hintKey: "nav.recordHint" },
+  { key: "follows", labelKey: "nav.follows", icon: Heart, hintKey: "nav.followsHint" },
+  { key: "library", labelKey: "nav.library", icon: Library, hintKey: "nav.libraryHint" },
+  { key: "settings", labelKey: "nav.settings", icon: Settings, hintKey: "nav.settingsHint" },
 ];
 
 export function Sidebar({
@@ -27,6 +31,7 @@ export function Sidebar({
   page: PageKey;
   onNavigate: (page: PageKey) => void;
 }) {
+  const { t } = useTranslation(["app", "common"]);
   const activeCount = bootstrap.sessions.filter((s) =>
     ["starting", "recording", "reconnecting", "finalizing"].includes(s.status),
   ).length;
@@ -60,6 +65,7 @@ export function Sidebar({
               type="button"
               onClick={() => onNavigate(item.key)}
               aria-current={active ? "page" : undefined}
+              title={t(item.hintKey)}
               className={cx(
                 "group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
                 active
@@ -71,7 +77,7 @@ export function Sidebar({
                 <span className="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-rec-500" />
               )}
               <Icon size={16} className={active ? "text-rec-400" : "text-paper/40 group-hover:text-paper/65"} />
-              <span className="flex-1 text-[13px] font-medium">{item.label}</span>
+              <span className="flex-1 text-[13px] font-medium">{t(item.labelKey)}</span>
               {item.key === "record" && recordingCount > 0 && (
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rec-500 px-1 font-mono text-[9.5px] font-semibold text-white">
                   {recordingCount}
@@ -92,14 +98,14 @@ export function Sidebar({
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-muted">
             <Circle size={7} fill={activeCount > 0 ? "#ff4b3e" : "#4a5262"} className={activeCount > 0 ? "text-rec-500" : "text-ink-600"} />
-            {activeCount > 0 ? "正在录制" : "空闲"}
+            {activeCount > 0 ? t("nav.recording") : t("nav.idle")}
           </span>
-          <span className="font-mono text-[10px] text-muted/60">{activeCount > 0 ? `${activeCount} 任务` : "待命"}</span>
+          <span className="font-mono text-[10px] text-muted/60">
+            {activeCount > 0 ? t("common:counts.tasks", { count: activeCount }) : t("nav.standby")}
+          </span>
         </div>
         <div className="mt-2 text-[11px] leading-relaxed text-paper/55">
-          {activeCount > 0
-            ? "关闭窗口后录制仍在托盘进行，可从托盘恢复。"
-            : "粘贴直播网址开始，支持边看边录与后台运行。"}
+          {activeCount > 0 ? t("nav.activeNote") : t("nav.idleNote")}
         </div>
         {activeCount > 0 && (
           <button
@@ -108,7 +114,7 @@ export function Sidebar({
             className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rec-500/[0.12] py-1.5 text-[11px] font-medium text-rec-400 transition-colors hover:bg-rec-500/[0.18]"
           >
             <Film size={11} />
-            查看录制任务
+            {t("nav.viewTasks")}
           </button>
         )}
       </div>
@@ -122,11 +128,13 @@ export function Sidebar({
           <Cpu size={14} className={ffmpegOk ? "text-ok-400/80" : "text-warn-400"} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-paper/65">
-              录制引擎
-              <span className={ffmpegOk ? "text-ok-400" : "text-warn-400"}>{ffmpegOk ? "就绪" : "未检测"}</span>
+              {t("nav.engine")}
+              <span className={ffmpegOk ? "text-ok-400" : "text-warn-400"}>
+                {ffmpegOk ? t("nav.ready") : t("nav.notDetected")}
+              </span>
             </div>
             <div className="truncate font-mono text-[9.5px] text-muted/65">
-              {bootstrap.ffmpeg.version ? bootstrap.ffmpeg.version : bootstrap.ffmpeg.message ?? "需要 ffmpeg"}
+              {bootstrap.ffmpeg.version ? bootstrap.ffmpeg.version : bootstrap.ffmpeg.message ?? t("nav.needsFfmpeg")}
             </div>
           </div>
           <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", ffmpegOk ? "bg-ok-400" : "bg-warn-400")} />

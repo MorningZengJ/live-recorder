@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AudioLines,
   Copy,
@@ -251,6 +252,7 @@ export function Inspector({
   onAddTrack,
   onUpdateProject,
 }: InspectorProps) {
+  const { t } = useTranslation(["editor", "common"]);
   const found = selectedClipId ? findClip(project, selectedClipId) : null;
   const track = found?.track ?? (selectedTrackId ? findTrack(project, selectedTrackId) : null);
 
@@ -258,7 +260,7 @@ export function Inspector({
     const { clip } = found;
     const recording = recordingsById[clip.sourceId];
     const info = infoById[clip.sourceId];
-    const title = recording?.title ?? "素材";
+    const title = recording?.title ?? t("media.fallbackTitle");
     const isVideo = found.track.kind === "video";
     const start = clip.timelineStartMs;
     const end = clipTimelineEndMs(clip);
@@ -269,7 +271,7 @@ export function Inspector({
     return (
       <aside className="panel flex h-full min-h-0 flex-col overflow-hidden">
         <div className="border-b border-white/[0.06] px-3 py-2.5">
-          <div className="text-[12px] font-semibold text-paper">检查器</div>
+          <div className="text-[12px] font-semibold text-paper">{t("inspector.title")}</div>
           <div className="mt-0.5 truncate text-[10.5px] text-muted" title={title}>
             {title}
           </div>
@@ -289,33 +291,44 @@ export function Inspector({
             <div className="min-w-0 flex-1">
               <div className="text-[11.5px] font-medium text-paper/85">{title}</div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted">
-                <span>{isVideo ? "视频片段" : "音频片段"}</span>
+                <span>{isVideo ? t("inspector.videoClip") : t("inspector.audioClip")}</span>
                 <span className="text-muted/40">·</span>
                 <span>{trackLabel(project, found.track.id)}</span>
                 <span className="text-muted/40">·</span>
                 <span className="font-mono">{formatEditorTime(clipDurationMs(clip))}</span>
               </div>
             </div>
-            {clip.muted && <Badge tone="warn">静音</Badge>}
+            {clip.muted && <Badge tone="warn">{t("inspector.muted")}</Badge>}
           </div>
 
-          <Section title="时间线位置" icon={Scissors}>
+          <Section title={t("inspector.timelinePosition")} icon={Scissors}>
             <div className="grid grid-cols-2 gap-2">
-              <TimeField label="起点" valueMs={start} onCommit={(ms) => onTrimClip(clip.id, "start", ms)} />
-              <TimeField label="终点" valueMs={end} onCommit={(ms) => onTrimClip(clip.id, "end", ms)} />
+              <TimeField
+                label={t("inspector.start")}
+                valueMs={start}
+                onCommit={(ms) => onTrimClip(clip.id, "start", ms)}
+              />
+              <TimeField
+                label={t("inspector.end")}
+                valueMs={end}
+                onCommit={(ms) => onTrimClip(clip.id, "end", ms)}
+              />
             </div>
             <div className="mt-2 space-y-0.5 font-mono text-[10px] text-muted/80">
               <div>
-                源区间 {formatEditorTime(clip.sourceStartMs)} – {formatEditorTime(clip.sourceEndMs)}
+                {t("inspector.sourceRange", {
+                  start: formatEditorTime(clip.sourceStartMs),
+                  end: formatEditorTime(clip.sourceEndMs),
+                })}
               </div>
-              <div>片段时长 {formatEditorTime(clipDurationMs(clip))}</div>
-              {!canExtendEnd && <div className="text-muted/60">源素材已到结尾</div>}
+              <div>{t("inspector.clipDuration", { duration: formatEditorTime(clipDurationMs(clip)) })}</div>
+              {!canExtendEnd && <div className="text-muted/60">{t("inspector.sourceEndReached")}</div>}
             </div>
           </Section>
 
-          <Section title="声音" icon={Volume2}>
+          <Section title={t("inspector.audioSection")} icon={Volume2}>
             <SliderField
-              label="音量"
+              label={t("inspector.volume")}
               value={clip.volume}
               min={0}
               max={MAX_VOLUME}
@@ -334,14 +347,14 @@ export function Inspector({
               )}
             >
               {clip.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-              {clip.muted ? "取消片段静音" : "静音片段"}
+              {clip.muted ? t("inspector.unmuteClip") : t("inspector.muteClip")}
             </button>
           </Section>
 
           {isVideo && (
-            <Section title="画面" icon={Layers}>
+            <Section title={t("inspector.videoSection")} icon={Layers}>
               <SliderField
-                label="不透明度"
+                label={t("inspector.opacity")}
                 value={clip.opacity}
                 min={0}
                 max={1}
@@ -350,12 +363,12 @@ export function Inspector({
                 onCommit={(opacity) => onUpdateClip(clip.id, { opacity })}
               />
               <div className="mt-1.5 text-[10px] leading-relaxed text-muted/75">
-                上层视频轨的片段按不透明度叠加在下方轨道上。
+                {t("inspector.opacityHint")}
               </div>
             </Section>
           )}
 
-          <Section title="片段操作" icon={Copy}>
+          <Section title={t("inspector.clipActions")} icon={Copy}>
             <div className="grid grid-cols-2 gap-1.5">
               <Button
                 variant="secondary"
@@ -364,10 +377,10 @@ export function Inspector({
                 icon={<Scissors size={12} />}
                 onClick={() => onSplit(clip.id)}
               >
-                分割
+                {t("inspector.split")}
               </Button>
               <Button variant="secondary" size="sm" icon={<Copy size={12} />} onClick={() => onCopy(clip.id)}>
-                复制
+                {t("inspector.copy")}
               </Button>
               <Button
                 variant="secondary"
@@ -375,7 +388,7 @@ export function Inspector({
                 icon={<CopyPlus size={12} />}
                 onClick={() => onDuplicateToNewTrack(clip.id)}
               >
-                新轨道
+                {t("inspector.newTrack")}
               </Button>
               <Button
                 variant="outline-danger"
@@ -383,11 +396,11 @@ export function Inspector({
                 icon={<Trash2 size={12} />}
                 onClick={() => onDelete(clip.id)}
               >
-                删除
+                {t("common:actions.delete")}
               </Button>
             </div>
             {!inside && (
-              <div className="mt-1.5 text-[10px] text-muted/70">把播放头移到片段内部才能分割</div>
+              <div className="mt-1.5 text-[10px] text-muted/70">{t("inspector.splitNeedsPlayhead")}</div>
             )}
           </Section>
         </div>
@@ -398,18 +411,20 @@ export function Inspector({
   return (
     <aside className="panel flex min-h-0 flex-col overflow-hidden">
       <div className="border-b border-white/[0.06] px-3 py-2.5">
-        <div className="text-[12px] font-semibold text-paper">检查器</div>
-        <div className="mt-0.5 text-[10.5px] text-muted">未选中片段 · 轨道与项目设置</div>
+        <div className="text-[12px] font-semibold text-paper">{t("inspector.title")}</div>
+        <div className="mt-0.5 text-[10.5px] text-muted">{t("inspector.noSelection")}</div>
       </div>
       <div className="thin-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
         {track ? (
-          <Section title={`轨道 ${trackLabel(project, track.id)}`} icon={Layers}>
+          <Section title={t("inspector.trackSection", { track: trackLabel(project, track.id) })} icon={Layers}>
             <div className="mb-2 flex items-center justify-between text-[11.5px] text-paper/75">
-              <span>{track.kind === "video" ? "视频轨" : "音频轨"}</span>
-              <span className="font-mono text-[10px] text-muted">{track.clips.length} 个片段</span>
+              <span>{track.kind === "video" ? t("inspector.videoTrack") : t("inspector.audioTrack")}</span>
+              <span className="font-mono text-[10px] text-muted">
+                {t("inspector.clipCount", { count: track.clips.length })}
+              </span>
             </div>
             <SliderField
-              label="轨道音量"
+              label={t("inspector.trackVolume")}
               value={track.volume}
               min={0}
               max={MAX_VOLUME}
@@ -424,7 +439,7 @@ export function Inspector({
                 icon={track.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
                 onClick={() => onUpdateTrack(track.id, { muted: !track.muted })}
               >
-                {track.muted ? "取消静音" : "轨道静音"}
+                {track.muted ? t("inspector.unmuteTrack") : t("inspector.muteTrack")}
               </Button>
               <Button
                 variant="outline-danger"
@@ -432,38 +447,38 @@ export function Inspector({
                 icon={<Trash2 size={12} />}
                 onClick={() => onRemoveTrack(track.id)}
               >
-                删除轨道
+                {t("inspector.removeTrack")}
               </Button>
             </div>
           </Section>
         ) : (
           <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11.5px] text-muted">
-            在时间线上选择一个片段或轨道查看设置。
+            {t("inspector.selectHint")}
           </div>
         )}
 
-        <Section title="添加轨道" icon={CopyPlus}>
+        <Section title={t("inspector.addTrackSection")} icon={CopyPlus}>
           <div className="grid grid-cols-2 gap-1.5">
             <Button variant="secondary" size="sm" onClick={() => onAddTrack("video")}>
-              添加视频轨
+              {t("inspector.addVideoTrack")}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => onAddTrack("audio")}>
-              添加音频轨
+              {t("inspector.addAudioTrack")}
             </Button>
           </div>
         </Section>
 
-        <Section title="项目设置" icon={Film}>
+        <Section title={t("inspector.projectSettings")} icon={Film}>
           <div className="grid grid-cols-2 gap-2">
             <NumberField
-              label="画布宽"
+              label={t("inspector.canvasWidth")}
               value={project.width}
               min={16}
               max={7680}
               onCommit={(width) => onUpdateProject({ width })}
             />
             <NumberField
-              label="画布高"
+              label={t("inspector.canvasHeight")}
               value={project.height}
               min={16}
               max={7680}
@@ -472,7 +487,7 @@ export function Inspector({
           </div>
           <div className="mt-2">
             <NumberField
-              label="帧率"
+              label={t("inspector.frameRate")}
               value={project.fps}
               min={1}
               max={120}
@@ -480,7 +495,7 @@ export function Inspector({
             />
           </div>
           <div className="mt-2 text-[10px] leading-relaxed text-muted/75">
-            导出时按此画布比例缩放，裁剪/拼接不会改变素材本身的编码。
+            {t("inspector.projectSettingsHint")}
           </div>
         </Section>
       </div>

@@ -1,0 +1,144 @@
+{
+  "shared": {
+    "modalTitle": {
+      "succeeded": "导出完成",
+      "active": "正在导出",
+      "failed": "导出未完成"
+    },
+    "actions": {
+      "backToLibrary": "返回资料库",
+      "playOriginal": "播放原录制",
+      "playResult": "播放成片",
+      "cancelExport": "取消导出",
+      "backToEdit": "返回修改"
+    },
+    "success": {
+      "replacedTitle": "已替换原录制",
+      "exportedTitle": "已导出并加入资料库"
+    },
+    "progress": {
+      "defaultMessage": "正在导出…",
+      "queued": "排队等待中，前面还有其他导出任务",
+      "encoding": "正在编码，请保持应用运行",
+      "speed": "速度 {{speed}}"
+    },
+    "failure": {
+      "cancelledTitle": "已取消导出",
+      "failedTitle": "导出失败"
+    },
+    "fields": {
+      "name": "名称",
+      "namePlaceholder": "导出文件的名称",
+      "output": "输出内容",
+      "videoMp4": "视频（MP4）",
+      "audioOnly": "仅音频",
+      "audioFormat": "音频格式",
+      "keepOriginalFormat": "{{format}}（保持原格式）",
+      "saveMode": "保存方式",
+      "saveAsNew": "另存为新录制",
+      "replaceOriginal": "替换原录制"
+    },
+    "errors": {
+      "startFailed": "无法开始导出"
+    }
+  },
+  "trim": {
+    "defaultTitle": {
+      "audio": "{{title}} 音频",
+      "video": "{{title}} 剪辑"
+    },
+    "modalTitle": {
+      "default": "裁剪 / 导出音频"
+    },
+    "validation": {
+      "invalidRange": "请输入有效的起止时间",
+      "negativeStart": "起点不能小于 0",
+      "endNotAfterStart": "终点必须晚于起点",
+      "tooShort": "裁剪片段至少需要 0.1 秒",
+      "endBeyondDuration": "终点超出素材时长",
+      "noVideo": "该素材没有视频，无法导出视频",
+      "noAudio": "该素材没有音频，无法导出音频"
+    },
+    "actions": {
+      "startTrim": "开始裁剪",
+      "exportAudio": "导出音频",
+      "setStart": "设为起点",
+      "setEnd": "设为终点"
+    },
+    "success": {
+      "replacedDescription": "原文件已更新，时长、大小与缩略图已同步刷新。",
+      "exportedDescription": "新条目已保存到资料库，可以立即播放或继续剪辑。",
+      "fallbackNote": "快速无损裁剪不可用，已自动改用精确重编码。"
+    },
+    "failure": {
+      "cancelledMessage": "任务已取消，没有生成新文件。",
+      "hint": "可以调整参数后重试；如果原文件正被播放器占用，请先停止播放再选择替换原录制。"
+    },
+    "preview": {
+      "current": "当前 {{time}}"
+    },
+    "range": {
+      "title": "裁剪范围",
+      "startLabel": "起点（秒）",
+      "endLabel": "终点（秒）",
+      "duration": "片段时长",
+      "probing": "正在读取素材信息…",
+      "probeError": "读取素材信息失败：{{error}}"
+    },
+    "mode": {
+      "title": "裁剪方式",
+      "precise": "精确（重编码）",
+      "fast": "快速无损",
+      "fastHint": "不重新编码、导出很快；切点会吸附到最近关键帧，实际起止时间可能偏移几秒。失败时自动回退到精确重编码。",
+      "preciseHint": "逐帧精确裁剪，兼容任意编码与音频提取；耗时取决于片段长度。"
+    },
+    "save": {
+      "newHint": "保留原文件，结果作为新条目进入资料库。",
+      "replaceHint": "用裁剪结果覆盖原文件并更新资料库（时长、大小、缩略图）；请先停止播放原文件。",
+      "replaceUnavailableAudio": "从视频提取音频不能替换原视频，请另存为新录制。",
+      "replaceUnavailableGeneric": "仅单段裁剪且保持原文件容器格式时可用。"
+    },
+    "name": {
+      "hint": "新条目会继承来源录制的作者、插件与来源网址；保存到原录制所在文件夹。"
+    }
+  },
+  "export": {
+    "defaultTitle": "剪辑成片",
+    "untitledProject": "未命名剪辑",
+    "modalTitle": {
+      "default": "导出剪辑"
+    },
+    "actions": {
+      "continueEditing": "继续编辑",
+      "startExport": "开始导出"
+    },
+    "success": {
+      "replacedDescription": "原文件已被成片覆盖，资料库中的时长、大小与缩略图已同步更新。",
+      "exportedDescription": "成片已保存到资料库，可以立即播放或继续调整时间线后重新导出。"
+    },
+    "failure": {
+      "cancelledMessage": "任务已取消，成片没有写入资料库。",
+      "hint": "可以调整时间线或导出参数后重试；如果原文件正被播放器占用，请先停止播放再选择替换原录制。"
+    },
+    "notice": {
+      "replacePreview": "替换原录制期间预览已卸载，导出结束后自动恢复。"
+    },
+    "outputVideo": "视频 MP4",
+    "resolution": {
+      "label": "分辨率",
+      "projectCanvas": "项目画布 · {{label}}"
+    },
+    "frameRate": {
+      "label": "帧率",
+      "option": "{{fps}} fps",
+      "optionProject": "{{fps}} fps（项目）"
+    },
+    "save": {
+      "newHint": "成片作为新条目进入资料库，原素材保持不变。",
+      "replaceHint": "用成片覆盖「{{title}}」并更新资料库；导出期间预览会暂停。",
+      "originalRecording": "原录制",
+      "replaceUnavailableAudio": "仅当工程只有一个纯音频片段且从时间线 0 开始时才能替换原录制。",
+      "replaceUnavailableGeneric": "仅当工程只有一个片段、从时间线 0 开始且素材格式兼容时才能替换原录制。"
+    }
+  }
+}

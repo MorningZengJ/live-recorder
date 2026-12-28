@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import {
   Clock3,
   Heart,
@@ -29,56 +31,67 @@ interface FollowsPageProps {
   onRecordUrl: (url: string) => void;
 }
 
-const INTERVAL_PRESETS: Array<{ value: number; label: string }> = [
-  { value: 0, label: "关闭" },
-  { value: 60, label: "每 1 分钟" },
-  { value: 300, label: "每 5 分钟" },
-  { value: 600, label: "每 10 分钟" },
-  { value: 1800, label: "每 30 分钟" },
-  { value: 3600, label: "每 1 小时" },
-  { value: 10800, label: "每 3 小时" },
-  { value: 21600, label: "每 6 小时" },
-  { value: 43200, label: "每 12 小时" },
-  { value: 86400, label: "每 24 小时" },
+type FollowsTFunction = TFunction<readonly ["follows", "common"]>;
+type IntervalPresetKey = "interval.presets.off" | "interval.presets.minutes" | "interval.presets.hours";
+
+const INTERVAL_PRESETS: Array<{ value: number; labelKey: IntervalPresetKey; count?: number }> = [
+  { value: 0, labelKey: "interval.presets.off" },
+  { value: 60, labelKey: "interval.presets.minutes", count: 1 },
+  { value: 300, labelKey: "interval.presets.minutes", count: 5 },
+  { value: 600, labelKey: "interval.presets.minutes", count: 10 },
+  { value: 1800, labelKey: "interval.presets.minutes", count: 30 },
+  { value: 3600, labelKey: "interval.presets.hours", count: 1 },
+  { value: 10800, labelKey: "interval.presets.hours", count: 3 },
+  { value: 21600, labelKey: "interval.presets.hours", count: 6 },
+  { value: 43200, labelKey: "interval.presets.hours", count: 12 },
+  { value: 86400, labelKey: "interval.presets.hours", count: 24 },
 ];
 
 type StatusFilter = "all" | FollowStatus;
 const UNKNOWN_PLUGIN_KEY = "__unknown__";
 
-const STATUS_TABS: Array<{ key: StatusFilter; label: string }> = [
-  { key: "all", label: "全部" },
-  { key: "live", label: "直播中" },
-  { key: "offline", label: "未开播" },
-  { key: "unknown", label: "未知" },
+const STATUS_TABS: Array<{
+  key: StatusFilter;
+  labelKey: "status.all" | "status.live" | "status.offline" | "status.unknown";
+}> = [
+  { key: "all", labelKey: "status.all" },
+  { key: "live", labelKey: "status.live" },
+  { key: "offline", labelKey: "status.offline" },
+  { key: "unknown", labelKey: "status.unknown" },
 ];
 
-function formatInterval(seconds: number): string {
-  if (!seconds || seconds <= 0) return "定时刷新已关闭";
+function intervalParts(seconds: number): { unit: "minutes" | "hours" | "days"; count: number } {
   if (seconds < 3600) {
-    const minutes = Math.round(seconds / 60);
-    return `每 ${minutes} 分钟刷新`;
+    return { unit: "minutes", count: Math.round(seconds / 60) };
   }
   if (seconds < 86400) {
-    if (seconds % 3600 === 0) return `每 ${seconds / 3600} 小时刷新`;
-    return `每 ${(seconds / 3600).toFixed(1)} 小时刷新`;
+    const hours = seconds % 3600 === 0 ? seconds / 3600 : Number((seconds / 3600).toFixed(1));
+    return { unit: "hours", count: hours };
   }
-  if (seconds % 86400 === 0) return `每 ${seconds / 86400} 天刷新`;
-  return `每 ${(seconds / 86400).toFixed(1)} 天刷新`;
+  const days = seconds % 86400 === 0 ? seconds / 86400 : Number((seconds / 86400).toFixed(1));
+  return { unit: "days", count: days };
+}
+
+function formatInterval(seconds: number, t: FollowsTFunction): string {
+  if (!seconds || seconds <= 0) return t("interval.off");
+  const { unit, count } = intervalParts(seconds);
+  return t(`interval.${unit}`, { count });
 }
 
 function pluginKeyOf(follow: FollowItem): string {
   return follow.pluginId || UNKNOWN_PLUGIN_KEY;
 }
 
-function pluginNameOf(follow: FollowItem, plugins: LoadedPluginView[]): string {
+function pluginNameOf(follow: FollowItem, plugins: LoadedPluginView[], t: FollowsTFunction): string {
   if (follow.pluginId) {
     const loaded = plugins.find((p) => p.id === follow.pluginId);
     if (loaded) return loaded.name;
   }
-  return follow.pluginName || "未识别插件";
+  return follow.pluginName || t("plugin.unknown");
 }
 
 export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: FollowsPageProps) {
+  const { t, i18n } = useTranslation(["follows", "common"]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [pluginFilter, setPluginFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -108,11 +121,11 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
       if (existing) {
         existing.count += 1;
       } else {
-        map.set(id, { id, name: pluginNameOf(follow, plugins), count: 1 });
+        map.set(id, { id, name: pluginNameOf(follow, plugins, t), count: 1 });
       }
     }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
-  }, [follows, plugins]);
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, i18n.language));
+  }, [follows, plugins, t, i18n.language]);
 
   useEffect(() => {
     if (pluginFilter !== "all" && !pluginOptions.some((opt) => opt.id === pluginFilter)) {
@@ -147,7 +160,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
       if (result.warning) {
         notify("info", result.warning);
       } else {
-        notify("success", `已刷新「${result.follow.title}」`);
+        notify("success", t("toasts.refreshed", { title: result.follow.title }));
       }
       onRefresh();
     } catch (e) {
@@ -161,7 +174,12 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
     setIntervalBusyId(follow.id);
     try {
       await api.followSetInterval(follow.id, seconds);
-      notify("success", seconds === 0 ? "已关闭定时刷新" : `已设置${formatInterval(seconds)}`);
+      if (seconds === 0) {
+        notify("success", t("toasts.intervalOff"));
+      } else {
+        const { unit, count } = intervalParts(seconds);
+        notify("success", t(`toasts.intervalSet.${unit}`, { count }));
+      }
       onRefresh();
     } catch (e) {
       notify("error", normalizeError(e).message);
@@ -175,7 +193,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
     setRemoving(true);
     try {
       await api.followRemove(removeTarget.id);
-      notify("success", `已取消关注「${removeTarget.title}」`);
+      notify("success", t("toasts.unfollowed", { title: removeTarget.title }));
       setRemoveTarget(null);
       onRefresh();
     } catch (e) {
@@ -189,14 +207,14 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
     <div className="mx-auto max-w-[1320px]">
       <PageHeader
         eyebrow="Watchlist"
-        title="关注"
-        description="保存在本机的关注频道。封面缓存在本地（24 小时刷新），开播状态按每项设置的间隔在后台刷新；在录制页解析链接后可添加到关注。"
+        title={t("header.title")}
+        description={t("header.description")}
         actions={
           <div className="flex items-center gap-2">
-            <Badge tone="outline">{follows.length} 个关注</Badge>
+            <Badge tone="outline">{t("counts.follows", { count: follows.length })}</Badge>
             {counts.live > 0 && (
               <Badge tone="rec" dot>
-                {counts.live} 个直播中
+                {t("counts.live", { count: counts.live })}
               </Badge>
             )}
           </div>
@@ -207,8 +225,8 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
         <div className="panel">
           <EmptyState
             icon={<Heart size={26} />}
-            title="还没有关注的主播"
-            description="在「录制」页粘贴直播链接并解析，点击结果卡片上的「关注」即可添加；主播未开播时，可在解析失败提示中点击「仍然关注」。关注链接保存在本机，封面会下载缓存，开播状态可按每项设置的间隔定时刷新。"
+            title={t("empty.title")}
+            description={t("empty.description")}
           />
         </div>
       ) : (
@@ -231,7 +249,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                           : "text-muted hover:bg-white/[0.04] hover:text-paper/80",
                       )}
                     >
-                      {tab.label}
+                      {t(tab.labelKey)}
                       <span
                         className={cx(
                           "rounded-md px-1.5 font-mono text-[10px]",
@@ -248,10 +266,10 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                 <select
                   value={pluginFilter}
                   onChange={(e) => setPluginFilter(e.target.value)}
-                  aria-label="按插件筛选"
+                  aria-label={t("filters.pluginFilterAria")}
                   className="input-base h-9 min-w-[170px] py-0 text-[12px]"
                 >
-                  <option value="all">全部插件 ({follows.length})</option>
+                  <option value="all">{t("filters.allPlugins", { count: follows.length })}</option>
                   {pluginOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.name} ({opt.count})
@@ -266,7 +284,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜索标题、作者或链接"
+                    placeholder={t("filters.searchPlaceholder")}
                     spellCheck={false}
                     className="input-base h-9 w-full pl-9 pr-8 text-[12px] sm:w-[230px]"
                   />
@@ -274,7 +292,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                     <button
                       type="button"
                       onClick={() => setQuery("")}
-                      aria-label="清除搜索"
+                      aria-label={t("filters.clearSearch")}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted transition-colors hover:text-paper"
                     >
                       <X size={12} />
@@ -285,7 +303,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
             </div>
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
               <span>
-                显示 {filtered.length} / 共 {follows.length} 个关注
+                {t("filters.showing", { shown: filtered.length, count: follows.length })}
               </span>
               {filtersActive && (
                 <button
@@ -293,7 +311,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                   onClick={clearFilters}
                   className="text-paper/55 underline decoration-white/15 underline-offset-2 transition-colors hover:text-paper"
                 >
-                  清除筛选
+                  {t("filters.clear")}
                 </button>
               )}
             </div>
@@ -303,11 +321,11 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
             <div className="panel mt-4">
               <EmptyState
                 icon={<Search size={26} />}
-                title="没有符合条件的关注"
-                description="当前的状态、插件或关键词筛选没有匹配项，可以清除筛选查看全部关注。"
+                title={t("filters.noResultsTitle")}
+                description={t("filters.noResultsDescription")}
                 action={
                   <Button variant="secondary" size="sm" onClick={clearFilters}>
-                    清除筛选
+                    {t("filters.clear")}
                   </Button>
                 }
               />
@@ -335,13 +353,9 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
 
       <ConfirmDialog
         open={removeTarget !== null}
-        title="取消关注？"
-        message={
-          <span>
-            将把「{removeTarget?.title}」从关注列表移除，并删除本地缓存的封面；已录制的视频不受影响。
-          </span>
-        }
-        confirmLabel="取消关注"
+        title={t("confirmRemove.title")}
+        message={t("confirmRemove.message", { title: removeTarget?.title ?? "" })}
+        confirmLabel={t("confirmRemove.confirm")}
         danger
         busy={removing}
         onCancel={() => setRemoveTarget(null)}
@@ -372,6 +386,7 @@ function FollowCard({
   onRecord: (url: string) => void;
   notify: (kind: "success" | "error" | "info", message: string) => void;
 }) {
+  const { t } = useTranslation(["follows", "common"]);
   const [coverFailed, setCoverFailed] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const isPreset = INTERVAL_PRESETS.some((p) => p.value === follow.refreshIntervalSeconds);
@@ -382,7 +397,7 @@ function FollowCard({
   const loadedPlugin = follow.pluginId
     ? plugins.find((p) => p.id === follow.pluginId)
     : undefined;
-  const pluginLabel = loadedPlugin?.name || follow.pluginName || "未识别插件";
+  const pluginLabel = loadedPlugin?.name || follow.pluginName || t("plugin.unknown");
 
   useEffect(() => {
     setCoverFailed(false);
@@ -403,7 +418,7 @@ function FollowCard({
   const applyCustom = () => {
     const minutes = Number(customMinutes);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 10080) {
-      notify("error", "自定义刷新间隔需在 1 分钟到 7 天（10080 分钟）之间");
+      notify("error", t("interval.customRangeError"));
       return;
     }
     onSetInterval(follow, Math.round(minutes * 60));
@@ -451,14 +466,14 @@ function FollowCard({
               className="truncate font-display text-[15px] font-semibold text-paper"
               title={follow.title}
             >
-              {follow.title || "未命名主播"}
+              {follow.title || t("card.untitled")}
             </h3>
             <div className="mt-0.5 truncate text-[11.5px] text-muted">
-              {follow.author || "未知主播"}
+              {follow.author || t("common:unknown.author")}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span
-                title={follow.pluginId ? `插件 ID：${follow.pluginId}` : "该关注项未记录插件信息"}
+                title={follow.pluginId ? t("card.pluginId", { id: follow.pluginId }) : t("card.pluginMissing")}
                 className={cx(
                   "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium",
                   loadedPlugin
@@ -477,7 +492,7 @@ function FollowCard({
                 )}
                 <span className="truncate">{pluginLabel}</span>
                 {loadedPlugin && !loadedPlugin.enabled && (
-                  <span className="shrink-0 text-warn-400/85">已停用</span>
+                  <span className="shrink-0 text-warn-400/85">{t("common:disabled")}</span>
                 )}
               </span>
             </div>
@@ -499,10 +514,12 @@ function FollowCard({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
               <Clock3 size={12} />
-              {formatInterval(follow.refreshIntervalSeconds)}
+              {formatInterval(follow.refreshIntervalSeconds, t)}
             </span>
             <span className="text-[10.5px] text-muted/70">
-              {follow.lastCheckedAt ? `上次检查 ${formatRelative(follow.lastCheckedAt)}` : "尚未检查"}
+              {follow.lastCheckedAt
+                ? t("card.lastChecked", { time: formatRelative(follow.lastCheckedAt) })
+                : t("card.neverChecked")}
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -524,14 +541,14 @@ function FollowCard({
                 onSetInterval(follow, Number(value));
               }}
               className="input-base h-8 min-w-0 flex-1 py-0 text-[11.5px]"
-              aria-label="定时刷新间隔"
+              aria-label={t("interval.intervalAria")}
             >
               {INTERVAL_PRESETS.map((preset) => (
                 <option key={preset.value} value={preset.value}>
-                  {preset.label}
+                  {preset.count === undefined ? t(preset.labelKey) : t(preset.labelKey, { count: preset.count })}
                 </option>
               ))}
-              <option value="custom">自定义…</option>
+              <option value="custom">{t("interval.custom")}</option>
             </select>
             {customOpen && (
               <>
@@ -546,9 +563,9 @@ function FollowCard({
                     if (e.key === "Enter" && !intervalBusy) applyCustom();
                   }}
                   className="input-base h-8 w-[76px] py-0 font-mono text-[11.5px]"
-                  aria-label="自定义刷新间隔（分钟）"
+                  aria-label={t("interval.customMinutesAria")}
                 />
-                <span className="text-[11px] text-muted">分钟</span>
+                <span className="text-[11px] text-muted">{t("interval.minutesUnit")}</span>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -556,7 +573,7 @@ function FollowCard({
                   onClick={applyCustom}
                   className="h-8"
                 >
-                  应用
+                  {t("common:actions.apply")}
                 </Button>
               </>
             )}
@@ -573,7 +590,7 @@ function FollowCard({
             icon={!refreshing ? <RefreshCw size={12} /> : undefined}
             className="text-paper/70 hover:text-paper"
           >
-            刷新
+            {t("card.refresh")}
           </Button>
           <Button
             size="sm"
@@ -582,7 +599,7 @@ function FollowCard({
             onClick={() => onRecord(follow.url)}
             icon={<Radio size={12} />}
           >
-            带入录制
+            {t("card.record")}
           </Button>
           <Button
             size="sm"
@@ -590,7 +607,7 @@ function FollowCard({
             disabled={refreshing || intervalBusy}
             onClick={() => onRemove(follow)}
             icon={<Trash2 size={12} />}
-            aria-label="取消关注"
+            aria-label={t("card.unfollowAria")}
             className="ml-auto text-muted hover:bg-rec-500/10 hover:text-rec-400"
           />
         </div>
@@ -600,19 +617,20 @@ function FollowCard({
 }
 
 function StatusBadge({ follow }: { follow: FollowItem }) {
+  const { t } = useTranslation("follows");
   if (follow.status === "live") {
     return (
       <Badge tone="rec" dot>
-        直播中
+        {t("status.live")}
       </Badge>
     );
   }
   if (follow.status === "offline") {
-    return <Badge tone="outline">未开播</Badge>;
+    return <Badge tone="outline">{t("status.offline")}</Badge>;
   }
   return (
     <span title={follow.lastError ?? undefined}>
-      <Badge tone="warn">未知</Badge>
+      <Badge tone="warn">{t("status.unknown")}</Badge>
     </span>
   );
 }

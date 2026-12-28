@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Info, Loader2, X, XCircle } from "lucide-react";
 import { cx } from "../lib/format";
 
@@ -155,6 +156,7 @@ export function Modal({
   bodyClassName?: string;
   dismissOnBackdrop?: boolean;
 }) {
+  const { t } = useTranslation("common");
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -190,7 +192,7 @@ export function Modal({
               type="button"
               onClick={onClose}
               className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-white/[0.07] hover:text-paper"
-              aria-label="关闭"
+              aria-label={t("a11y.closeDialog")}
             >
               <X size={17} />
             </button>
@@ -213,8 +215,8 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = "确认",
-  cancelLabel = "取消",
+  confirmLabel,
+  cancelLabel,
   danger = false,
   busy = false,
   onConfirm,
@@ -230,6 +232,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation("common");
   return (
     <Modal
       open={open}
@@ -239,10 +242,10 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            {cancelLabel}
+            {cancelLabel ?? t("actions.cancel")}
           </Button>
           <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={busy}>
-            {confirmLabel}
+            {confirmLabel ?? t("actions.confirm")}
           </Button>
         </>
       }
@@ -267,6 +270,7 @@ export function ErrorPanel({
   action?: ReactNode;
   compact?: boolean;
 }) {
+  const { t } = useTranslation("common");
   return (
     <div
       className={cx(
@@ -283,7 +287,7 @@ export function ErrorPanel({
           </div>
           {details && (
             <details className="mt-2 text-xs text-paper/55">
-              <summary className="cursor-pointer select-none hover:text-paper/80">查看详情</summary>
+              <summary className="cursor-pointer select-none hover:text-paper/80">{t("actions.viewDetails")}</summary>
               <pre className="selectable mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/35 p-3 font-mono text-[11.5px] leading-relaxed">
                 {details}
               </pre>
@@ -328,30 +332,31 @@ export interface ToastItem {
 }
 
 export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
+  const { t } = useTranslation("common");
   return (
     <div className="pointer-events-none fixed bottom-5 right-5 z-[70] flex w-[min(380px,calc(100vw-40px))] flex-col gap-2.5">
-      {toasts.map((t) => (
+      {toasts.map((toast) => (
         <div
-          key={t.id}
+          key={toast.id}
           className="pointer-events-auto flex items-start gap-3 rounded-xl border border-white/[0.1] bg-ink-800/95 px-4 py-3 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.9)] backdrop-blur-md animate-toast-in"
         >
           <span className="mt-0.5 shrink-0">
-            {t.kind === "success" ? (
+            {toast.kind === "success" ? (
               <Check size={16} className="text-ok-400" />
-            ) : t.kind === "error" ? (
+            ) : toast.kind === "error" ? (
               <XCircle size={16} className="text-rec-400" />
             ) : (
               <Info size={16} className="text-info-400" />
             )}
           </span>
           <div className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-paper/90">
-            {t.message}
+            {toast.message}
           </div>
           <button
             type="button"
-            onClick={() => onDismiss(t.id)}
+            onClick={() => onDismiss(toast.id)}
             className="shrink-0 rounded p-0.5 text-muted transition-colors hover:text-paper"
-            aria-label="关闭提示"
+            aria-label={t("a11y.dismissNotification")}
           >
             <X size={14} />
           </button>

@@ -1,0 +1,85 @@
+{
+  "header": {
+    "title": "Follows",
+    "description": "Followed channels saved on this device. Covers are cached locally (refreshed every 24 hours), and live status is refreshed in the background at each item's configured interval. Resolve a link on the Record page to add a follow."
+  },
+  "counts": {
+    "follows_one": "{{count}} follow",
+    "follows_other": "{{count}} follows",
+    "live_one": "{{count}} live",
+    "live_other": "{{count}} live"
+  },
+  "empty": {
+    "title": "No followed streamers yet",
+    "description": "Paste a live link on the Record page and resolve it, then click Follow on the result card. If the streamer is offline, you can still follow from the resolution error prompt. Follow links are stored on this device and covers are downloaded and cached; live status can refresh in the background at a per-item interval."
+  },
+  "filters": {
+    "pluginFilterAria": "Filter by plugin",
+    "allPlugins": "All plugins ({{count}})",
+    "searchPlaceholder": "Search title, author, or link",
+    "clearSearch": "Clear search",
+    "showing_one": "Showing {{shown}} of {{count}} follow",
+    "showing_other": "Showing {{shown}} of {{count}} follows",
+    "clear": "Clear filters",
+    "noResultsTitle": "No matching follows",
+    "noResultsDescription": "No follows match the current status, plugin, or keyword filters. Clear the filters to see everything."
+  },
+  "status": {
+    "all": "All",
+    "live": "Live",
+    "offline": "Offline",
+    "unknown": "Unknown"
+  },
+  "plugin": {
+    "unknown": "Unknown plugin"
+  },
+  "interval": {
+    "presets": {
+      "off": "Off",
+      "minutes_one": "Every minute",
+      "minutes_other": "Every {{count}} minutes",
+      "hours_one": "Every hour",
+      "hours_other": "Every {{count}} hours"
+    },
+    "off": "Scheduled refresh is off",
+    "minutes_one": "Refreshes every minute",
+    "minutes_other": "Refreshes every {{count}} minutes",
+    "hours_one": "Refreshes every hour",
+    "hours_other": "Refreshes every {{count}} hours",
+    "days_one": "Refreshes every day",
+    "days_other": "Refreshes every {{count}} days",
+    "custom": "Custom…",
+    "intervalAria": "Scheduled refresh interval",
+    "customMinutesAria": "Custom refresh interval (minutes)",
+    "minutesUnit": "min",
+    "customRangeError": "Custom refresh interval must be between 1 minute and 7 days (10080 minutes)"
+  },
+  "card": {
+    "untitled": "Untitled streamer",
+    "pluginId": "Plugin ID: {{id}}",
+    "pluginMissing": "No plugin information recorded for this follow",
+    "lastChecked": "Last checked {{time}}",
+    "neverChecked": "Never checked",
+    "refresh": "Refresh",
+    "record": "Open in Record",
+    "unfollowAria": "Unfollow"
+  },
+  "toasts": {
+    "refreshed": "Refreshed “{{title}}”",
+    "intervalSet": {
+      "minutes_one": "Scheduled refresh set to every minute",
+      "minutes_other": "Scheduled refresh set to every {{count}} minutes",
+      "hours_one": "Scheduled refresh set to every hour",
+      "hours_other": "Scheduled refresh set to every {{count}} hours",
+      "days_one": "Scheduled refresh set to every day",
+      "days_other": "Scheduled refresh set to every {{count}} days"
+    },
+    "intervalOff": "Scheduled refresh turned off",
+    "unfollowed": "Unfollowed “{{title}}”"
+  },
+  "confirmRemove": {
+    "title": "Unfollow?",
+    "message": "This removes “{{title}}” from your follows and deletes the locally cached cover; recorded videos are not affected.",
+    "confirm": "Unfollow"
+  }
+}

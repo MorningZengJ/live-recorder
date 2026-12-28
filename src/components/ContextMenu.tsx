@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 import { cx } from "../lib/format";
 
 export interface ContextMenuItem {
@@ -30,7 +31,8 @@ interface ContextMenuProps {
  * Custom application context menu rendered in a portal. Positions itself inside the viewport,
  * closes on outside pointer down / Escape / resize / scroll, and supports arrow-key navigation.
  */
-export function ContextMenu({ anchor, items, onClose, minWidth = 208, ariaLabel = "操作菜单" }: ContextMenuProps) {
+export function ContextMenu({ anchor, items, onClose, minWidth = 208, ariaLabel }: ContextMenuProps) {
+  const { t } = useTranslation("common");
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -143,7 +145,7 @@ export function ContextMenu({ anchor, items, onClose, minWidth = 208, ariaLabel 
     <div
       ref={ref}
       role="menu"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t("a11y.actionsMenu")}
       tabIndex={-1}
       onContextMenu={(event) => event.preventDefault()}
       style={{

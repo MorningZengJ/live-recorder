@@ -74,8 +74,9 @@ impl Library {
             fs::create_dir_all(parent)?;
         }
         fs::create_dir_all(&thumbnails_dir)?;
-        let conn = Connection::open(db_path)
-            .map_err(|e| AppError::internal(format!("无法打开资料库数据库: {e}")))?;
+        let conn = Connection::open(db_path).map_err(|e| {
+            AppError::internal(t!("library.db_open_failed", error = e.to_string()).to_string())
+        })?;
         conn.execute_batch(
             r#"
             PRAGMA journal_mode = WAL;
@@ -122,7 +123,9 @@ impl Library {
             CREATE INDEX IF NOT EXISTS idx_follows_last_checked ON follows(last_checked_ms);
             "#,
         )
-        .map_err(|e| AppError::internal(format!("初始化资料库失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?;
         Ok(Self {
             conn: Mutex::new(conn),
             thumbnails_dir,
@@ -158,7 +161,9 @@ impl Library {
                 rec.created_at,
             ],
         )
-        .map_err(|e| AppError::internal(format!("写入资料库失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(t!("library.db_write_failed", error = e.to_string()).to_string())
+        })?;
         Ok(())
     }
 
@@ -171,7 +176,9 @@ impl Library {
                 row_to_recording,
             )
             .optional()
-            .map_err(|e| AppError::internal(format!("读取资料库失败: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(t!("library.db_read_failed", error = e.to_string()).to_string())
+            })?;
         Ok(rec)
     }
 
@@ -189,9 +196,11 @@ impl Library {
                 "UPDATE recordings SET duration_ms = ?2, size_bytes = ?3, container = ?4, thumbnail_path = ?5, status = 'completed', error = NULL WHERE id = ?1",
                 params![id, duration_ms, size_bytes, container, thumbnail_path],
             )
-            .map_err(|e| AppError::internal(format!("更新资料库失败: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(t!("library.db_update_failed", error = e.to_string()).to_string())
+            })?;
         if changed == 0 {
-            return Err(AppError::not_found("录制文件"));
+            return Err(AppError::not_found(t!("nouns.recording_file")));
         }
         Ok(())
     }
@@ -243,7 +252,11 @@ impl Library {
         let existing = self.get(id)?;
         let conn = self.conn.lock();
         conn.execute("DELETE FROM recordings WHERE id = ?1", params![id])
-            .map_err(|e| AppError::internal(format!("删除记录失败: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("library.delete_recording_failed", error = e.to_string()).to_string(),
+                )
+            })?;
         drop(conn);
         if let Some(rec) = &existing {
             if Path::new(&rec.output_path).is_file() {
@@ -268,12 +281,12 @@ impl Library {
         let conn = self.conn.lock();
         let sql =
             format!("SELECT {FOLLOW_COLUMNS} FROM follows ORDER BY added_at DESC, rowid DESC");
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|e| AppError::internal(format!("读取关注列表失败: {e}")))?;
-        let rows = stmt
-            .query_map([], row_to_follow)
-            .map_err(|e| AppError::internal(format!("读取关注列表失败: {e}")))?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| {
+            AppError::internal(t!("library.follow_list_failed", error = e.to_string()).to_string())
+        })?;
+        let rows = stmt.query_map([], row_to_follow).map_err(|e| {
+            AppError::internal(t!("library.follow_list_failed", error = e.to_string()).to_string())
+        })?;
         let mut out = Vec::new();
         for row in rows.flatten() {
             out.push(row);
@@ -286,7 +299,11 @@ impl Library {
         let sql = format!("SELECT {FOLLOW_COLUMNS} FROM follows WHERE id = ?1");
         conn.query_row(&sql, params![id], row_to_follow)
             .optional()
-            .map_err(|e| AppError::internal(format!("读取关注项失败: {e}")))
+            .map_err(|e| {
+                AppError::internal(
+                    t!("library.follow_read_failed", error = e.to_string()).to_string(),
+                )
+            })
     }
 
     pub fn follow_get_by_url(&self, url: &str) -> AppResult<Option<Follow>> {
@@ -294,7 +311,11 @@ impl Library {
         let sql = format!("SELECT {FOLLOW_COLUMNS} FROM follows WHERE url = ?1");
         conn.query_row(&sql, params![url], row_to_follow)
             .optional()
-            .map_err(|e| AppError::internal(format!("读取关注项失败: {e}")))
+            .map_err(|e| {
+                AppError::internal(
+                    t!("library.follow_read_failed", error = e.to_string()).to_string(),
+                )
+            })
     }
 
     pub fn follow_insert(&self, follow: &Follow) -> AppResult<()> {
@@ -325,7 +346,9 @@ impl Library {
                 follow.updated_at,
             ],
         )
-        .map_err(|e| AppError::internal(format!("写入关注项失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(t!("library.follow_write_failed", error = e.to_string()).to_string())
+        })?;
         Ok(())
     }
 
@@ -351,7 +374,11 @@ impl Library {
                 follow.updated_at,
             ],
         )
-        .map_err(|e| AppError::internal(format!("更新关注项失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(
+                t!("library.follow_update_failed", error = e.to_string()).to_string(),
+            )
+        })?;
         Ok(())
     }
 
@@ -368,7 +395,11 @@ impl Library {
             "UPDATE follows SET cover_path = ?2, cover_updated_ms = ?3, cover_checked_ms = ?4, updated_at = ?5 WHERE id = ?1",
             params![id, cover_path, cover_updated_ms, cover_checked_ms, updated_at],
         )
-        .map_err(|e| AppError::internal(format!("更新关注封面失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(
+                t!("library.follow_cover_update_failed", error = e.to_string()).to_string(),
+            )
+        })?;
         Ok(())
     }
 
@@ -378,7 +409,15 @@ impl Library {
             "UPDATE follows SET cover_checked_ms = ?2 WHERE id = ?1",
             params![id, cover_checked_ms],
         )
-        .map_err(|e| AppError::internal(format!("更新关注封面时间失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(
+                t!(
+                    "library.follow_cover_time_update_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
         Ok(())
     }
 
@@ -388,7 +427,15 @@ impl Library {
             "UPDATE follows SET refresh_interval_seconds = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, seconds, updated_at],
         )
-        .map_err(|e| AppError::internal(format!("更新关注刷新间隔失败: {e}")))?;
+        .map_err(|e| {
+            AppError::internal(
+                t!(
+                    "library.follow_interval_update_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
         Ok(())
     }
 
@@ -396,7 +443,11 @@ impl Library {
         let existing = self.follow_get(id)?;
         let conn = self.conn.lock();
         conn.execute("DELETE FROM follows WHERE id = ?1", params![id])
-            .map_err(|e| AppError::internal(format!("删除关注项失败: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("library.follow_delete_failed", error = e.to_string()).to_string(),
+                )
+            })?;
         Ok(existing)
     }
 }

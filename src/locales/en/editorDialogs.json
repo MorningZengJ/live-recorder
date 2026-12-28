@@ -1,0 +1,144 @@
+{
+  "shared": {
+    "modalTitle": {
+      "succeeded": "Export complete",
+      "active": "Exporting",
+      "failed": "Export incomplete"
+    },
+    "actions": {
+      "backToLibrary": "Back to library",
+      "playOriginal": "Play original recording",
+      "playResult": "Play result",
+      "cancelExport": "Cancel export",
+      "backToEdit": "Back to edit"
+    },
+    "success": {
+      "replacedTitle": "Original recording replaced",
+      "exportedTitle": "Exported and added to library"
+    },
+    "progress": {
+      "defaultMessage": "Exporting…",
+      "queued": "Waiting in queue; other export tasks are ahead",
+      "encoding": "Encoding; keep the app running",
+      "speed": "Speed {{speed}}"
+    },
+    "failure": {
+      "cancelledTitle": "Export cancelled",
+      "failedTitle": "Export failed"
+    },
+    "fields": {
+      "name": "Name",
+      "namePlaceholder": "Name for the exported file",
+      "output": "Output",
+      "videoMp4": "Video (MP4)",
+      "audioOnly": "Audio only",
+      "audioFormat": "Audio format",
+      "keepOriginalFormat": "{{format}} (keep original format)",
+      "saveMode": "Save as",
+      "saveAsNew": "Save as new recording",
+      "replaceOriginal": "Replace original recording"
+    },
+    "errors": {
+      "startFailed": "Could not start export"
+    }
+  },
+  "trim": {
+    "defaultTitle": {
+      "audio": "{{title}} Audio",
+      "video": "{{title}} Clip"
+    },
+    "modalTitle": {
+      "default": "Trim / Export audio"
+    },
+    "validation": {
+      "invalidRange": "Enter a valid start and end time",
+      "negativeStart": "Start cannot be less than 0",
+      "endNotAfterStart": "End must be later than start",
+      "tooShort": "The clip must be at least 0.1 seconds long",
+      "endBeyondDuration": "End exceeds the source duration",
+      "noVideo": "This source has no video, so it cannot be exported as video",
+      "noAudio": "This source has no audio, so it cannot be exported as audio"
+    },
+    "actions": {
+      "startTrim": "Start trimming",
+      "exportAudio": "Export audio",
+      "setStart": "Set as start",
+      "setEnd": "Set as end"
+    },
+    "success": {
+      "replacedDescription": "The original file was updated, and its duration, size, and thumbnail have been refreshed.",
+      "exportedDescription": "The new item was saved to the library; you can play it now or keep editing.",
+      "fallbackNote": "Fast lossless trimming was unavailable; automatically switched to precise re-encoding."
+    },
+    "failure": {
+      "cancelledMessage": "The task was cancelled and no new file was created.",
+      "hint": "Adjust the settings and try again; if the original file is in use by a player, stop playback before choosing to replace the original recording."
+    },
+    "preview": {
+      "current": "Current {{time}}"
+    },
+    "range": {
+      "title": "Trim range",
+      "startLabel": "Start (seconds)",
+      "endLabel": "End (seconds)",
+      "duration": "Clip duration",
+      "probing": "Reading media info…",
+      "probeError": "Failed to read media info: {{error}}"
+    },
+    "mode": {
+      "title": "Trim mode",
+      "precise": "Precise (re-encode)",
+      "fast": "Fast lossless",
+      "fastHint": "No re-encoding, so exports are fast; cut points snap to the nearest keyframe, so actual start and end times may shift by a few seconds. Falls back to precise re-encoding automatically on failure.",
+      "preciseHint": "Frame-accurate trimming that works with any codec and supports audio extraction; time depends on clip length."
+    },
+    "save": {
+      "newHint": "Keep the original file; the result is added to the library as a new item.",
+      "replaceHint": "Overwrite the original file with the trimmed result and update the library (duration, size, thumbnail). Stop playback of the original file first.",
+      "replaceUnavailableAudio": "Extracting audio from a video cannot replace the original video; save as a new recording instead.",
+      "replaceUnavailableGeneric": "Only available for a single-clip trim that keeps the original container format."
+    },
+    "name": {
+      "hint": "New items inherit the author, plugin, and source URL of the source recording and are saved in the original recording's folder."
+    }
+  },
+  "export": {
+    "defaultTitle": "Edited video",
+    "untitledProject": "Untitled project",
+    "modalTitle": {
+      "default": "Export project"
+    },
+    "actions": {
+      "continueEditing": "Continue editing",
+      "startExport": "Start export"
+    },
+    "success": {
+      "replacedDescription": "The original file was overwritten with the result, and the library's duration, size, and thumbnail have been updated.",
+      "exportedDescription": "The result was saved to the library; you can play it now or keep adjusting the timeline and export again."
+    },
+    "failure": {
+      "cancelledMessage": "The task was cancelled and the result was not added to the library.",
+      "hint": "Adjust the timeline or export settings and try again; if the original file is in use by a player, stop playback before choosing to replace the original recording."
+    },
+    "notice": {
+      "replacePreview": "The preview is unloaded while replacing the original recording and returns automatically when the export finishes."
+    },
+    "outputVideo": "Video MP4",
+    "resolution": {
+      "label": "Resolution",
+      "projectCanvas": "Project canvas · {{label}}"
+    },
+    "frameRate": {
+      "label": "Frame rate",
+      "option": "{{fps}} fps",
+      "optionProject": "{{fps}} fps (project)"
+    },
+    "save": {
+      "newHint": "The result is added to the library as a new item; the original source stays unchanged.",
+      "replaceHint": "Overwrite “{{title}}” with the result and update the library; the preview pauses during export.",
+      "originalRecording": "original recording",
+      "replaceUnavailableAudio": "You can only replace the original recording when the project has a single audio-only clip that starts at timeline position 0.",
+      "replaceUnavailableGeneric": "You can only replace the original recording when the project has a single clip that starts at timeline position 0 and the source format is compatible."
+    }
+  }
+}

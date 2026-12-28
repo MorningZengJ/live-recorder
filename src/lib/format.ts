@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import type { SessionStatus } from "./types";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
@@ -20,9 +21,9 @@ export function formatLongDuration(ms: number): string {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
   const s = totalSeconds % 60;
-  if (h > 0) return `${h} 小时 ${m} 分`;
-  if (m > 0) return `${m} 分 ${s} 秒`;
-  return `${s} 秒`;
+  if (h > 0) return i18n.t("common:time.hoursMinutes", { hours: h, minutes: m });
+  if (m > 0) return i18n.t("common:time.minutesSeconds", { minutes: m, seconds: s });
+  return i18n.t("common:time.seconds", { seconds: s });
 }
 
 export function formatBytes(bytes: number, digits = 1): string {
@@ -33,46 +34,39 @@ export function formatBytes(bytes: number, digits = 1): string {
   return `${value.toFixed(idx === 0 ? 0 : digits)} ${units[idx]}`;
 }
 
-export function formatCompactNumber(value: number): string {
+export function formatCompactNumber(value: number, locale: string = i18n.language): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  }
-  if (value >= 10_000) {
-    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  }
-  return Math.round(value).toLocaleString("zh-CN");
+  return new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
 }
 
-export function formatDateTime(iso?: string | null): string {
+export function formatDateTime(iso?: string | null, locale: string = i18n.language): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
 }
 
-export function formatRelative(iso?: string | null): string {
+export function formatRelative(iso?: string | null, locale: string = i18n.language): string {
   if (!iso) return "";
   const d = new Date(iso).getTime();
   if (Number.isNaN(d)) return "";
   const diff = Date.now() - d;
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
-  return formatDateTime(iso).slice(0, 10);
+  if (diff < 60_000) return i18n.t("common:time.justNow");
+  if (diff < 3_600_000) return i18n.t("common:time.minutesAgo", { count: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return i18n.t("common:time.hoursAgo", { count: Math.floor(diff / 3_600_000) });
+  if (diff < 30 * 86_400_000) return i18n.t("common:time.daysAgo", { count: Math.floor(diff / 86_400_000) });
+  return formatDateTime(iso, locale).slice(0, 10);
 }
-
-export const STATUS_LABEL: Record<SessionStatus, string> = {
-  starting: "准备中",
-  recording: "录制中",
-  reconnecting: "重连中",
-  finalizing: "合成中",
-  completed: "已完成",
-  interrupted: "已中断",
-  failed: "失败",
-};
 
 export function isActiveStatus(status: SessionStatus): boolean {
   return status === "starting" || status === "recording" || status === "reconnecting" || status === "finalizing";
@@ -92,8 +86,8 @@ export function renderTemplatePreview(template: string): string {
     .replaceAll("{date}", date)
     .replaceAll("{time}", time)
     .replaceAll("{datetime}", `${date}-${time}`)
-    .replaceAll("{title}", "示例直播标题")
-    .replaceAll("{author}", "主播名")
+    .replaceAll("{title}", i18n.t("common:templatePreview.title"))
+    .replaceAll("{author}", i18n.t("common:templatePreview.author"))
     .replaceAll("{quality}", "1080P")
     .replaceAll("{plugin}", "Demo Live");
 }
@@ -101,12 +95,12 @@ export function renderTemplatePreview(template: string): string {
 export function pluginSourceLabel(kind: string): string {
   switch (kind) {
     case "store":
-      return "商店";
+      return i18n.t("common:pluginSource.store");
     case "local":
-      return "本地安装";
+      return i18n.t("common:pluginSource.local");
     case "linked":
-      return "开发链接";
+      return i18n.t("common:pluginSource.linked");
     default:
-      return kind || "未知来源";
+      return kind || i18n.t("common:pluginSource.unknown");
   }
 }

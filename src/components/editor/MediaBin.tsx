@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { AudioLines, Film, Loader2, Plus, Search, Video, X } from "lucide-react";
 import type { MediaInfo, Recording } from "../../lib/types";
 import { isAudioOnlyRecording } from "../../lib/editor";
@@ -22,6 +23,7 @@ export function MediaBin({
   onThumbError: (id: string) => void;
   onAdd: (recording: Recording) => void;
 }) {
+  const { t } = useTranslation(["editor", "common"]);
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => filterRecordings(library, query), [library, query]);
 
@@ -29,15 +31,17 @@ export function MediaBin({
     <aside className="panel flex h-full min-h-0 flex-col overflow-hidden">
       <div className="border-b border-white/[0.06] p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[12px] font-semibold text-paper">素材箱</div>
-          <span className="font-mono text-[10px] text-muted">{library.length} 个素材</span>
+          <div className="text-[12px] font-semibold text-paper">{t("mediaBin.title")}</div>
+          <span className="font-mono text-[10px] text-muted">
+            {t("common:counts.items", { count: library.length })}
+          </span>
         </div>
         <div className="relative mt-2">
           <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索资料库素材"
+            placeholder={t("mediaBin.searchPlaceholder")}
             spellCheck={false}
             className="input-base h-8 py-0 pl-7 pr-7 text-[11.5px]"
           />
@@ -45,7 +49,7 @@ export function MediaBin({
             <button
               type="button"
               onClick={() => setQuery("")}
-              aria-label="清除搜索"
+              aria-label={t("mediaBin.clearSearch")}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-muted transition-colors hover:text-paper"
             >
               <X size={11} />
@@ -57,7 +61,7 @@ export function MediaBin({
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-2">
         {filtered.length === 0 ? (
           <div className="px-3 py-10 text-center text-[11.5px] leading-relaxed text-muted">
-            {library.length === 0 ? "资料库还没有素材，先录制或导出一些内容。" : "没有匹配的素材"}
+            {library.length === 0 ? t("mediaBin.emptyLibrary") : t("mediaBin.noMatches")}
           </div>
         ) : (
           <div className="space-y-1">
@@ -95,22 +99,24 @@ export function MediaBin({
                     <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted/80">
                       {audioOnly ? (
                         <span className="inline-flex items-center gap-1">
-                          <AudioLines size={9} /> 音频
+                          <AudioLines size={9} /> {t("mediaBin.audio")}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1">
-                          <Video size={9} /> 视频
+                          <Video size={9} /> {t("mediaBin.video")}
                         </span>
                       )}
-                      {info && !info.hasAudio && !audioOnly && <span className="text-muted/60">· 无音轨</span>}
+                      {info && !info.hasAudio && !audioOnly && (
+                        <span className="text-muted/60">{t("mediaBin.noAudioTrack")}</span>
+                      )}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onAdd(rec)}
                     disabled={busy}
-                    aria-label={`添加 ${rec.title}`}
-                    title="添加到时间线"
+                    aria-label={t("mediaBin.addLabel", { title: rec.title })}
+                    title={t("mediaBin.addToTimeline")}
                     className={cx(
                       "grid h-6 w-6 shrink-0 place-items-center rounded-md border border-white/[0.09] bg-white/[0.04] text-paper/70 transition-colors hover:border-rec-500/40 hover:bg-rec-500/15 hover:text-rec-400",
                       busy && "opacity-60",
@@ -126,7 +132,7 @@ export function MediaBin({
       </div>
 
       <div className="border-t border-white/[0.06] px-3 py-2 text-[10.5px] leading-relaxed text-muted/80">
-        点击 + 把完整素材追加到当前轨道末尾；纯音频素材会加入音频轨，视频素材加入视频轨。
+        {t("mediaBin.footerHint")}
       </div>
     </aside>
   );

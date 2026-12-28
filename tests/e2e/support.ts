@@ -245,6 +245,7 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     activeManagedFfmpeg: null,
     segmentSeconds: 4,
     proxy: "",
+    language: "zh-CN",
   };
 
   return {
@@ -269,6 +270,7 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     githubTokenSet: false,
     appVersion: "0.1.0-e2e",
     dataDir: "C:/lr-e2e-temp/data",
+    resolvedLanguage: "zh-CN",
   };
 }
 
@@ -362,6 +364,13 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               return null;
             case "editor_list_jobs":
               return clone(state.jobs);
+            case "set_language": {
+              const preference = String(args.language);
+              const resolved = preference === "en" || preference === "zh-CN" ? preference : "zh-CN";
+              state.bootstrap.settings.language = preference;
+              state.bootstrap.resolvedLanguage = resolved;
+              return { preference, resolved };
+            }
             case "editor_probe_source": {
               const id = String(args.id);
               if (mediaInfo && mediaInfo[id]) return clone(mediaInfo[id]);

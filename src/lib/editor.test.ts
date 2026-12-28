@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import type { EditClip, EditProject, EditTrack, MediaInfo, Recording, TrackKind } from "./types";
 import {
   MAX_CLIPS,
@@ -25,6 +26,10 @@ import {
   updateTrack,
   moveClip,
 } from "./editor";
+
+beforeAll(async () => {
+  await i18n.changeLanguage("zh-CN");
+});
 
 function makeInfo(id: string, overrides: Partial<MediaInfo> = {}): MediaInfo {
   return {

@@ -164,10 +164,16 @@ impl PluginManager {
                     }
                 }
             })
-            .map_err(|e| AppError::internal(format!("无法创建插件目录监听器: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!("plugins.manager.create_watcher_failed", error = e).to_string(),
+                )
+            })?;
         watcher
             .watch(&self.paths.plugins_dir, RecursiveMode::Recursive)
-            .map_err(|e| AppError::internal(format!("无法监听插件目录: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(t!("plugins.manager.watch_dir_failed", error = e).to_string())
+            })?;
         let linked_paths: Vec<String> = self
             .registry
             .lock()
@@ -247,7 +253,7 @@ impl PluginManager {
         approved_network: Option<Vec<String>>,
     ) -> AppResult<PluginReloadResult> {
         let Some(mut reg) = self.registration(id) else {
-            return Err(AppError::not_found("插件"));
+            return Err(AppError::not_found(t!("nouns.plugin")));
         };
         if let Some(approved) = approved_network {
             let mut merged = reg.approved_network.clone();
@@ -283,7 +289,7 @@ impl PluginManager {
             if !path.is_dir() {
                 return Err(AppError::new(
                     "PLUGIN_MISSING",
-                    format!("链接的插件目录不存在: {}", path.display()),
+                    t!("plugins.manager.linked_dir_missing", path = path.display()).to_string(),
                 ));
             }
             return Ok(path);
@@ -293,24 +299,34 @@ impl PluginManager {
             if !path.is_dir() {
                 return Err(AppError::new(
                     "PLUGIN_MISSING",
-                    format!("插件文件缺失（{}），请重新安装", path.display()),
+                    t!(
+                        "plugins.manager.plugin_files_missing",
+                        path = path.display()
+                    )
+                    .to_string(),
                 ));
             }
             return Ok(path);
         }
-        Err(AppError::new("PLUGIN_MISSING", "插件没有可用的安装目录"))
+        Err(AppError::new(
+            "PLUGIN_MISSING",
+            t!("plugins.manager.no_install_dir").to_string(),
+        ))
     }
 
     fn read_parts_from(&self, root: &Path) -> Result<LoadedParts, LoadFailure> {
         let manifest = validate_manifest_file(root).map_err(LoadFailure::Error)?;
         let requested_network = manifest.normalized_permissions();
         let entry_path = util::safe_join(root, &manifest.entry).ok_or_else(|| {
-            LoadFailure::Error(AppError::new("PLUGIN_MANIFEST", "插件入口路径无效"))
+            LoadFailure::Error(AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.invalid_entry_path").to_string(),
+            ))
         })?;
         let source_code = fs::read_to_string(&entry_path).map_err(|e| {
             LoadFailure::Error(AppError::new(
                 "PLUGIN_LOAD",
-                format!("无法读取插件入口: {e}"),
+                t!("plugins.manager.read_entry_failed", error = e).to_string(),
             ))
         })?;
         let icon_data_url = manifest
@@ -380,16 +396,20 @@ impl PluginManager {
                     previous_issue: Option<PluginIssue>|
          -> (PluginReloadResult, bool, Option<String>) {
             let issue = match failure {
-                LoadFailure::Pending(pending) => PluginIssue {
-                    kind: "pending_permissions".into(),
-                    message: format!(
-                        "插件请求新的网络权限，确认后才会生效：{}",
-                        pending.join("、")
-                    ),
-                    details: None,
-                    pending_network: pending,
-                    at: util::now_iso(),
-                },
+                LoadFailure::Pending(pending) => {
+                    let separator = t!("plugins.list_separator").to_string();
+                    PluginIssue {
+                        kind: "pending_permissions".into(),
+                        message: t!(
+                            "plugins.manager.pending_permissions_issue",
+                            hosts = pending.join(separator.as_str())
+                        )
+                        .to_string(),
+                        details: None,
+                        pending_network: pending,
+                        at: util::now_iso(),
+                    }
+                }
                 LoadFailure::Error(err) => PluginIssue {
                     kind: "error".into(),
                     message: err.message.clone(),
@@ -572,7 +592,7 @@ impl PluginManager {
                     loaded: false,
                     issue: Some(issue.unwrap_or_else(|| PluginIssue {
                         kind: "error".into(),
-                        message: "插件未能加载".into(),
+                        message: t!("plugins.manager.plugin_not_loaded").to_string(),
                         details: None,
                         pending_network: Vec::new(),
                         at: util::now_iso(),
@@ -648,7 +668,9 @@ impl PluginManager {
     fn smoke_check_package(&self, root: &Path) -> AppResult<()> {
         let parts = self.read_parts_from(root).map_err(|f| match f {
             LoadFailure::Error(e) => e,
-            LoadFailure::Pending(_) => AppError::internal("unexpected pending failure"),
+            LoadFailure::Pending(_) => {
+                AppError::internal(t!("plugins.manager.unexpected_pending_failure").to_string())
+            }
         })?;
         let candidate = Self::make_candidate(
             parts,
@@ -694,8 +716,9 @@ impl PluginManager {
 
     pub fn inspect_linked_folder(&self, folder: &Path) -> AppResult<StagedPluginInfo> {
         let info = installer::inspect_linked_folder(folder, None, &[])?;
-        let root = installer::linked_path_from_token(&info.staging_id)
-            .ok_or_else(|| AppError::internal("无效的链接目录"))?;
+        let root = installer::linked_path_from_token(&info.staging_id).ok_or_else(|| {
+            AppError::internal(t!("plugins.manager.invalid_linked_dir").to_string())
+        })?;
         self.validate_and_decorate_staged(info, &root)
     }
 
@@ -732,10 +755,14 @@ impl PluginManager {
         let package_root: PathBuf;
         let mut staged_token: Option<String> = None;
         if linked {
-            let path = installer::linked_path_from_token(staging_id)
-                .ok_or_else(|| AppError::invalid_input("无效的插件目录"))?;
-            let canonical = fs::canonicalize(&path)
-                .map_err(|e| AppError::invalid_input(format!("无法读取插件目录: {e}")))?;
+            let path = installer::linked_path_from_token(staging_id).ok_or_else(|| {
+                AppError::invalid_input(t!("plugins.manager.invalid_plugin_dir").to_string())
+            })?;
+            let canonical = fs::canonicalize(&path).map_err(|e| {
+                AppError::invalid_input(
+                    t!("plugins.manager.read_plugin_dir_failed", error = e).to_string(),
+                )
+            })?;
             package_root = canonical.clone();
             source = PluginSource::linked(&canonical.to_string_lossy());
         } else {
@@ -752,9 +779,14 @@ impl PluginManager {
             .cloned()
             .collect();
         if !missing.is_empty() {
+            let separator = t!("plugins.list_separator").to_string();
             return Err(AppError::new(
                 "PLUGIN_PERMISSION_REQUIRED",
-                format!("需要先确认插件请求的网络权限：{}", missing.join("、")),
+                t!(
+                    "plugins.manager.permission_confirmation_required",
+                    hosts = missing.join(separator.as_str())
+                )
+                .to_string(),
             ));
         }
         // Keep only permissions this version actually requests, so removed permissions do not linger.
@@ -845,7 +877,9 @@ impl PluginManager {
         };
         let parts = self.read_parts_from(&dir_for_load).map_err(|f| match f {
             LoadFailure::Error(e) => e,
-            LoadFailure::Pending(_) => AppError::internal("unexpected pending failure"),
+            LoadFailure::Pending(_) => {
+                AppError::internal(t!("plugins.manager.unexpected_pending_failure").to_string())
+            }
         })?;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let loaded = Arc::new(Self::make_candidate(
@@ -893,7 +927,7 @@ impl PluginManager {
                 .plugins
                 .iter_mut()
                 .find(|p| p.id == id)
-                .ok_or_else(|| AppError::not_found("插件"))?;
+                .ok_or_else(|| AppError::not_found(t!("nouns.plugin")))?;
             r.enabled = enabled;
         }
         self.save_registry()?;
@@ -920,7 +954,7 @@ impl PluginManager {
         let reg = {
             let mut store = self.registry.lock();
             let Some(pos) = store.plugins.iter().position(|p| p.id == id) else {
-                return Err(AppError::not_found("插件"));
+                return Err(AppError::not_found(t!("nouns.plugin")));
             };
             store.plugins.remove(pos)
         };
@@ -994,10 +1028,12 @@ impl PluginManager {
     pub fn resolve(&self, raw_url: &str) -> AppResult<ResolveOutcome> {
         let url = raw_url.trim();
         let parsed = url::Url::parse(url).map_err(|_| {
-            AppError::invalid_input("请输入合法的网址（以 http:// 或 https:// 开头）")
+            AppError::invalid_input(t!("plugins.manager.invalid_url_input").to_string())
         })?;
         if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(AppError::invalid_input("只支持 http/https 网址"));
+            return Err(AppError::invalid_input(
+                t!("plugins.manager.unsupported_url_scheme").to_string(),
+            ));
         }
         let snap = self.snapshot.read().clone();
         let candidates: Vec<Arc<LoadedPlugin>> = snap
@@ -1014,13 +1050,10 @@ impl PluginManager {
             return Err(if disabled_match {
                 AppError::new(
                     "PLUGIN_DISABLED",
-                    "匹配该网址的插件尚未启用，请先在 设置 → 插件 中启用",
+                    t!("plugins.manager.plugin_disabled").to_string(),
                 )
             } else {
-                AppError::new(
-                    "NO_PLUGIN",
-                    "没有已安装并启用的插件能解析这个网址。请到“插件”页从商店安装或加载本地插件。",
-                )
+                AppError::new("NO_PLUGIN", t!("plugins.manager.no_plugin").to_string())
             });
         }
         let mut errors: Vec<(String, PluginRuntimeError)> = Vec::new();
@@ -1053,7 +1086,7 @@ impl PluginManager {
         if errors.is_empty() {
             return Err(AppError::new(
                 "UNSUPPORTED",
-                "插件已匹配该网址，但拒绝解析（可能不是直播页面）",
+                t!("plugins.manager.unsupported_url").to_string(),
             ));
         }
         // Prefer the first error that is not a generic UNSUPPORTED rejection.
@@ -1062,7 +1095,12 @@ impl PluginManager {
             .find(|(_, e)| e.code != "UNSUPPORTED")
             .cloned()
             .unwrap_or_else(|| errors[0].clone());
-        let message = format!("{name}：{}", err.message);
+        let message = t!(
+            "plugins.manager.plugin_error",
+            plugin = name,
+            error = err.message
+        )
+        .to_string();
         Err(AppError::new(err.code, message).with_details(err.details.unwrap_or_default()))
     }
 
@@ -1073,10 +1111,12 @@ impl PluginManager {
     pub fn resolve_profile(&self, raw_url: &str) -> AppResult<ResolvedProfile> {
         let url = raw_url.trim();
         let parsed = url::Url::parse(url).map_err(|_| {
-            AppError::invalid_input("请输入合法的网址（以 http:// 或 https:// 开头）")
+            AppError::invalid_input(t!("plugins.manager.invalid_url_input").to_string())
         })?;
         if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(AppError::invalid_input("只支持 http/https 网址"));
+            return Err(AppError::invalid_input(
+                t!("plugins.manager.unsupported_url_scheme").to_string(),
+            ));
         }
         let snap = self.snapshot.read().clone();
         let candidates: Vec<Arc<LoadedPlugin>> = snap
@@ -1093,13 +1133,10 @@ impl PluginManager {
             return Err(if disabled_match {
                 AppError::new(
                     "PLUGIN_DISABLED",
-                    "匹配该网址的插件尚未启用，请先在 设置 → 插件 中启用",
+                    t!("plugins.manager.plugin_disabled").to_string(),
                 )
             } else {
-                AppError::new(
-                    "NO_PLUGIN",
-                    "没有已安装并启用的插件能解析这个网址。请到“插件”页从商店安装或加载本地插件。",
-                )
+                AppError::new("NO_PLUGIN", t!("plugins.manager.no_plugin").to_string())
             });
         }
         let mut errors: Vec<(String, PluginRuntimeError)> = Vec::new();
@@ -1152,7 +1189,8 @@ impl PluginManager {
                             plugin_name,
                             PluginRuntimeError {
                                 code: "PLUGIN_RESULT".into(),
-                                message: "插件 resolve 必须返回一个对象".into(),
+                                message: t!("plugins.manager.resolve_must_return_object")
+                                    .to_string(),
                                 details: None,
                             },
                         ));
@@ -1194,7 +1232,7 @@ impl PluginManager {
         if errors.is_empty() {
             return Err(AppError::new(
                 "UNSUPPORTED",
-                "插件已匹配该网址，但拒绝解析（可能不是直播页面）",
+                t!("plugins.manager.unsupported_url").to_string(),
             ));
         }
         let (name, err) = errors
@@ -1202,7 +1240,12 @@ impl PluginManager {
             .find(|(_, e)| e.code != "UNSUPPORTED")
             .cloned()
             .unwrap_or_else(|| errors[0].clone());
-        let message = format!("{name}：{}", err.message);
+        let message = t!(
+            "plugins.manager.plugin_error",
+            plugin = name,
+            error = err.message
+        )
+        .to_string();
         Err(AppError::new(err.code, message).with_details(err.details.unwrap_or_default()))
     }
 
@@ -1213,8 +1256,16 @@ impl PluginManager {
     ) -> AppResult<ResolvedStream> {
         let url = raw_url.trim();
         let out = runtime::run_resolve(plugin, url).map_err(|e| {
-            AppError::new(e.code, format!("{}：{}", plugin.manifest.name, e.message))
-                .with_details(e.details.unwrap_or_default())
+            AppError::new(
+                e.code,
+                t!(
+                    "plugins.manager.plugin_error",
+                    plugin = plugin.manifest.name,
+                    error = e.message
+                )
+                .to_string(),
+            )
+            .with_details(e.details.unwrap_or_default())
         })?;
         parse_stream_result(plugin, url, &out.value, out.logs)
     }
@@ -1266,9 +1317,12 @@ fn parse_stream_result(
     value: &JsonValue,
     logs: Vec<String>,
 ) -> AppResult<ResolvedStream> {
-    let obj = value
-        .as_object()
-        .ok_or_else(|| AppError::new("PLUGIN_RESULT", "插件 resolve 必须返回一个对象"))?;
+    let obj = value.as_object().ok_or_else(|| {
+        AppError::new(
+            "PLUGIN_RESULT",
+            t!("plugins.manager.resolve_must_return_object").to_string(),
+        )
+    })?;
     let is_live = obj.get("live").and_then(|v| v.as_bool()).unwrap_or(true);
     if !is_live {
         let message = obj
@@ -1276,17 +1330,12 @@ fn parse_stream_result(
             .and_then(|v| v.as_str())
             .map(|s| clean_text(s, 160))
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "当前未在直播".to_string());
+            .unwrap_or_else(|| t!("plugins.manager.not_live").to_string());
         return Err(AppError::new("NOT_LIVE", message));
     }
-    let title = clean_text(
-        obj.get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("未命名直播"),
-        160,
-    );
+    let title = clean_text(obj.get("title").and_then(|v| v.as_str()).unwrap_or(""), 160);
     let title = if title.is_empty() {
-        "未命名直播".to_string()
+        t!("plugins.manager.untitled_stream").to_string()
     } else {
         title
     };
@@ -1309,19 +1358,24 @@ fn parse_stream_result(
         .ok_or_else(|| {
             AppError::new(
                 "PLUGIN_RESULT",
-                "插件没有返回任何可用画质（qualities 为空）",
+                t!("plugins.manager.no_qualities").to_string(),
             )
         })?;
     let mut qualities: Vec<StreamQuality> = Vec::new();
     let mut seen_ids = std::collections::HashSet::new();
     for (idx, q) in qualities_json.iter().enumerate() {
-        let qo = q
-            .as_object()
-            .ok_or_else(|| AppError::new("PLUGIN_RESULT", "qualities 中的每一项必须是对象"))?;
-        let raw_url = qo
-            .get("url")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| AppError::new("PLUGIN_RESULT", "画质项缺少 url"))?;
+        let qo = q.as_object().ok_or_else(|| {
+            AppError::new(
+                "PLUGIN_RESULT",
+                t!("plugins.manager.quality_item_not_object").to_string(),
+            )
+        })?;
+        let raw_url = qo.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
+            AppError::new(
+                "PLUGIN_RESULT",
+                t!("plugins.manager.quality_missing_url").to_string(),
+            )
+        })?;
         validate_stream_url(raw_url, &plugin.approved_network)?;
         let protocol = match qo
             .get("protocol")
@@ -1334,7 +1388,7 @@ fn parse_stream_result(
             other => {
                 return Err(AppError::new(
                     "PLUGIN_RESULT",
-                    format!("不支持的流协议提示 `{other}`（只允许 hls / flv / auto）"),
+                    t!("plugins.manager.unsupported_protocol", protocol = other).to_string(),
                 ))
             }
         }
@@ -1365,15 +1419,16 @@ fn parse_stream_result(
                     _ => {
                         return Err(AppError::new(
                             "PLUGIN_RESULT",
-                            format!(
-                                "不允许的流请求头 `{k}`（仅允许 User-Agent / Referer / Origin）"
-                            ),
+                            t!("plugins.manager.header_not_allowed", header = k).to_string(),
                         ))
                     }
                 };
                 let val = v.as_str().unwrap_or("").trim();
                 if val.len() > 1024 || val.contains('\r') || val.contains('\n') {
-                    return Err(AppError::new("PLUGIN_RESULT", "流请求头格式无效"));
+                    return Err(AppError::new(
+                        "PLUGIN_RESULT",
+                        t!("plugins.manager.invalid_header_format").to_string(),
+                    ));
                 }
                 if !val.is_empty() {
                     headers.insert(canonical.to_string(), val.to_string());
@@ -1386,9 +1441,12 @@ fn parse_stream_result(
         {
             None | Some(JsonValue::Null) => None,
             Some(value) => {
-                let dec = value
-                    .as_object()
-                    .ok_or_else(|| AppError::new("PLUGIN_RESULT", "segmentDecrypt 必须是对象"))?;
+                let dec = value.as_object().ok_or_else(|| {
+                    AppError::new(
+                        "PLUGIN_RESULT",
+                        t!("plugins.manager.segment_decrypt_not_object").to_string(),
+                    )
+                })?;
                 let scheme = dec
                     .get("scheme")
                     .and_then(|v| v.as_str())
@@ -1397,16 +1455,17 @@ fn parse_stream_result(
                 if scheme != "mouflon-v2" {
                     return Err(AppError::new(
                         "PLUGIN_RESULT",
-                        format!(
-                            "不支持的 segmentDecrypt.scheme `{}`（只允许 mouflon-v2）",
-                            clean_text(scheme, 40)
-                        ),
+                        t!(
+                            "plugins.manager.unsupported_segment_decrypt_scheme",
+                            scheme = clean_text(scheme, 40)
+                        )
+                        .to_string(),
                     ));
                 }
                 if protocol == "flv" {
                     return Err(AppError::new(
                         "PLUGIN_RESULT",
-                        "segmentDecrypt 只支持 HLS 画质",
+                        t!("plugins.manager.segment_decrypt_hls_only").to_string(),
                     ));
                 }
                 let pairs_json = dec
@@ -1414,12 +1473,18 @@ fn parse_stream_result(
                     .and_then(|v| v.as_array())
                     .filter(|a| !a.is_empty() && a.len() <= 64)
                     .ok_or_else(|| {
-                        AppError::new("PLUGIN_RESULT", "segmentDecrypt.pairs 必须是 1–64 项的数组")
+                        AppError::new(
+                            "PLUGIN_RESULT",
+                            t!("plugins.manager.segment_decrypt_pairs_invalid").to_string(),
+                        )
                     })?;
                 let mut pairs = Vec::with_capacity(pairs_json.len());
                 for pair in pairs_json {
                     let po = pair.as_object().ok_or_else(|| {
-                        AppError::new("PLUGIN_RESULT", "segmentDecrypt.pairs 中的每一项必须是对象")
+                        AppError::new(
+                            "PLUGIN_RESULT",
+                            t!("plugins.manager.segment_decrypt_pair_not_object").to_string(),
+                        )
                     })?;
                     let psch = po
                         .get("psch")
@@ -1441,7 +1506,7 @@ fn parse_stream_result(
                     if !valid_token(psch) || !valid_token(pkey) {
                         return Err(AppError::new(
                             "PLUGIN_RESULT",
-                            "segmentDecrypt.pairs 的 psch / pkey 格式无效",
+                            t!("plugins.manager.segment_decrypt_pair_token_invalid").to_string(),
                         ));
                     }
                     let keystream = match po.get("keystream").and_then(|v| v.as_str()) {
@@ -1449,7 +1514,11 @@ fn parse_stream_result(
                             crate::mouflon::parse_keystream_hex(raw).map_err(|e| {
                                 AppError::new(
                                     "PLUGIN_RESULT",
-                                    format!("segmentDecrypt.pairs 的 keystream 无效：{e}"),
+                                    t!(
+                                        "plugins.manager.segment_decrypt_keystream_invalid",
+                                        error = e
+                                    )
+                                    .to_string(),
                                 )
                             })?;
                             Some(raw.trim().to_string())
@@ -1508,7 +1577,10 @@ fn copy_tree(src: &Path, dst: &Path) -> AppResult<()> {
         let to = dst.join(entry.file_name());
         let meta = fs::symlink_metadata(&from)?;
         if meta.file_type().is_symlink() {
-            return Err(AppError::new("PLUGIN_INSTALL", "插件目录不得包含符号链接"));
+            return Err(AppError::new(
+                "PLUGIN_INSTALL",
+                t!("plugins.manager.dir_symlink").to_string(),
+            ));
         }
         if meta.is_dir() {
             copy_tree(&from, &to)?;

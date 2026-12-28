@@ -23,9 +23,9 @@ where
     T: Send + 'static,
     F: FnOnce() -> AppResult<T> + Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| AppError::internal(format!("后台任务执行失败: {e}")))?
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| {
+        AppError::internal(t!("app.backend_task_failed", error = e.to_string()).to_string())
+    })?
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,6 +42,14 @@ pub struct Bootstrap {
     pub github_token_set: bool,
     pub app_version: String,
     pub data_dir: String,
+    pub resolved_language: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageView {
+    pub preference: String,
+    pub resolved: String,
 }
 
 fn library_with_urls(state: &AppState, query: Option<String>) -> AppResult<Vec<Recording>> {
@@ -94,6 +102,7 @@ pub async fn get_bootstrap(state: State<'_, Arc<AppState>>) -> AppResult<Bootstr
             github_token_set: state.store.has_token(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             data_dir: state.paths.data_dir.to_string_lossy().to_string(),
+            resolved_language: crate::i18n::current_locale(),
         })
     })
     .await
@@ -181,7 +190,7 @@ pub async fn library_open_file(state: State<'_, Arc<AppState>>, id: String) -> A
         let rec = state
             .library
             .get(&id)?
-            .ok_or_else(|| AppError::not_found("录制文件"))?;
+            .ok_or_else(|| AppError::not_found(t!("nouns.recording_file")))?;
         open_with_system(Path::new(&rec.output_path))
     })
     .await
@@ -194,7 +203,7 @@ pub async fn library_reveal_file(state: State<'_, Arc<AppState>>, id: String) ->
         let rec = state
             .library
             .get(&id)?
-            .ok_or_else(|| AppError::not_found("录制文件"))?;
+            .ok_or_else(|| AppError::not_found(t!("nouns.recording_file")))?;
         reveal_in_file_manager(Path::new(&rec.output_path))
     })
     .await
@@ -211,22 +220,26 @@ pub async fn editor_probe_source(
 ) -> AppResult<MediaInfo> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let rec = state
-            .library
-            .get(&id)?
-            .ok_or_else(|| AppError::new("SOURCE_MISSING", "素材不存在或已从资料库删除"))?;
+        let rec = state.library.get(&id)?.ok_or_else(|| {
+            AppError::new("SOURCE_MISSING", t!("commands.source_missing").to_string())
+        })?;
         let path = Path::new(&rec.output_path);
         if !path.is_file() {
             return Err(AppError::new(
                 "SOURCE_MISSING",
-                format!("素材文件不存在或所在磁盘未连接：{}", rec.title),
+                t!("commands.source_file_missing", title = rec.title.clone()).to_string(),
             ));
         }
         let tools = state.ffmpeg.tools()?;
         let probe = probe_media(&tools.ffprobe, path).map_err(|e| {
             AppError::new(
                 "SOURCE_UNREADABLE",
-                format!("无法读取素材「{}」：{e}", rec.title),
+                t!(
+                    "commands.source_unreadable",
+                    title = rec.title.clone(),
+                    error = e.to_string()
+                )
+                .to_string(),
             )
         })?;
         Ok(MediaInfo::from_probe(&id, &probe))
@@ -322,7 +335,10 @@ pub async fn follow_set_interval(
 
 fn open_with_system(path: &Path) -> AppResult<()> {
     if !path.exists() {
-        return Err(AppError::new("FILE_MISSING", "文件不存在或所在磁盘未连接"));
+        return Err(AppError::new(
+            "FILE_MISSING",
+            t!("commands.file_missing").to_string(),
+        ));
     }
     #[cfg(windows)]
     {
@@ -346,7 +362,7 @@ fn open_with_system(path: &Path) -> AppResult<()> {
         };
         if (result as isize) <= 32 {
             return Err(AppError::internal(
-                "无法用系统播放器打开（ShellExecute 失败）",
+                t!("commands.open_with_system_failed").to_string(),
             ));
         }
     }
@@ -355,21 +371,40 @@ fn open_with_system(path: &Path) -> AppResult<()> {
         std::process::Command::new("open")
             .arg(path)
             .spawn()
-            .map_err(|e| AppError::internal(format!("无法用系统播放器打开: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!(
+                        "commands.open_with_system_failed_error",
+                        error = e.to_string()
+                    )
+                    .to_string(),
+                )
+            })?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
             .arg(path)
             .spawn()
-            .map_err(|e| AppError::internal(format!("无法用系统播放器打开: {e}")))?;
+            .map_err(|e| {
+                AppError::internal(
+                    t!(
+                        "commands.open_with_system_failed_error",
+                        error = e.to_string()
+                    )
+                    .to_string(),
+                )
+            })?;
     }
     Ok(())
 }
 
 fn reveal_in_file_manager(path: &Path) -> AppResult<()> {
     if !path.exists() {
-        return Err(AppError::new("FILE_MISSING", "文件不存在或所在磁盘未连接"));
+        return Err(AppError::new(
+            "FILE_MISSING",
+            t!("commands.file_missing").to_string(),
+        ));
     }
     #[cfg(windows)]
     {
@@ -431,7 +466,7 @@ pub async fn save_settings(
         if let Err(e) = result {
             return Err(AppError::new(
                 "AUTOSTART",
-                format!("无法更新开机自启设置: {e}"),
+                t!("app.autostart_failed", error = e.to_string()).to_string(),
             ));
         }
     }
@@ -445,9 +480,39 @@ pub async fn save_settings(
         .ffmpeg
         .set_active_managed(settings.active_managed_ffmpeg.clone());
     *state.settings.write() = settings.clone();
+    crate::i18n::apply(&settings.language);
     crate::net::set_proxy(Some(settings.proxy.clone()));
     crate::state::sync_keep_awake(&app);
+    let _ = crate::state::rebuild_tray_menu(&app);
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn set_language(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    language: String,
+) -> AppResult<LanguageView> {
+    let state = state.inner().clone();
+    run_blocking(move || {
+        let preference = crate::i18n::normalize_preference(&language).to_string();
+        {
+            let mut settings = state.settings.write();
+            let mut next = settings.clone();
+            next.language = preference.clone();
+            persist_settings(&state.paths, &next)?;
+            *settings = next;
+        }
+        let resolved = crate::i18n::apply(&preference).to_string();
+        Ok(LanguageView {
+            preference,
+            resolved,
+        })
+    })
+    .await
+    .inspect(|_| {
+        let _ = crate::state::rebuild_tray_menu(&app);
+    })
 }
 
 #[tauri::command]
@@ -457,15 +522,24 @@ pub async fn pick_output_dir(
 ) -> AppResult<Option<String>> {
     let current = state.settings.read().output_dir.clone();
     run_blocking(move || {
-        let mut builder = app.dialog().file().set_title("选择录制输出目录");
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title(t!("dialog.choose_output_dir").to_string());
         if !current.is_empty() && Path::new(&current).is_dir() {
             builder = builder.set_directory(&current);
         }
         match builder.blocking_pick_folder() {
             Some(folder) => {
-                let path = folder
-                    .into_path()
-                    .map_err(|e| AppError::invalid_input(format!("无法读取所选目录: {e}")))?;
+                let path = folder.into_path().map_err(|e| {
+                    AppError::invalid_input(
+                        t!(
+                            "settings_validation.read_selected_dir_failed",
+                            error = e.to_string()
+                        )
+                        .to_string(),
+                    )
+                })?;
                 Ok(Some(path.to_string_lossy().to_string()))
             }
             None => Ok(None),
@@ -485,18 +559,25 @@ pub async fn pick_plugin_zip(
 ) -> AppResult<Option<StagedPluginInfo>> {
     let state = state.inner().clone();
     run_blocking(move || {
+        let zip_filter = t!("dialog.plugin_zip_filter").to_string();
         let Some(picked) = app
             .dialog()
             .file()
-            .set_title("选择插件压缩包")
-            .add_filter("Live Recorder 插件", &["zip"])
+            .set_title(t!("dialog.choose_plugin_zip").to_string())
+            .add_filter(&zip_filter, &["zip"])
             .blocking_pick_file()
         else {
             return Ok(None);
         };
-        let path = picked
-            .into_path()
-            .map_err(|e| AppError::invalid_input(format!("无法读取所选文件: {e}")))?;
+        let path = picked.into_path().map_err(|e| {
+            AppError::invalid_input(
+                t!(
+                    "settings_validation.read_selected_file_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
         state.plugins.inspect_local_zip(&path).map(Some)
     })
     .await
@@ -510,21 +591,23 @@ pub async fn pick_plugin_folder(
 ) -> AppResult<Option<StagedPluginInfo>> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let Some(picked) = app
-            .dialog()
-            .file()
-            .set_title(if link {
-                "选择要监听热重载的开发插件目录"
-            } else {
-                "选择插件目录（需包含 live-recorder-plugin.json）"
-            })
-            .blocking_pick_folder()
-        else {
+        let title = if link {
+            t!("dialog.choose_linked_plugin_dir").to_string()
+        } else {
+            t!("dialog.choose_plugin_dir").to_string()
+        };
+        let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
             return Ok(None);
         };
-        let path = picked
-            .into_path()
-            .map_err(|e| AppError::invalid_input(format!("无法读取所选目录: {e}")))?;
+        let path = picked.into_path().map_err(|e| {
+            AppError::invalid_input(
+                t!(
+                    "settings_validation.read_selected_dir_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
         if link {
             state.plugins.inspect_linked_folder(&path).map(Some)
         } else {
@@ -805,7 +888,9 @@ pub async fn ffmpeg_use_version(
     run_blocking(move || {
         let managed = state.ffmpeg.list_managed();
         if !managed.iter().any(|m| m.version == version) {
-            return Err(AppError::invalid_input("该 ffmpeg 版本尚未安装"));
+            return Err(AppError::invalid_input(
+                t!("commands.ffmpeg_version_not_installed").to_string(),
+            ));
         }
         state.ffmpeg.set_active_managed(Some(version.clone()));
         {
@@ -832,15 +917,25 @@ pub async fn ffmpeg_redetect(state: State<'_, Arc<AppState>>) -> AppResult<Ffmpe
 pub async fn pick_ffmpeg_file(app: AppHandle) -> AppResult<Option<String>> {
     run_blocking(move || {
         let filters: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
-        let mut builder = app.dialog().file().set_title("选择 ffmpeg 可执行文件");
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title(t!("dialog.choose_ffmpeg_file").to_string());
         if !filters.is_empty() {
-            builder = builder.add_filter("ffmpeg", filters);
+            let filter = t!("dialog.ffmpeg_filter").to_string();
+            builder = builder.add_filter(&filter, filters);
         }
         match builder.blocking_pick_file() {
             Some(file) => {
-                let path = file
-                    .into_path()
-                    .map_err(|e| AppError::invalid_input(format!("无法读取所选文件: {e}")))?;
+                let path = file.into_path().map_err(|e| {
+                    AppError::invalid_input(
+                        t!(
+                            "settings_validation.read_selected_file_failed",
+                            error = e.to_string()
+                        )
+                        .to_string(),
+                    )
+                })?;
                 Ok(Some(path.to_string_lossy().to_string()))
             }
             None => Ok(None),

@@ -1,0 +1,73 @@
+{
+  "header": {
+    "title": "资料库",
+    "description": "按主播或日期分组的已录制视频。悬停卡片 1 秒可静音预览；右键或点击 ⋯ 打开剪辑、裁剪与导出操作。",
+    "newProject": "新建剪辑项目"
+  },
+  "search": {
+    "placeholder": "搜索标题、主播、插件或来源网址",
+    "clear": "清除搜索",
+    "clearAria": "清除搜索"
+  },
+  "groupBy": {
+    "aria": "分组方式",
+    "author": "按主播",
+    "date": "按日期"
+  },
+  "stats": {
+    "totalDuration": "总时长 {{duration}}"
+  },
+  "empty": {
+    "title": "资料库还是空的",
+    "description": "录制完成并成功合成后，视频会自动出现在这里，并按主播或日期分组。损坏或中断的录制不会写入资料库，可在录制页恢复。"
+  },
+  "noResults": {
+    "title": "没有匹配的录制",
+    "description": "没有找到与“{{query}}”相关的内容。"
+  },
+  "group": {
+    "searchExpandedHint": "搜索时自动展开全部分组",
+    "expand": "展开分组",
+    "collapse": "折叠分组"
+  },
+  "menu": {
+    "aria": "录制操作",
+    "play": "播放",
+    "openInEditor": "在剪辑台打开",
+    "trim": "裁剪…",
+    "exportAudio": "导出音频…",
+    "openSystem": "用系统默认播放器打开",
+    "reveal": "所在文件夹"
+  },
+  "playback": {
+    "back": "返回资料库",
+    "moreActions": "更多操作",
+    "systemPlayer": "系统播放器"
+  },
+  "meta": {
+    "duration": "时长",
+    "size": "大小",
+    "quality": "画质",
+    "container": "容器",
+    "source": "来源"
+  },
+  "sidebar": {
+    "allRecordings": "全部录制",
+    "count_other": "{{count}} 个",
+    "groupAria": "右侧列表分组方式",
+    "searchPlaceholder": "搜索全部录制"
+  },
+  "card": {
+    "playAria": "播放 {{title}}",
+    "mutedPreview": "2× 静音预览",
+    "moreActions": "更多操作"
+  },
+  "toasts": {
+    "deleted": "已删除录制与本地文件"
+  },
+  "confirmDelete": {
+    "title": "删除录制文件？",
+    "message": "将永久删除「{{title}}」的视频文件及其资料库记录（{{size}}）。此操作无法撤销。",
+    "confirm": "删除文件"
+  }
+}

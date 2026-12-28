@@ -1,0 +1,146 @@
+_version: 2
+
+tray:
+  show:
+    en: "Show main window"
+    zh-CN: "显示主窗口"
+  status_recording:
+    en: "Recording: %{count} tasks"
+    zh-CN: "录制中：%{count} 个任务"
+  status_idle:
+    en: "No active recordings"
+    zh-CN: "当前没有录制任务"
+  stop_all:
+    en: "Stop all recordings"
+    zh-CN: "停止全部录制"
+  quit:
+    en: "Quit Live Recorder"
+    zh-CN: "退出 Live Recorder"
+  tooltip_recording:
+    en: "Live Recorder — recording %{count} tasks"
+    zh-CN: "Live Recorder — 录制中 %{count} 个任务"
+
+notify:
+  completed_title:
+    en: "Recording completed"
+    zh-CN: "录制完成"
+  completed_body:
+    en: "%{title} has been finalized"
+    zh-CN: "%{title} 已合成完成"
+  interrupted_title:
+    en: "Recording interrupted"
+    zh-CN: "录制中断"
+  interrupted_body:
+    en: "%{title}: %{error}"
+    zh-CN: "%{title}：%{error}"
+  unfinalized_segments:
+    en: "Unfinalized segments were kept"
+    zh-CN: "已保留未合成的分片"
+  failed_title:
+    en: "Recording failed"
+    zh-CN: "录制失败"
+  failed_body:
+    en: "%{title}: %{error}"
+    zh-CN: "%{title}：%{error}"
+  failed_fallback:
+    en: "Recording failed"
+    zh-CN: "录制失败"
+
+errors:
+  not_found:
+    en: "%{what} not found"
+    zh-CN: "未找到%{what}"
+
+nouns:
+  recording_task:
+    en: "Recording task"
+    zh-CN: "录制任务"
+  plugin:
+    en: "Plugin"
+    zh-CN: "插件"
+  export_job:
+    en: "Export job"
+    zh-CN: "导出任务"
+  recording_file:
+    en: "Recording file"
+    zh-CN: "录制文件"
+  follow_item:
+    en: "Followed streamer"
+    zh-CN: "关注项"
+
+dialog:
+  choose_output_dir:
+    en: "Choose recording output folder"
+    zh-CN: "选择录制输出目录"
+  choose_plugin_zip:
+    en: "Choose plugin package"
+    zh-CN: "选择插件压缩包"
+  plugin_zip_filter:
+    en: "Live Recorder plugin"
+    zh-CN: "Live Recorder 插件"
+  choose_linked_plugin_dir:
+    en: "Choose a development plugin folder to watch for hot reload"
+    zh-CN: "选择要监听热重载的开发插件目录"
+  choose_plugin_dir:
+    en: "Choose plugin folder (must contain live-recorder-plugin.json)"
+    zh-CN: "选择插件目录（需包含 live-recorder-plugin.json）"
+  choose_ffmpeg_file:
+    en: "Choose ffmpeg executable"
+    zh-CN: "选择 ffmpeg 可执行文件"
+  ffmpeg_filter:
+    en: "ffmpeg"
+    zh-CN: "ffmpeg"
+
+app:
+  backend_task_failed:
+    en: "Background task failed: %{error}"
+    zh-CN: "后台任务执行失败: %{error}"
+  autostart_failed:
+    en: "Could not update the autostart setting: %{error}"
+    zh-CN: "无法更新开机自启设置: %{error}"
+  data_dir_failed:
+    en: "Could not determine the application data directory: %{error}"
+    zh-CN: "无法确定应用数据目录: %{error}"
+
+commands:
+  file_missing:
+    en: "The file does not exist or its drive is not connected"
+    zh-CN: "文件不存在或所在磁盘未连接"
+  open_with_system_failed:
+    en: "Could not open with the system player (ShellExecute failed)"
+    zh-CN: "无法用系统播放器打开（ShellExecute 失败）"
+  open_with_system_failed_error:
+    en: "Could not open with the system player: %{error}"
+    zh-CN: "无法用系统播放器打开: %{error}"
+  source_missing:
+    en: "The media item does not exist or was removed from the library"
+    zh-CN: "素材不存在或已从资料库删除"
+  source_file_missing:
+    en: "The media file does not exist or its drive is not connected: %{title}"
+    zh-CN: "素材文件不存在或所在磁盘未连接：%{title}"
+  source_unreadable:
+    en: "Could not read media “%{title}”: %{error}"
+    zh-CN: "无法读取素材「%{title}」：%{error}"
+  ffmpeg_version_not_installed:
+    en: "That ffmpeg version is not installed"
+    zh-CN: "该 ffmpeg 版本尚未安装"
+
+settings_validation:
+  output_dir_required:
+    en: "Output folder cannot be empty"
+    zh-CN: "输出目录不能为空"
+  proxy_url_required:
+    en: "The proxy address must be a URL starting with http:// or https:// (for example http://127.0.0.1:7897)"
+    zh-CN: "代理地址必须是以 http:// 或 https:// 开头的 URL（例如 http://127.0.0.1:7897）"
+  proxy_url_invalid:
+    en: "Invalid proxy address. Enter a full proxy URL (for example http://127.0.0.1:7897)"
+    zh-CN: "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）"
+  create_output_dir_failed:
+    en: "Could not create output folder %{path}: %{error}"
+    zh-CN: "无法创建输出目录 %{path}: %{error}"
+  read_selected_dir_failed:
+    en: "Could not read the selected folder: %{error}"
+    zh-CN: "无法读取所选目录: %{error}"
+  read_selected_file_failed:
+    en: "Could not read the selected file: %{error}"
+    zh-CN: "无法读取所选文件: %{error}"

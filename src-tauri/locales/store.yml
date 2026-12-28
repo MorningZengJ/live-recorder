@@ -1,0 +1,102 @@
+_version: 2
+
+store:
+  client_init_failed:
+    en: "Could not initialize the GitHub client: %{error}"
+    zh-CN: "初始化 GitHub 客户端失败: %{error}"
+  download_client_init_failed:
+    en: "Could not initialize the GitHub download client: %{error}"
+    zh-CN: "初始化 GitHub 下载客户端失败: %{error}"
+  network_failed:
+    en: "Could not connect to GitHub: %{error}"
+    zh-CN: "无法连接 GitHub：%{error}"
+  status_fallback:
+    en: "GitHub returned %{status}"
+    zh-CN: "GitHub 返回 %{status}"
+  rate_limited:
+    en: "GitHub API rate limit exceeded. Add a GitHub Token in Settings to raise the limit. (%{msg})"
+    zh-CN: "GitHub API 触发限流。可在设置中填写 GitHub Token 提高限额。（%{msg}）"
+  rate_limited_reset:
+    en: "GitHub API rate limit exceeded (resets at %{time}). Add a GitHub Token in Settings to raise the limit. (%{msg})"
+    zh-CN: "GitHub API 触发限流，预计 %{time} 重置。可在设置中填写 GitHub Token 提高限额。（%{msg}）"
+  token_invalid:
+    en: "The GitHub Token is invalid or has expired. Please configure a new Token. (%{msg})"
+    zh-CN: "GitHub Token 无效或已过期，请重新配置 Token。（%{msg}）"
+  forbidden:
+    en: "GitHub denied access: the Token may not have permission to read this repository. Accessing a private repository requires Contents: Read permission (classic PATs need the repo scope; fine-grained PATs must grant access to the repository and Contents: Read). (%{msg})"
+    zh-CN: "GitHub 拒绝访问：Token 可能没有读取该仓库的权限。访问私有仓库需要 Contents: Read 权限（classic PAT 需 repo scope，fine-grained PAT 需授权该仓库并授予 Contents: Read）。（%{msg}）"
+  not_found:
+    en: "Could not find that repository or release on GitHub, or the current Token cannot access it. If this is a private repository, configure a GitHub Token with read access to it in the Plugin Store."
+    zh-CN: "GitHub 上找不到该仓库、Release，或当前 Token 无权访问。如果是私有仓库，请在“插件商店”中配置对该仓库有读取权限的 GitHub Token。"
+  api_request_failed:
+    en: "GitHub request failed (%{status}): %{msg}"
+    zh-CN: "GitHub 请求失败（%{status}）：%{msg}"
+  search_parse_failed:
+    en: "Could not parse GitHub search results: %{error}"
+    zh-CN: "解析 GitHub 搜索结果失败: %{error}"
+  repo_parse_failed:
+    en: "Could not parse repository information: %{error}"
+    zh-CN: "解析仓库信息失败: %{error}"
+  no_release:
+    en: "Repository %{repo} is accessible but has no published release yet. Publish a release containing the %{asset} asset first."
+    zh-CN: "仓库 %{repo} 可访问，但尚未发布 Release。请先发布包含 %{asset} 资产的 Release。"
+  release_parse_failed:
+    en: "Could not parse the release: %{error}"
+    zh-CN: "解析 Release 失败: %{error}"
+  download_failed:
+    en: "Could not download the plugin release package: %{error}"
+    zh-CN: "下载插件发布包失败：%{error}"
+  redirect_missing_location:
+    en: "GitHub asset download redirect is missing the Location header"
+    zh-CN: "GitHub 资源下载重定向缺少 Location 响应头"
+  invalid_download_url:
+    en: "Invalid download URL: %{error}"
+    zh-CN: "无效的下载地址：%{error}"
+  invalid_redirect_url:
+    en: "Invalid GitHub redirect URL: %{error}"
+    zh-CN: "无效的 GitHub 重定向地址：%{error}"
+  unsupported_redirect_scheme:
+    en: "GitHub returned an unsupported redirect protocol"
+    zh-CN: "GitHub 返回了不受支持的重定向协议"
+  no_asset_in_latest_release:
+    en: "The latest release (%{tag}) does not provide a %{asset} asset"
+    zh-CN: "最新 Release（%{tag}）没有提供 %{asset} 资产"
+  asset_too_large:
+    en: "The plugin release package exceeds the 40 MB limit"
+    zh-CN: "插件发布包超过 40 MB 上限"
+  no_downloadable_asset:
+    en: "The release has no downloadable plugin asset"
+    zh-CN: "Release 中没有可下载的插件资产"
+  read_package_failed:
+    en: "Could not read the plugin release package: %{error}"
+    zh-CN: "读取插件发布包失败：%{error}"
+  download_auth_hint_token:
+    en: "Make sure the Token has not expired and has Contents: Read permission for this private repository (classic PATs need the repo scope)."
+    zh-CN: "请确认 Token 未过期，并且对该私有仓库具有 Contents: Read 权限（classic PAT 需 repo scope）。"
+  download_auth_hint_no_token:
+    en: "If this is a private repository, configure a GitHub Token with read access to it in the Plugin Store first."
+    zh-CN: "如果这是私有仓库，请先在“插件商店”中配置对该仓库有读取权限的 GitHub Token。"
+  download_rate_limit_hint:
+    en: "GitHub download rate limit exceeded. Try again later or configure a GitHub Token."
+    zh-CN: "GitHub 下载触发限流，请稍后重试或配置 GitHub Token。"
+  download_http_failed:
+    en: "Could not download the plugin release package (HTTP %{status})."
+    zh-CN: "下载插件发布包失败（HTTP %{status}）。"
+  download_http_failed_with_hint:
+    en: "Could not download the plugin release package (HTTP %{status}). %{hint}"
+    zh-CN: "下载插件发布包失败（HTTP %{status}）。%{hint}"
+  invalid_repo_format:
+    en: "GitHub repository must be in owner/repo format"
+    zh-CN: "GitHub 仓库格式应为 owner/repo"
+  credential_manager_unavailable:
+    en: "Could not access the system credential manager: %{error}"
+    zh-CN: "无法访问系统凭据管理器: %{error}"
+  save_token_failed:
+    en: "Could not save the GitHub Token: %{error}"
+    zh-CN: "保存 GitHub Token 失败: %{error}"
+  clear_token_failed:
+    en: "Could not clear the GitHub Token: %{error}"
+    zh-CN: "清除 GitHub Token 失败: %{error}"
+  refresh_throttled:
+    en: "The plugin store failed to refresh just now. Please try again later."
+    zh-CN: "插件商店刚刚刷新失败，请稍后重试"

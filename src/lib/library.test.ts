@@ -1,13 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import type { Recording } from "./types";
 import {
-  UNKNOWN_AUTHOR,
-  UNKNOWN_DATE_LABEL,
   dateGroupHint,
   filterRecordings,
   groupRecordings,
   recordingTimestamp,
 } from "./library";
+
+const UNKNOWN_AUTHOR = "未知主播";
+const UNKNOWN_DATE_LABEL = "未知日期";
+
+beforeAll(async () => {
+  await i18n.changeLanguage("zh-CN");
+});
 
 function makeRecording(id: string, overrides: Partial<Recording> = {}): Recording {
   return {

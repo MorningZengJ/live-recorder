@@ -36,7 +36,7 @@ pub fn build_concat_list(work_dir: &Path, runs: &[RunRecord]) -> AppResult<(Path
     if count == 0 {
         return Err(AppError::new(
             "NO_SEGMENTS",
-            "没有找到任何已完成的分片，无法合成视频",
+            t!("finalize.no_segments").to_string(),
         ));
     }
     let list_path = work_dir.join("concat.txt");
@@ -83,11 +83,11 @@ enum RemuxMode {
 }
 
 impl RemuxMode {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            RemuxMode::Copy => "直接复制",
-            RemuxMode::RepairAudio => "修复音频",
-            RemuxMode::VideoOnly => "仅视频",
+            RemuxMode::Copy => t!("finalize.mode_copy").to_string(),
+            RemuxMode::RepairAudio => t!("finalize.mode_repair_audio").to_string(),
+            RemuxMode::VideoOnly => t!("finalize.mode_video_only").to_string(),
         }
     }
 }
@@ -142,7 +142,7 @@ fn run_remux(
         .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("无法启动 ffmpeg 合成: {e}"))?;
+        .map_err(|e| t!("finalize.spawn_failed", error = e.to_string()).to_string())?;
     let _guard = crate::recorder::process_guard::ProcessGuard::attach(&child);
     let start = Instant::now();
     loop {
@@ -164,7 +164,11 @@ fn run_remux(
                     .collect();
                 let tail: Vec<&str> = tail.into_iter().rev().collect();
                 return Err(if tail.is_empty() {
-                    format!("ffmpeg 合成失败（退出码 {:?}）", status.code())
+                    t!(
+                        "finalize.remux_failed_exit_code",
+                        code = format!("{:?}", status.code())
+                    )
+                    .to_string()
                 } else {
                     tail.join(" | ")
                 });
@@ -173,11 +177,11 @@ fn run_remux(
                 if start.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("ffmpeg 合成超时".into());
+                    return Err(t!("finalize.remux_timeout").to_string());
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
-            Err(e) => return Err(format!("等待 ffmpeg 合成失败: {e}")),
+            Err(e) => return Err(t!("finalize.wait_failed", error = e.to_string()).to_string()),
         }
     }
 }
@@ -193,8 +197,11 @@ pub fn finalize_session(
     meta: &FinalizeMeta,
 ) -> AppResult<FinalizeResult> {
     let (list_path, _count) = build_concat_list(work_dir, runs)?;
-    fs::create_dir_all(output_dir)
-        .map_err(|e| AppError::internal(format!("无法创建输出目录: {e}")))?;
+    fs::create_dir_all(output_dir).map_err(|e| {
+        AppError::internal(
+            t!("finalize.create_output_dir_failed", error = e.to_string()).to_string(),
+        )
+    })?;
 
     // Probe the first available segment to decide audio-only output.
     let mut probed: Option<ProbeInfo> = None;
@@ -252,20 +259,24 @@ pub fn finalize_session(
                         Ok(p) => p,
                         Err(e) => {
                             let _ = fs::remove_file(&tmp_out);
-                            errors.push(format!(
-                                "{ext} [{}]: 合成文件无法通过 ffprobe 校验: {e}",
-                                mode.label()
-                            ));
+                            errors.push(
+                                t!(
+                                    "finalize.probe_failed",
+                                    ext = ext,
+                                    mode = mode.label(),
+                                    error = e.to_string()
+                                )
+                                .to_string(),
+                            );
                             continue;
                         }
                     };
                     let size = fs::metadata(&tmp_out).map(|m| m.len()).unwrap_or(0);
                     if size == 0 || !(probe.has_audio || probe.has_video) {
                         let _ = fs::remove_file(&tmp_out);
-                        errors.push(format!(
-                            "{ext} [{}]: 合成文件为空或缺少音视频流",
-                            mode.label()
-                        ));
+                        errors.push(
+                            t!("finalize.empty_output", ext = ext, mode = mode.label()).to_string(),
+                        );
                         continue;
                     }
                     if final_path.exists() {
@@ -275,7 +286,7 @@ pub fn finalize_session(
                         let _ = fs::remove_file(&tmp_out);
                         return Err(AppError::new(
                             "FINALIZE_FAILED",
-                            format!("无法写入输出文件: {e}"),
+                            t!("finalize.write_output_failed", error = e.to_string()).to_string(),
                         ));
                     }
                     return Ok(FinalizeResult {
@@ -290,13 +301,21 @@ pub fn finalize_session(
                 }
                 Err(e) => {
                     let _ = fs::remove_file(&tmp_out);
-                    errors.push(format!("{ext} [{}]: {e}", mode.label()));
+                    errors.push(
+                        t!(
+                            "finalize.attempt_failed",
+                            ext = ext,
+                            mode = mode.label(),
+                            error = e
+                        )
+                        .to_string(),
+                    );
                 }
             }
         }
     }
     Err(
-        AppError::new("FINALIZE_FAILED", "无法将已录分片合成为视频文件")
+        AppError::new("FINALIZE_FAILED", t!("finalize.failed").to_string())
             .with_details(errors.join("\n")),
     )
 }

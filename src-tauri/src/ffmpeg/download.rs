@@ -48,7 +48,7 @@ fn client() -> AppResult<Client> {
             .timeout(Duration::from_secs(60)),
     )
     .build()
-    .map_err(|e| AppError::internal(format!("创建下载客户端失败: {e}")))
+    .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))
 }
 
 pub fn fetch_latest_release() -> AppResult<FfmpegRelease> {
@@ -64,24 +64,27 @@ pub fn fetch_latest_release() -> AppResult<FfmpegRelease> {
     let resp = req.send().map_err(|e| {
         AppError::new(
             "FFMPEG_NETWORK",
-            format!("无法连接 GitHub 查询 ffmpeg 版本：{e}"),
+            t!("ffmpeg.github_connect_failed", error = e).to_string(),
         )
     })?;
     let status = resp.status();
     if !status.is_success() {
         return Err(AppError::new(
             "FFMPEG_NETWORK",
-            format!("查询 ffmpeg 最新版本失败（HTTP {status}）"),
+            t!("ffmpeg.latest_version_failed", status = status).to_string(),
         ));
     }
-    let release: GhRelease = resp
-        .json()
-        .map_err(|e| AppError::new("FFMPEG_NETWORK", format!("解析 ffmpeg 发布信息失败：{e}")))?;
+    let release: GhRelease = resp.json().map_err(|e| {
+        AppError::new(
+            "FFMPEG_NETWORK",
+            t!("ffmpeg.release_parse_failed", error = e).to_string(),
+        )
+    })?;
     let tag = release.tag_name.trim().trim_start_matches('v').to_string();
     if !is_safe_version(&tag) {
         return Err(AppError::new(
             "FFMPEG_NETWORK",
-            "上游返回了无效的 ffmpeg 版本号",
+            t!("ffmpeg.invalid_version_upstream").to_string(),
         ));
     }
     let expected_name = format!("ffmpeg-{tag}-essentials_build.zip");
@@ -97,7 +100,7 @@ pub fn fetch_latest_release() -> AppResult<FfmpegRelease> {
         .ok_or_else(|| {
             AppError::new(
                 "FFMPEG_NETWORK",
-                "上游 Release 中找不到 essentials_build 压缩包",
+                t!("ffmpeg.essentials_asset_missing").to_string(),
             )
         })?;
     let embedded_sha = release
@@ -127,11 +130,20 @@ fn fetch_checksum(client: &Client, release: &FfmpegRelease) -> AppResult<String>
         .get(&release.sha256_url)
         .timeout(Duration::from_secs(30))
         .send()
-        .map_err(|e| AppError::new("FFMPEG_CHECKSUM", format!("下载 SHA-256 校验值失败：{e}")))?;
+        .map_err(|e| {
+            AppError::new(
+                "FFMPEG_CHECKSUM",
+                t!("ffmpeg.checksum_download_failed", error = e).to_string(),
+            )
+        })?;
     if !resp.status().is_success() {
         return Err(AppError::new(
             "FFMPEG_CHECKSUM",
-            format!("下载 SHA-256 校验值失败（HTTP {}）", resp.status()),
+            t!(
+                "ffmpeg.checksum_download_http_failed",
+                status = resp.status()
+            )
+            .to_string(),
         ));
     }
     let body = resp.text().unwrap_or_default();
@@ -143,7 +155,7 @@ fn fetch_checksum(client: &Client, release: &FfmpegRelease) -> AppResult<String>
     if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(AppError::new(
             "FFMPEG_CHECKSUM",
-            "上游返回的 SHA-256 校验值格式无效",
+            t!("ffmpeg.checksum_invalid_format").to_string(),
         ));
     }
     Ok(digest)
@@ -159,7 +171,9 @@ pub fn install_release<P: FnMut(u64, u64)>(
 ) -> AppResult<String> {
     let version = release.tag.clone();
     if !is_safe_version(&version) {
-        return Err(AppError::invalid_input("无效的 ffmpeg 版本号"));
+        return Err(AppError::invalid_input(
+            t!("ffmpeg.invalid_version").to_string(),
+        ));
     }
     let final_dir = paths.managed_ffmpeg_dir.join(&version);
     let exe = |name: &str| {
@@ -194,7 +208,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
                 .timeout(Duration::from_secs(600)),
         )
         .build()
-        .map_err(|e| AppError::internal(format!("创建下载客户端失败: {e}")))?;
+        .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))?;
         let expected_sha = match release.expected_sha256.clone() {
             Some(s) if s.len() == 64 => s.to_ascii_lowercase(),
             _ => {
@@ -207,22 +221,24 @@ pub fn install_release<P: FnMut(u64, u64)>(
 
         // 1. Download to a temp zip while hashing.
         let zip_path = work.join("ffmpeg.zip");
-        let mut resp = client
-            .get(&release.download_url)
-            .send()
-            .map_err(|e| AppError::new("FFMPEG_DOWNLOAD", format!("下载 ffmpeg 失败：{e}")))?;
+        let mut resp = client.get(&release.download_url).send().map_err(|e| {
+            AppError::new(
+                "FFMPEG_DOWNLOAD",
+                t!("ffmpeg.download_failed", error = e).to_string(),
+            )
+        })?;
         let status = resp.status();
         if !status.is_success() {
             return Err(AppError::new(
                 "FFMPEG_DOWNLOAD",
-                format!("下载 ffmpeg 失败（HTTP {status}）"),
+                t!("ffmpeg.download_http_failed", status = status).to_string(),
             ));
         }
         let total = resp.content_length().unwrap_or(release.size);
         if total > MAX_DOWNLOAD_BYTES {
             return Err(AppError::new(
                 "FFMPEG_DOWNLOAD",
-                "ffmpeg 压缩包体积超出上限",
+                t!("ffmpeg.package_too_large").to_string(),
             ));
         }
         let mut file = File::create(&zip_path)?;
@@ -231,9 +247,12 @@ pub fn install_release<P: FnMut(u64, u64)>(
         let mut buf = vec![0u8; 256 * 1024];
         let mut last_report = 0u64;
         loop {
-            let n = resp
-                .read(&mut buf)
-                .map_err(|e| AppError::new("FFMPEG_DOWNLOAD", format!("下载 ffmpeg 中断：{e}")))?;
+            let n = resp.read(&mut buf).map_err(|e| {
+                AppError::new(
+                    "FFMPEG_DOWNLOAD",
+                    t!("ffmpeg.download_interrupted", error = e).to_string(),
+                )
+            })?;
             if n == 0 {
                 break;
             }
@@ -241,7 +260,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
             if downloaded > MAX_DOWNLOAD_BYTES {
                 return Err(AppError::new(
                     "FFMPEG_DOWNLOAD",
-                    "ffmpeg 压缩包体积超出上限",
+                    t!("ffmpeg.package_too_large").to_string(),
                 ));
             }
             hasher.update(&buf[..n]);
@@ -257,7 +276,12 @@ pub fn install_release<P: FnMut(u64, u64)>(
         if actual != expected_sha {
             return Err(AppError::new(
                 "FFMPEG_CHECKSUM",
-                format!("ffmpeg 安装包 SHA-256 校验失败（期望 {expected_sha}，实际 {actual}）"),
+                t!(
+                    "ffmpeg.checksum_mismatch",
+                    expected = expected_sha,
+                    actual = actual
+                )
+                .to_string(),
             ));
         }
 
@@ -265,15 +289,22 @@ pub fn install_release<P: FnMut(u64, u64)>(
         let extract_dir = work.join("extract");
         fs::create_dir_all(&extract_dir)?;
         let zip_file = File::open(&zip_path)?;
-        let mut archive = zip::ZipArchive::new(zip_file)
-            .map_err(|e| AppError::new("FFMPEG_EXTRACT", format!("ffmpeg 压缩包损坏：{e}")))?;
+        let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| {
+            AppError::new(
+                "FFMPEG_EXTRACT",
+                t!("ffmpeg.archive_corrupt", error = e).to_string(),
+            )
+        })?;
         let mut found_ffmpeg = false;
         let mut found_ffprobe = false;
         let mut found_license = false;
         for i in 0..archive.len() {
-            let mut entry = archive
-                .by_index(i)
-                .map_err(|e| AppError::new("FFMPEG_EXTRACT", format!("读取压缩包失败：{e}")))?;
+            let mut entry = archive.by_index(i).map_err(|e| {
+                AppError::new(
+                    "FFMPEG_EXTRACT",
+                    t!("ffmpeg.archive_read_failed", error = e).to_string(),
+                )
+            })?;
             let name = entry.name().replace('\\', "/");
             let lower = name.to_ascii_lowercase();
             let target: Option<(&str, u64)> =
@@ -292,7 +323,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
             if entry.size() > limit {
                 return Err(AppError::new(
                     "FFMPEG_EXTRACT",
-                    format!("压缩包内 {name} 体积异常"),
+                    t!("ffmpeg.archive_entry_too_large", name = name).to_string(),
                 ));
             }
             let out_path = extract_dir.join(file_name);
@@ -302,7 +333,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
             if written > limit {
                 return Err(AppError::new(
                     "FFMPEG_EXTRACT",
-                    format!("压缩包内 {name} 体积异常"),
+                    t!("ffmpeg.archive_entry_too_large", name = name).to_string(),
                 ));
             }
             match file_name {
@@ -315,7 +346,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
         if !found_ffmpeg || !found_ffprobe {
             return Err(AppError::new(
                 "FFMPEG_EXTRACT",
-                "ffmpeg 压缩包中缺少 ffmpeg.exe 或 ffprobe.exe",
+                t!("ffmpeg.missing_binaries").to_string(),
             ));
         }
         if !found_license {
@@ -326,7 +357,10 @@ pub fn install_release<P: FnMut(u64, u64)>(
         }
         let extracted_ffmpeg = extract_dir.join("ffmpeg.exe");
         if probe_version(&extracted_ffmpeg).is_none() {
-            return Err(AppError::new("FFMPEG_EXTRACT", "下载的 ffmpeg 无法运行"));
+            return Err(AppError::new(
+                "FFMPEG_EXTRACT",
+                t!("ffmpeg.extracted_ffmpeg_unrunnable").to_string(),
+            ));
         }
 
         // 3. Move into the versioned directory and activate.
@@ -334,7 +368,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
             fs::remove_dir_all(&final_dir).map_err(|e| {
                 AppError::new(
                     "FFMPEG_INSTALL",
-                    format!("无法替换已有 ffmpeg 目录（可能仍被录制任务占用）：{e}"),
+                    t!("ffmpeg.replace_dir_failed", error = e).to_string(),
                 )
             })?;
         }

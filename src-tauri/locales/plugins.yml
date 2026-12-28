@@ -1,0 +1,407 @@
+_version: 2
+
+plugins:
+  list_separator:
+    en: ", "
+    zh-CN: "、"
+
+  manifest:
+    unsupported_schema_version:
+      en: "Unsupported plugin manifest version %{version} (this app supports %{supported})"
+      zh-CN: "不支持的插件清单版本 %{version}（应用支持 %{supported}）"
+    incompatible_api_version:
+      en: "Plugin API version %{version} is not compatible with this app (%{supported})"
+      zh-CN: "插件 API 版本 %{version} 与当前应用（%{supported}）不兼容"
+    name_invalid:
+      en: "Plugin name cannot be empty and must be at most 60 characters"
+      zh-CN: "插件名称不能为空且不能超过 60 个字符"
+    invalid_version:
+      en: "Plugin version is not valid semver: %{version}"
+      zh-CN: "插件版本号不是合法的 semver: %{version}"
+    label_entry:
+      en: "Entry"
+      zh-CN: "入口"
+    label_icon:
+      en: "Icon"
+      zh-CN: "图标"
+    path_empty:
+      en: "%{label} path cannot be empty"
+      zh-CN: "%{label}路径不能为空"
+    path_use_forward_slashes:
+      en: "%{label} path must use / separators"
+      zh-CN: "%{label}路径必须使用 / 分隔"
+    path_invalid:
+      en: "%{label} path must not be absolute or contain .."
+      zh-CN: "%{label}路径不得是绝对路径或包含 .."
+    entry_must_be_js:
+      en: "Entry file must be a single-file JavaScript bundle (.js / .mjs)"
+      zh-CN: "入口文件必须是单文件 JavaScript 包（.js / .mjs）"
+    match_pattern_required:
+      en: "Manifest must contain at least one match URL pattern"
+      zh-CN: "清单必须至少包含一个 match 网址模式"
+    invalid_match_pattern:
+      en: "Invalid match pattern `%{pattern}`: %{error}"
+      zh-CN: "match 模式无效 `%{pattern}`: %{error}"
+    match_pattern_empty:
+      en: "Match pattern cannot be empty"
+      zh-CN: "match 模式不能为空"
+    invalid_homepage:
+      en: "homepage must be an http(s) URL"
+      zh-CN: "homepage 必须是 http(s) 网址"
+    invalid_id_format:
+      en: "Plugin id must be a dot-separated reverse domain (e.g. com.example.live)"
+      zh-CN: "插件 id 必须是由点分隔的反向域名（如 com.example.live）"
+    invalid_id_segment_length:
+      en: "Invalid plugin id segment length"
+      zh-CN: "插件 id 段长度无效"
+    invalid_id_chars:
+      en: "Plugin id may only contain lowercase letters, digits, hyphens and dots"
+      zh-CN: "插件 id 只能包含小写字母、数字、连字符和点"
+    invalid_id_segment_hyphen:
+      en: "Plugin id segments cannot start or end with a hyphen"
+      zh-CN: "插件 id 的段不能以连字符开头或结尾"
+    host_empty:
+      en: "Hostname in network permissions cannot be empty"
+      zh-CN: "网络权限中的域名不能为空"
+    host_invalid:
+      en: "Network permission `%{host}` may only specify a hostname, without protocol, port or path"
+      zh-CN: "网络权限 `%{host}` 只能写域名，不能包含协议、端口或路径"
+    host_ip_not_allowed:
+      en: "Network permission `%{host}` cannot be a non-loopback IP address; use a hostname instead"
+      zh-CN: "网络权限 `%{host}` 不允许直接填写非回环 IP 地址，请使用域名"
+    wildcard_invalid:
+      en: "Invalid network permission wildcard: `%{host}`"
+      zh-CN: "网络权限通配符无效: `%{host}`"
+    wildcard_too_broad:
+      en: "Wildcard hostname `%{host}` is too broad; at least two domain levels are required (e.g. *.example.com)"
+      zh-CN: "通配域名 `%{host}` 的范围过宽，至少需要两级域名（如 *.example.com）"
+    wildcard_position:
+      en: "Wildcards may only appear at the leftmost label of a hostname (*.example.com): `%{host}`"
+      zh-CN: "通配符只能出现在域名最左侧（*.example.com）: `%{host}`"
+    host_not_fully_qualified:
+      en: "Network permission `%{host}` must be a fully qualified hostname (e.g. api.example.com)"
+      zh-CN: "网络权限 `%{host}` 必须是完整域名（如 api.example.com）"
+    host_label_length:
+      en: "Invalid hostname label length in network permission `%{host}`"
+      zh-CN: "网络权限 `%{host}` 中的域名段长度无效"
+    host_label_hyphen:
+      en: "Hostname labels in network permission `%{host}` cannot start or end with a hyphen"
+      zh-CN: "网络权限 `%{host}` 中的域名段不能以连字符开头或结尾"
+    host_label_chars:
+      en: "Network permission `%{host}` contains invalid characters"
+      zh-CN: "网络权限 `%{host}` 包含非法字符"
+    invalid_stream_url:
+      en: "Invalid stream URL returned by plugin: %{error}"
+      zh-CN: "插件返回的流地址无效: %{error}"
+    stream_url_scheme:
+      en: "Stream URL returned by plugin must use the http/https scheme"
+      zh-CN: "插件返回的流地址只允许 http/https 协议"
+    stream_url_missing_host:
+      en: "Stream URL returned by plugin is missing a hostname"
+      zh-CN: "插件返回的流地址缺少主机名"
+    stream_host_not_approved:
+      en: "Plugin returned an unauthorized streaming hostname: %{host}"
+      zh-CN: "插件返回了未获授权的流媒体域名: %{host}"
+    missing_manifest:
+      en: "Plugin root is missing the manifest file %{file}"
+      zh-CN: "插件根目录缺少清单文件 %{file}"
+    invalid_json:
+      en: "Plugin manifest is not valid JSON: %{error}"
+      zh-CN: "插件清单不是合法 JSON: %{error}"
+    invalid_entry_path:
+      en: "Invalid plugin entry path"
+      zh-CN: "插件入口路径无效"
+    entry_missing:
+      en: "Plugin entry file does not exist: %{path}"
+      zh-CN: "插件入口文件不存在: %{path}"
+    entry_not_file:
+      en: "Plugin entry is not a file"
+      zh-CN: "插件入口不是文件"
+    entry_too_large:
+      en: "Plugin entry file exceeds the 8 MB limit"
+      zh-CN: "插件入口文件超过 8 MB 上限"
+    invalid_icon_path:
+      en: "Invalid plugin icon path"
+      zh-CN: "插件图标路径无效"
+    icon_missing:
+      en: "Plugin icon file does not exist: %{path}"
+      zh-CN: "插件图标文件不存在: %{path}"
+    icon_too_large:
+      en: "Plugin icon exceeds the 1 MB limit"
+      zh-CN: "插件图标超过 1 MB 上限"
+
+  installer:
+    zip_missing_manifest:
+      en: "The archive root is missing %{file}"
+      zh-CN: "压缩包根目录缺少 %{file}"
+    invalid_staging_path:
+      en: "Invalid staging path"
+      zh-CN: "失效的暂存路径"
+    open_zip_failed:
+      en: "Could not open plugin archive: %{error}"
+      zh-CN: "无法打开插件压缩包: %{error}"
+    invalid_zip:
+      en: "Not a valid zip archive: %{error}"
+      zh-CN: "不是有效的 zip 压缩包: %{error}"
+    zip_too_many_entries:
+      en: "The archive contains too many entries"
+      zh-CN: "压缩包内条目数量超过上限"
+    read_zip_entry_failed:
+      en: "Could not read archive entry: %{error}"
+      zh-CN: "读取压缩包条目失败: %{error}"
+    zip_symlink:
+      en: "The archive must not contain symbolic links"
+      zh-CN: "压缩包不得包含符号链接"
+    zip_unsafe_path:
+      en: "The archive contains an unsafe path: %{path}"
+      zh-CN: "压缩包包含不安全的路径: %{path}"
+    zip_extracted_too_large:
+      en: "Extracted plugin exceeds the 40 MB limit"
+      zh-CN: "插件解压后体积超过 40 MB 上限"
+    extract_failed:
+      en: "Extraction failed: %{error}"
+      zh-CN: "解压失败: %{error}"
+    dir_too_deep:
+      en: "Plugin directory is nested too deeply"
+      zh-CN: "插件目录层级过深"
+    dir_symlink:
+      en: "Plugin directory must not contain symbolic links: %{name}"
+      zh-CN: "插件目录不得包含符号链接: %{name}"
+    dir_too_many_files:
+      en: "Plugin directory contains too many files"
+      zh-CN: "插件目录内文件数量超过上限"
+    dir_too_large:
+      en: "Plugin directory exceeds the 40 MB limit"
+      zh-CN: "插件目录体积超过 40 MB 上限"
+    zip_not_found:
+      en: "The selected plugin archive does not exist"
+      zh-CN: "选择的插件压缩包不存在"
+    zip_too_large:
+      en: "Plugin archive is too large"
+      zh-CN: "插件压缩包过大"
+    folder_not_found:
+      en: "The selected plugin folder does not exist"
+      zh-CN: "选择的插件目录不存在"
+    read_folder_failed:
+      en: "Could not read plugin folder: %{error}"
+      zh-CN: "无法读取插件目录: %{error}"
+    invalid_staging_id:
+      en: "Invalid plugin staging token"
+      zh-CN: "无效的插件暂存标识"
+    staging_expired:
+      en: "The plugin staging has expired; please select the package again"
+      zh-CN: "插件暂存已失效，请重新选择安装包"
+    invalid_staging_dir:
+      en: "Invalid plugin staging directory"
+      zh-CN: "插件暂存目录无效"
+    staging_dir_cleaned:
+      en: "The plugin staging directory was cleaned up; please try again"
+      zh-CN: "插件暂存目录已被清理，请重试"
+
+  manager:
+    create_watcher_failed:
+      en: "Could not create the plugin directory watcher: %{error}"
+      zh-CN: "无法创建插件目录监听器: %{error}"
+    watch_dir_failed:
+      en: "Could not watch the plugin directory: %{error}"
+      zh-CN: "无法监听插件目录: %{error}"
+    linked_dir_missing:
+      en: "The linked plugin directory does not exist: %{path}"
+      zh-CN: "链接的插件目录不存在: %{path}"
+    plugin_files_missing:
+      en: "Plugin files are missing (%{path}); please reinstall"
+      zh-CN: "插件文件缺失（%{path}），请重新安装"
+    no_install_dir:
+      en: "The plugin has no usable installation directory"
+      zh-CN: "插件没有可用的安装目录"
+    read_entry_failed:
+      en: "Could not read plugin entry: %{error}"
+      zh-CN: "无法读取插件入口: %{error}"
+    pending_permissions_issue:
+      en: "The plugin requests new network permissions; they take effect after approval: %{hosts}"
+      zh-CN: "插件请求新的网络权限，确认后才会生效：%{hosts}"
+    plugin_not_loaded:
+      en: "Plugin failed to load"
+      zh-CN: "插件未能加载"
+    unexpected_pending_failure:
+      en: "Unexpected pending failure"
+      zh-CN: "意外的待确认失败"
+    invalid_linked_dir:
+      en: "Invalid linked directory"
+      zh-CN: "无效的链接目录"
+    invalid_plugin_dir:
+      en: "Invalid plugin directory"
+      zh-CN: "无效的插件目录"
+    read_plugin_dir_failed:
+      en: "Could not read plugin directory: %{error}"
+      zh-CN: "无法读取插件目录: %{error}"
+    permission_confirmation_required:
+      en: "The network permissions requested by the plugin must be confirmed first: %{hosts}"
+      zh-CN: "需要先确认插件请求的网络权限：%{hosts}"
+    invalid_url_input:
+      en: "Enter a valid URL (starting with http:// or https://)"
+      zh-CN: "请输入合法的网址（以 http:// 或 https:// 开头）"
+    unsupported_url_scheme:
+      en: "Only http/https URLs are supported"
+      zh-CN: "只支持 http/https 网址"
+    plugin_disabled:
+      en: "The plugin matching this URL is not enabled. Enable it in Settings → Plugins first."
+      zh-CN: "匹配该网址的插件尚未启用，请先在 设置 → 插件 中启用"
+    no_plugin:
+      en: "No installed and enabled plugin can resolve this URL. Go to the Plugins page to install one from the store or load a local plugin."
+      zh-CN: "没有已安装并启用的插件能解析这个网址。请到“插件”页从商店安装或加载本地插件。"
+    unsupported_url:
+      en: "The plugin matched this URL but declined to resolve it (it may not be a live stream page)"
+      zh-CN: "插件已匹配该网址，但拒绝解析（可能不是直播页面）"
+    plugin_error:
+      en: "%{plugin}: %{error}"
+      zh-CN: "%{plugin}：%{error}"
+    resolve_must_return_object:
+      en: "Plugin resolve must return an object"
+      zh-CN: "插件 resolve 必须返回一个对象"
+    not_live:
+      en: "Not currently live"
+      zh-CN: "当前未在直播"
+    untitled_stream:
+      en: "Untitled stream"
+      zh-CN: "未命名直播"
+    no_qualities:
+      en: "The plugin did not return any available quality (qualities is empty)"
+      zh-CN: "插件没有返回任何可用画质（qualities 为空）"
+    quality_item_not_object:
+      en: "Each item in qualities must be an object"
+      zh-CN: "qualities 中的每一项必须是对象"
+    quality_missing_url:
+      en: "Quality item is missing url"
+      zh-CN: "画质项缺少 url"
+    unsupported_protocol:
+      en: "Unsupported stream protocol hint `%{protocol}` (only hls / flv / auto are allowed)"
+      zh-CN: "不支持的流协议提示 `%{protocol}`（只允许 hls / flv / auto）"
+    header_not_allowed:
+      en: "Disallowed stream request header `%{header}` (only User-Agent / Referer / Origin are allowed)"
+      zh-CN: "不允许的流请求头 `%{header}`（仅允许 User-Agent / Referer / Origin）"
+    invalid_header_format:
+      en: "Invalid stream request header format"
+      zh-CN: "流请求头格式无效"
+    segment_decrypt_not_object:
+      en: "segmentDecrypt must be an object"
+      zh-CN: "segmentDecrypt 必须是对象"
+    unsupported_segment_decrypt_scheme:
+      en: "Unsupported segmentDecrypt.scheme `%{scheme}` (only mouflon-v2 is allowed)"
+      zh-CN: "不支持的 segmentDecrypt.scheme `%{scheme}`（只允许 mouflon-v2）"
+    segment_decrypt_hls_only:
+      en: "segmentDecrypt only supports HLS qualities"
+      zh-CN: "segmentDecrypt 只支持 HLS 画质"
+    segment_decrypt_pairs_invalid:
+      en: "segmentDecrypt.pairs must be an array of 1–64 items"
+      zh-CN: "segmentDecrypt.pairs 必须是 1–64 项的数组"
+    segment_decrypt_pair_not_object:
+      en: "Each item in segmentDecrypt.pairs must be an object"
+      zh-CN: "segmentDecrypt.pairs 中的每一项必须是对象"
+    segment_decrypt_pair_token_invalid:
+      en: "Invalid psch / pkey format in segmentDecrypt.pairs"
+      zh-CN: "segmentDecrypt.pairs 的 psch / pkey 格式无效"
+    segment_decrypt_keystream_invalid:
+      en: "Invalid keystream in segmentDecrypt.pairs: %{error}"
+      zh-CN: "segmentDecrypt.pairs 的 keystream 无效：%{error}"
+    dir_symlink:
+      en: "Plugin directory must not contain symbolic links"
+      zh-CN: "插件目录不得包含符号链接"
+
+  runtime:
+    invalid_url:
+      en: "Invalid URL: %{error}"
+      zh-CN: "无效的网址: %{error}"
+    js_invalid_url:
+      en: "Invalid URL"
+      zh-CN: "无效的网址"
+    js_url_constructor:
+      en: "URL must be constructed with new"
+      zh-CN: "URL 必须使用 new 构造"
+    bridge_invalid_data:
+      en: "The host bridge returned invalid data"
+      zh-CN: "宿主桥接返回了无效数据"
+    bridge_request_failed:
+      en: "Request failed"
+      zh-CN: "请求失败"
+    bridge_fetch_body_string:
+      en: "ctx.fetch only supports string request bodies; use JSON.stringify first"
+      zh-CN: "ctx.fetch 只支持字符串请求体，请先 JSON.stringify"
+    resolve_timeout:
+      en: "Plugin resolution timed out"
+      zh-CN: "插件解析超时"
+    request_limit_exceeded:
+      en: "Plugin exceeded the request limit"
+      zh-CN: "插件请求次数超过上限"
+    invalid_request_url:
+      en: "Invalid request URL: %{error}"
+      zh-CN: "请求地址无效: %{error}"
+    fetch_scheme_not_allowed:
+      en: "ctx.fetch only allows the http/https protocol"
+      zh-CN: "ctx.fetch 只允许 http/https 协议"
+    host_not_approved:
+      en: "Plugin %{plugin} is not authorized to access host %{host}"
+      zh-CN: "插件 %{plugin} 未被授权访问域名 %{host}"
+    unsupported_http_method:
+      en: "Unsupported HTTP method"
+      zh-CN: "不支持的 HTTP 方法"
+    header_not_allowed:
+      en: "Setting request header %{header} is not allowed"
+      zh-CN: "不允许设置请求头 %{header}"
+    invalid_header_name:
+      en: "Invalid request header name: %{header}"
+      zh-CN: "请求头名称无效: %{header}"
+    invalid_header_value:
+      en: "Invalid value for request header %{header}"
+      zh-CN: "请求头 %{header} 的值无效"
+    upstream_timeout:
+      en: "Upstream request timed out"
+      zh-CN: "上游请求超时"
+    upstream_failed:
+      en: "Upstream request failed: %{error}"
+      zh-CN: "上游请求失败: %{error}"
+    read_response_failed:
+      en: "Could not read response: %{error}"
+      zh-CN: "读取响应失败: %{error}"
+    response_too_large:
+      en: "Upstream response body exceeds the 4 MB limit"
+      zh-CN: "上游响应体超过 4 MB 上限"
+    too_many_redirects:
+      en: "Too many redirects"
+      zh-CN: "重定向次数过多"
+    redirect_host_not_approved:
+      en: "Redirect target is not an approved hostname: %{host}"
+      zh-CN: "重定向目标不在授权域名内: %{host}"
+    plugin_execution_failed:
+      en: "Plugin execution failed"
+      zh-CN: "插件执行失败"
+    plugin_logs_section:
+      en: "--- Plugin logs ---\n%{logs}"
+      zh-CN: "--- 插件日志 ---\n%{logs}"
+    entry_compile_failed:
+      en: "Failed to compile plugin entry: %{error}"
+      zh-CN: "插件入口编译失败: %{error}"
+    entry_execution_failed:
+      en: "Failed to execute plugin entry: %{error}"
+      zh-CN: "插件入口执行失败: %{error}"
+    entry_missing_default:
+      en: "Plugin entry must export default definePlugin({...})"
+      zh-CN: "插件入口必须 export default definePlugin({...})"
+    missing_resolve_export:
+      en: "Plugin must export a resolve(ctx, input) function"
+      zh-CN: "插件必须导出 resolve(ctx, input) 函数"
+    http_client_failed:
+      en: "Failed to create HTTP client: %{error}"
+      zh-CN: "HTTP 客户端创建失败: %{error}"
+    unhandled_promise:
+      en: "Plugin returned an unprocessable Promise"
+      zh-CN: "插件返回了无法处理的 Promise"
+    resolve_no_result:
+      en: "Plugin resolve returned no result"
+      zh-CN: "插件 resolve 没有返回结果"
+    read_result_failed:
+      en: "Could not read plugin return value: %{error}"
+      zh-CN: "无法读取插件返回值: %{error}"
+    result_invalid_json:
+      en: "Plugin return value is not valid JSON: %{error}"
+      zh-CN: "插件返回值不是合法 JSON: %{error}"

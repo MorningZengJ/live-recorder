@@ -1,0 +1,140 @@
+{
+  "page": {
+    "eyebrow": "偏好设置",
+    "title": "设置",
+    "description": {
+      "general": "录制引擎、后台行为与常规选项。修改后点击右上角保存。",
+      "plugins": "安装、更新与管理解析插件。修改插件后自动热重载，无需重启。"
+    },
+    "unsavedChanges": "有尚未保存的设置更改"
+  },
+  "tabs": {
+    "general": "通用",
+    "plugins": "插件",
+    "unsaved": "有未保存修改"
+  },
+  "language": {
+    "title": "界面语言",
+    "description": "选择应用显示的语言，修改后立即生效。",
+    "label": "显示语言",
+    "current": "当前生效语言：{{language}}",
+    "options": {
+      "system": "跟随系统",
+      "en": "English",
+      "zhCN": "简体中文"
+    }
+  },
+  "recording": {
+    "title": "录制",
+    "description": "输出位置、文件命名与录制行为。",
+    "outputDir": {
+      "label": "输出目录",
+      "hint": "录制完成后合成文件保存到这里。正在进行的任务会沿用启动时的目录设置。"
+    },
+    "filenameTemplate": {
+      "label": "文件名模板",
+      "hint": "可用变量：{date} {time} {datetime} {title} {author} {quality} {plugin}"
+    },
+    "maxConcurrent": {
+      "label": "同时录制上限",
+      "option_other": "{{count}} 个任务"
+    },
+    "segmentSeconds": {
+      "label": "分片时长",
+      "option_other": "{{count}} 秒"
+    },
+    "autoReconnect": {
+      "title": "断线自动重连",
+      "description": "直播流中断时，使用当前插件快照重新解析地址，最多自动重连 3 次，并继续写入同一次录制。"
+    }
+  },
+  "proxy": {
+    "title": "网络代理",
+    "description": "插件解析、插件商店、ffmpeg 下载与录制拉流使用的 HTTP 代理。",
+    "label": "代理地址（可选）",
+    "hint": "填写 HTTP 代理 URL（例如 http://127.0.0.1:7897）。留空则直连或使用系统代理；只对保存后的新解析和新录制生效。"
+  },
+  "background": {
+    "title": "后台与通知",
+    "description": "关闭窗口后的行为与系统集成。",
+    "closeToTray": {
+      "title": "关闭窗口时最小化到托盘",
+      "description": "录制、预览和插件热重载都在后台继续。有活动任务时，从托盘退出会先停止并保存。"
+    },
+    "autostart": {
+      "title": "开机自动启动",
+      "description": "登录 Windows 后自动启动 Live Recorder（以最小化方式进入托盘）。"
+    },
+    "notifications": {
+      "title": "录制完成或中断时通知",
+      "description": "通过系统通知提示合成结果；点击通知可回到应用。"
+    },
+    "preventSleep": {
+      "title": "录制期间防止系统休眠",
+      "description": "有活动录制时阻止系统进入睡眠，避免直播源中断。"
+    }
+  },
+  "ffmpeg": {
+    "title": "录制引擎 · ffmpeg",
+    "description": "应用不内置 ffmpeg。可检测系统安装，或下载由应用管理的版本。",
+    "available": "ffmpeg 可用",
+    "missing": "未找到 ffmpeg",
+    "versionLine": "版本 <mono>{{version}}</mono>",
+    "managedVersion": " · 管理版本 {{version}}",
+    "missingHint": "请下载或指定 ffmpeg 路径后开始录制",
+    "redetect": "重新检测",
+    "checkUpdate": "检查更新",
+    "updateAvailable": "可安装 ffmpeg {{tag}}",
+    "latestInstalled": "ffmpeg {{tag}} 已安装",
+    "downloadInstall": "下载并安装",
+    "latestBadge": "最新",
+    "sourceNote": "来源：GyanD/codexffmpeg essentials build。下载后校验 SHA-256，按版本并存安装；运行中的录制继续使用旧版本。",
+    "download": {
+      "starting": "正在准备下载…",
+      "done": "安装完成",
+      "error": "下载失败",
+      "downloading": "正在下载 ffmpeg…",
+      "sizeNote": "下载包约 100+ MB，请保持网络连接。"
+    },
+    "customPath": {
+      "label": "自定义 ffmpeg 路径",
+      "hint": "可填写 ffmpeg 可执行文件或其所在目录（需同目录存在 ffprobe）。留空则恢复自动检测。"
+    },
+    "managedTitle": "应用下载的版本",
+    "inUse": "使用中",
+    "useVersion": "使用此版本",
+    "currentEngine": "当前引擎",
+    "source": {
+      "managed": "应用下载版本",
+      "custom": "自定义路径",
+      "system": "系统安装",
+      "notDetected": "未检测到"
+    }
+  },
+  "about": {
+    "title": "关于",
+    "description": "版本、数据目录与插件协议。",
+    "appVersion": "应用版本",
+    "dataDir": "数据目录",
+    "pluginApi": "插件 API",
+    "storeTopic": "商店 topic",
+    "ffmpeg": "ffmpeg",
+    "mediaServer": "本地媒体服务",
+    "notInstalled": "未安装",
+    "disclaimer": "Live Recorder 本身不包含任何站点解析逻辑，也不绕过 DRM 或付费限制。录制的可用性取决于第三方插件与直播源。ffmpeg 由 GyanD/codexffmpeg 提供，遵循其各自许可证。"
+  },
+  "toasts": {
+    "saved": "设置已保存",
+    "redetected": "已重新检测 ffmpeg",
+    "customFfmpegApplied": "已使用自定义 ffmpeg",
+    "customPathUnrecognized": "未识别该路径，已回退到其他检测结果",
+    "customPathCleared": "已清除自定义路径",
+    "updateAvailable": "发现 ffmpeg {{tag}}",
+    "upToDate": "已安装最新 ffmpeg",
+    "ffmpegInstalled": "ffmpeg 已安装并切换，新的录制会使用新版本",
+    "switchedVersion": "已切换到 ffmpeg {{version}}"
+  },
+  "errors": {
+    "saveFailed": "设置保存失败"
+  }
+}

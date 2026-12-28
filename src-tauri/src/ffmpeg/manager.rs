@@ -205,10 +205,10 @@ impl FfmpegManager {
             if let Some(path) = Self::resolve_custom_input(custom) {
                 tools = self.candidate_from_path(&path, "custom", None);
                 if tools.is_none() {
-                    message = Some("自定义路径无效或 ffprobe 缺失，已回退到其他检测结果".into());
+                    message = Some(t!("ffmpeg.custom_path_invalid").to_string());
                 }
             } else {
-                message = Some("自定义的 ffmpeg 路径不存在，已回退到其他检测结果".into());
+                message = Some(t!("ffmpeg.custom_path_missing").to_string());
             }
         }
         if tools.is_none() {
@@ -270,7 +270,7 @@ impl FfmpegManager {
             }
             None => {
                 if message.is_none() {
-                    message = Some("未检测到 ffmpeg，请下载或手动指定 ffmpeg 路径".into());
+                    message = Some(t!("ffmpeg.not_detected").to_string());
                 }
                 FfmpegStatus {
                     available: false,
@@ -345,7 +345,7 @@ impl FfmpegManager {
             }),
             _ => Err(AppError::new(
                 "FFMPEG_MISSING",
-                "未检测到可用的 ffmpeg，请到“设置 → 录制引擎”下载或指定路径",
+                t!("ffmpeg.missing").to_string(),
             )),
         }
     }
@@ -407,7 +407,9 @@ pub fn is_safe_version(version: &str) -> bool {
 /// Write a small placeholder note for a managed version directory, used before binaries exist.
 pub fn managed_dir(paths: &AppPaths, version: &str) -> AppResult<PathBuf> {
     if !is_safe_version(version) {
-        return Err(AppError::invalid_input("无效的 ffmpeg 版本号"));
+        return Err(AppError::invalid_input(
+            t!("ffmpeg.invalid_version").to_string(),
+        ));
     }
     Ok(paths.managed_ffmpeg_dir.join(version))
 }

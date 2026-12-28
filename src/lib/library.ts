@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import type { Recording } from "./types";
 
 export type GroupMode = "author" | "date";
@@ -10,9 +11,6 @@ export interface RecordingGroup {
   totalDurationMs: number;
   totalSizeBytes: number;
 }
-
-export const UNKNOWN_AUTHOR = "未知主播";
-export const UNKNOWN_DATE_LABEL = "未知日期";
 
 function parseTime(iso?: string | null): number | null {
   if (!iso) return null;
@@ -32,16 +30,20 @@ function localDateKey(d: Date): string {
 }
 
 function dateLabel(d: Date): string {
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return new Intl.DateTimeFormat(i18n.language, {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  }).format(d);
 }
 
-/** Returns "今天" / "昨天" for a date-group key, otherwise null. */
+/** Returns the localized "today" / "yesterday" hint for a date-group key, otherwise null. */
 export function dateGroupHint(key: string, now: Date = new Date()): string | null {
   if (!key.startsWith("date:")) return null;
   const keyDate = key.slice("date:".length);
-  if (keyDate === localDateKey(now)) return "今天";
+  if (keyDate === localDateKey(now)) return i18n.t("common:today");
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (keyDate === localDateKey(yesterday)) return "昨天";
+  if (keyDate === localDateKey(yesterday)) return i18n.t("common:yesterday");
   return null;
 }
 
@@ -73,11 +75,11 @@ export function groupRecordings(recordings: Recording[], mode: GroupMode): Recor
 
     if (mode === "author") {
       const author = (rec.author ?? "").trim();
-      label = author || UNKNOWN_AUTHOR;
+      label = author || i18n.t("common:unknown.author");
       key = `author:${label}`;
     } else if (ts === null) {
       key = "date:unknown";
-      label = UNKNOWN_DATE_LABEL;
+      label = i18n.t("common:unknown.date");
     } else {
       const d = new Date(ts);
       key = `date:${localDateKey(d)}`;
@@ -115,7 +117,7 @@ export function groupRecordings(recordings: Recording[], mode: GroupMode): Recor
 
   groups.sort((a, b) => {
     if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
-    return a.label.localeCompare(b.label, "zh-CN");
+    return a.label.localeCompare(b.label, i18n.language);
   });
 
   return groups;

@@ -1,0 +1,237 @@
+_version: 2
+
+recorder:
+  url_required:
+    en: "Please enter a stream URL"
+    zh-CN: "请输入直播网址"
+  concurrency_limit_with_max:
+    en: "The maximum number of concurrent recordings (%{max}) has been reached. Stop a task first or raise the limit in Settings."
+    zh-CN: "同时进行的录制已达上限（%{max} 个），请先停止一个任务或在设置中调整上限"
+  plugin_not_found:
+    en: "The plugin does not exist or has been uninstalled. Please resolve the URL again."
+    zh-CN: "插件不存在或已被卸载，请重新解析网址"
+  plugin_disabled:
+    en: "The plugin is not enabled yet"
+    zh-CN: "插件尚未启用"
+  spawn_thread_failed:
+    en: "Could not start the recording thread: %{error}"
+    zh-CN: "无法启动录制线程: %{error}"
+  task_ended:
+    en: "This task has already ended"
+    zh-CN: "该任务已经结束"
+  task_active_cannot_dismiss:
+    en: "The task is still running and cannot be dismissed"
+    zh-CN: "任务仍在进行中，无法清除"
+  recovery_crash_error:
+    en: "The app did not exit normally last time, so the recording was interrupted. Completed segments are still kept."
+    zh-CN: "应用上次未正常退出，录制已中断。已完成的分片仍然保留。"
+  recovery_interrupted_error:
+    en: "The recording was interrupted; unfinalized segments were kept"
+    zh-CN: "录制曾中断，已保留未合成的分片"
+  recovery_not_found:
+    en: "No recoverable recording task was found"
+    zh-CN: "找不到可恢复的录制任务"
+  task_active:
+    en: "This task is still in progress"
+    zh-CN: "该任务仍在进行中"
+  delete_unfinished_failed:
+    en: "Could not delete the unfinished recording files: %{error}"
+    zh-CN: "无法删除未完成的录制文件: %{error}"
+  concurrency_limit:
+    en: "The maximum number of concurrent recordings has been reached. Stop a task first."
+    zh-CN: "同时进行的录制已达上限，请先停止一个任务"
+  finalize_failed:
+    en: "Finalization failed: %{error}"
+    zh-CN: "合成失败：%{error}"
+  continue_plugin_not_found:
+    en: "The original plugin is not installed or has been uninstalled. Please reinstall it before continuing the recording."
+    zh-CN: "原插件未安装或已被卸载，请先重新安装该插件再继续录制"
+  continue_plugin_disabled:
+    en: "The original plugin is currently disabled, so the recording cannot continue"
+    zh-CN: "原插件当前未启用，无法继续录制"
+  resume_thread_failed:
+    en: "Could not start the resumed recording thread: %{error}"
+    zh-CN: "无法启动续录线程: %{error}"
+  quality_unavailable:
+    en: "The selected quality is no longer available. Please resolve the URL again."
+    zh-CN: "所选画质已不可用，请重新解析该网址"
+  no_qualities:
+    en: "The plugin did not return any available quality"
+    zh-CN: "插件没有返回可用画质"
+  mouflon_keystream_unavailable:
+    en: "The plugin did not provide a usable Mouflon decryption keystream, so this channel cannot be recorded"
+    zh-CN: "插件未提供可用的 Mouflon 解密密钥流，无法录制该频道"
+  resolve_failed:
+    en: "Could not resolve the stream URL again: %{error}"
+    zh-CN: "重新解析直播地址失败：%{error}"
+  reconnecting_resolve_failed:
+    en: "Re-resolving failed; reconnecting in %{seconds} s (attempt %{attempt}/%{max})…"
+    zh-CN: "重新解析失败，%{seconds} 秒后进行第 %{attempt}/%{max} 次重连…"
+  create_run_dir_failed:
+    en: "Could not create the recording directory: %{error}"
+    zh-CN: "无法创建录制目录：%{error}"
+  prepare_input_failed:
+    en: "Could not prepare the live input: %{error}"
+    zh-CN: "无法准备直播输入：%{error}"
+  reconnecting_input_failed:
+    en: "Preparing the live input failed; reconnecting in %{seconds} s (attempt %{attempt}/%{max})…"
+    zh-CN: "准备直播输入失败，%{seconds} 秒后进行第 %{attempt}/%{max} 次重连…"
+  ffmpeg_spawn_failed:
+    en: "Could not start ffmpeg: %{error}"
+    zh-CN: "无法启动 ffmpeg：%{error}"
+  reconnecting_ffmpeg_spawn_failed:
+    en: "Could not start ffmpeg; retrying (attempt %{attempt}/%{max})…"
+    zh-CN: "启动 ffmpeg 失败，正在进行第 %{attempt}/%{max} 次重试…"
+  watchdog_stalled_detail:
+    en: "No new media data for more than 30 seconds"
+    zh-CN: "超过 30 秒没有新的媒体数据"
+  reconnecting_connection_lost:
+    en: "Connection lost; reconnecting in %{seconds} s (attempt %{attempt}/%{max})…"
+    zh-CN: "连接中断，%{seconds} 秒后进行第 %{attempt}/%{max} 次重连…"
+  stream_stalled:
+    en: "The live stream returned no new media data for more than 30 seconds and was interrupted"
+    zh-CN: "直播流超过 30 秒没有返回新的媒体数据，已中断"
+  ffmpeg_exited_unexpectedly:
+    en: "ffmpeg exited unexpectedly"
+    zh-CN: "ffmpeg 异常退出"
+  stream_interrupted_with_code:
+    en: "The live stream was interrupted (ffmpeg exit code %{code}): %{line}"
+    zh-CN: "直播流中断（ffmpeg 退出码 %{code}）：%{line}"
+  stream_interrupted:
+    en: "The live stream was interrupted: %{line}"
+    zh-CN: "直播流中断：%{line}"
+
+finalize:
+  no_segments:
+    en: "No completed segments were found, so the video cannot be finalized"
+    zh-CN: "没有找到任何已完成的分片，无法合成视频"
+  mode_copy:
+    en: "Copy directly"
+    zh-CN: "直接复制"
+  mode_repair_audio:
+    en: "Repair audio"
+    zh-CN: "修复音频"
+  mode_video_only:
+    en: "Video only"
+    zh-CN: "仅视频"
+  spawn_failed:
+    en: "Could not start ffmpeg finalization: %{error}"
+    zh-CN: "无法启动 ffmpeg 合成: %{error}"
+  remux_failed_exit_code:
+    en: "ffmpeg finalization failed (exit code %{code})"
+    zh-CN: "ffmpeg 合成失败（退出码 %{code}）"
+  remux_timeout:
+    en: "ffmpeg finalization timed out"
+    zh-CN: "ffmpeg 合成超时"
+  wait_failed:
+    en: "Failed while waiting for ffmpeg finalization: %{error}"
+    zh-CN: "等待 ffmpeg 合成失败: %{error}"
+  create_output_dir_failed:
+    en: "Could not create the output directory: %{error}"
+    zh-CN: "无法创建输出目录: %{error}"
+  probe_failed:
+    en: "%{ext} [%{mode}]: The finalized file failed ffprobe validation: %{error}"
+    zh-CN: "%{ext} [%{mode}]: 合成文件无法通过 ffprobe 校验: %{error}"
+  empty_output:
+    en: "%{ext} [%{mode}]: The finalized file is empty or has no audio/video streams"
+    zh-CN: "%{ext} [%{mode}]: 合成文件为空或缺少音视频流"
+  write_output_failed:
+    en: "Could not write the output file: %{error}"
+    zh-CN: "无法写入输出文件: %{error}"
+  attempt_failed:
+    en: "%{ext} [%{mode}]: %{error}"
+    zh-CN: "%{ext} [%{mode}]: %{error}"
+  failed:
+    en: "Could not combine the recorded segments into a video file"
+    zh-CN: "无法将已录分片合成为视频文件"
+
+hls:
+  playlist_url_invalid:
+    en: "The upstream playlist URL is invalid"
+    zh-CN: "上游播放列表地址无效"
+  advert_stream:
+    en: "The upstream returned an ad placeholder stream instead of the streamer's real live stream"
+    zh-CN: "上游返回了广告占位流，未获取到主播真实直播流"
+  missing_pkey:
+    en: "The Mouflon playlist is missing a pkey; the plugin did not declare a usable decryption key"
+    zh-CN: "Mouflon 清单缺少 pkey，插件未声明可用的解密密钥"
+  no_decryptable_segments:
+    en: "The upstream playlist contains no decryptable segments"
+    zh-CN: "上游播放列表不包含可解密的分片"
+  empty_uri:
+    en: "The playlist contains an empty URI"
+    zh-CN: "播放列表包含空 URI"
+  uri_resolve_failed:
+    en: "Could not resolve the playlist URI"
+    zh-CN: "播放列表 URI 无法解析"
+  uri_scheme_not_allowed:
+    en: "Playlist URIs may only use http/https"
+    zh-CN: "播放列表 URI 只允许 http/https"
+  decrypted_url_invalid:
+    en: "The decrypted segment URL is invalid"
+    zh-CN: "解密后的分片 URL 无效"
+  decrypted_url_not_http:
+    en: "The decrypted segment URL is not http/https"
+    zh-CN: "解密后的分片 URL 非 http/https"
+  worker_requires_segment_decrypt:
+    en: "MouflonInputWorker can only be used for qualities that declare segmentDecrypt"
+    zh-CN: "MouflonInputWorker 只能用于声明了 segmentDecrypt 的画质"
+  keystream_invalid:
+    en: "The plugin provided an invalid Mouflon keystream (pkey %{pkey}): %{error}"
+    zh-CN: "插件提供的 Mouflon 密钥流无效（pkey %{pkey}）：%{error}"
+  keystream_missing:
+    en: "The plugin did not provide a Mouflon decryption keystream (pkey %{pkey}); check the plugin configuration"
+    zh-CN: "插件未提供 Mouflon 解密密钥流（pkey %{pkey}），请检查插件配置"
+  rewrite_thread_spawn_failed:
+    en: "Could not start the HLS rewrite thread: %{error}"
+    zh-CN: "无法启动 HLS 重写线程: %{error}"
+  client_build_failed:
+    en: "Could not create the HLS rewrite client: %{error}"
+    zh-CN: "无法创建 HLS 改写信道: %{error}"
+  playlist_fetch_failed:
+    en: "Could not fetch the Mouflon media playlist: %{error}"
+    zh-CN: "无法获取 Mouflon 媒体播放列表: %{error}"
+  playlist_http_status:
+    en: "The Mouflon media playlist returned HTTP %{status}"
+    zh-CN: "Mouflon 媒体播放列表返回 HTTP %{status}"
+  playlist_read_failed:
+    en: "Failed to read the playlist: %{error}"
+    zh-CN: "读取播放列表失败: %{error}"
+  playlist_too_large:
+    en: "The Mouflon playlist is too large"
+    zh-CN: "Mouflon 播放列表过大"
+  playlist_not_utf8:
+    en: "The Mouflon playlist is not valid UTF-8"
+    zh-CN: "Mouflon 播放列表不是 UTF-8"
+
+mouflon:
+  keystream_empty:
+    en: "The Mouflon keystream is empty"
+    zh-CN: "Mouflon 密钥流为空"
+  encrypted_url_unrecognized:
+    en: "Could not recognize the encrypted Mouflon segment URL"
+    zh-CN: "无法识别 Mouflon 加密分片 URL"
+  token_decode_failed:
+    en: "Failed to decode the Mouflon segment URL token"
+    zh-CN: "Mouflon 分片 URL 令牌解码失败"
+  decrypted_not_text:
+    en: "The decrypted Mouflon segment URL is not valid text"
+    zh-CN: "Mouflon 分片 URL 解密结果不是有效文本"
+  decrypted_invalid:
+    en: "The decrypted Mouflon segment URL is invalid (key mismatch)"
+    zh-CN: "Mouflon 分片 URL 解密结果无效（密钥不匹配）"
+  invalid_params:
+    en: "The Mouflon parameters are invalid"
+    zh-CN: "Mouflon 参数格式无效"
+  unsupported_decrypt_scheme:
+    en: "Unsupported segment decryption scheme `%{scheme}`"
+    zh-CN: "不支持的分片解密方案 `%{scheme}`"
+  keystream_hex_odd_length:
+    en: "The keystream hex length must be even"
+    zh-CN: "keystream 十六进制长度必须为偶数"
+  keystream_hex_invalid:
+    en: "The keystream is not valid hexadecimal"
+    zh-CN: "keystream 不是合法十六进制"
+  keystream_too_short:
+    en: "The keystream must be at least %{min} bytes (currently %{actual} bytes)"
+    zh-CN: "keystream 至少需要 %{min} 字节（当前 %{actual} 字节）"

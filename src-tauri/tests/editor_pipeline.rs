@@ -517,7 +517,10 @@ fn trim_audio_extract_replace_and_fast_copy() {
         .expect("enqueue invalid replace");
     let done = wait_job(&env.manager, &err.id, Duration::from_secs(30));
     assert_eq!(done.status, JobStatus::Failed);
-    assert!(done.error.unwrap_or_default().contains("替换原录制"));
+    assert!(done
+        .error
+        .unwrap_or_default()
+        .contains("Replacing the original recording is not supported"));
 }
 
 #[test]

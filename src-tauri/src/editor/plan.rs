@@ -60,11 +60,13 @@ pub fn validate_structure(project: &EditProject) -> AppResult<()> {
         || project.height % 2 != 0
     {
         return Err(AppError::invalid_input(
-            "项目画布尺寸无效（宽高需为 16–7680 之间的偶数）",
+            t!("editor.plan.canvas_invalid").to_string(),
         ));
     }
     if project.fps == 0 || project.fps > MAX_FPS {
-        return Err(AppError::invalid_input("项目帧率无效（需在 1–120 之间）"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.fps_invalid").to_string(),
+        ));
     }
 
     let mut video_tracks = 0usize;
@@ -75,49 +77,69 @@ pub fn validate_structure(project: &EditProject) -> AppResult<()> {
 
     for (ti, track) in project.tracks.iter().enumerate() {
         if track.id.trim().is_empty() {
-            return Err(AppError::invalid_input(format!(
-                "第 {} 条轨道缺少 ID",
-                ti + 1
-            )));
+            return Err(AppError::invalid_input(
+                t!("editor.plan.track_missing_id", index = ti + 1).to_string(),
+            ));
         }
         if !track_ids.insert(track.id.as_str()) {
-            return Err(AppError::invalid_input("轨道 ID 重复"));
+            return Err(AppError::invalid_input(
+                t!("editor.plan.track_id_duplicate").to_string(),
+            ));
         }
         match track.kind {
             TrackKind::Video => video_tracks += 1,
             TrackKind::Audio => audio_tracks += 1,
         }
         if !track.volume.is_finite() || !(0.0..=2.0).contains(&track.volume) {
-            return Err(AppError::invalid_input(format!(
-                "轨道「{}」的音量必须在 0–200% 之间",
-                track.id
-            )));
+            return Err(AppError::invalid_input(
+                t!(
+                    "editor.plan.track_volume_invalid",
+                    track = track.id.as_str()
+                )
+                .to_string(),
+            ));
         }
         clip_count += track.clips.len();
         for clip in &track.clips {
             if clip.id.trim().is_empty() {
-                return Err(AppError::invalid_input("片段缺少 ID"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_missing_id").to_string(),
+                ));
             }
             if !clip_ids.insert(clip.id.as_str()) {
-                return Err(AppError::invalid_input("片段 ID 重复"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_id_duplicate").to_string(),
+                ));
             }
             if clip.source_id.trim().is_empty() {
-                return Err(AppError::invalid_input("片段缺少素材来源"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_missing_source").to_string(),
+                ));
             }
             if clip.timeline_start_ms < 0 {
-                return Err(AppError::invalid_input("片段的时间线起点不能为负数"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_timeline_negative").to_string(),
+                ));
             }
             if clip.source_start_ms < 0 || clip.source_end_ms <= clip.source_start_ms {
-                return Err(AppError::invalid_input("片段的素材起止时间无效"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_source_range_invalid").to_string(),
+                ));
             }
             if clip_duration_ms(clip) < MIN_CLIP_MS {
-                return Err(AppError::invalid_input("片段太短（至少 100 毫秒）"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_too_short").to_string(),
+                ));
             }
             if !clip.volume.is_finite() || !(0.0..=2.0).contains(&clip.volume) {
-                return Err(AppError::invalid_input("片段音量必须在 0–200% 之间"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_volume_invalid").to_string(),
+                ));
             }
             if !clip.opacity.is_finite() || !(0.0..=1.0).contains(&clip.opacity) {
-                return Err(AppError::invalid_input("片段不透明度必须在 0–100% 之间"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_opacity_invalid").to_string(),
+                ));
             }
         }
 
@@ -126,26 +148,32 @@ pub fn validate_structure(project: &EditProject) -> AppResult<()> {
         for pair in sorted.windows(2) {
             let prev_end = pair[0].timeline_start_ms + clip_duration_ms(pair[0]);
             if pair[1].timeline_start_ms < prev_end {
-                return Err(AppError::invalid_input(format!(
-                    "轨道 {} 上的片段发生重叠，请调整片段位置",
-                    ti + 1
-                )));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.clip_overlap", track = ti + 1).to_string(),
+                ));
             }
         }
     }
 
     if video_tracks > MAX_VIDEO_TRACKS || audio_tracks > MAX_AUDIO_TRACKS {
-        return Err(AppError::invalid_input(format!(
-            "轨道数量超出限制（最多 {MAX_VIDEO_TRACKS} 条视频轨、{MAX_AUDIO_TRACKS} 条音频轨）"
-        )));
+        return Err(AppError::invalid_input(
+            t!(
+                "editor.plan.too_many_tracks",
+                max_video = MAX_VIDEO_TRACKS,
+                max_audio = MAX_AUDIO_TRACKS
+            )
+            .to_string(),
+        ));
     }
     if clip_count > MAX_CLIPS {
-        return Err(AppError::invalid_input(format!(
-            "片段数量超出限制（最多 {MAX_CLIPS} 个片段）"
-        )));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.too_many_clips", max = MAX_CLIPS).to_string(),
+        ));
     }
     if project_duration_ms(project) > MAX_PROJECT_DURATION_MS {
-        return Err(AppError::invalid_input("项目时长超出限制（最多 24 小时）"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.project_too_long").to_string(),
+        ));
     }
     Ok(())
 }
@@ -164,60 +192,85 @@ pub fn normalize_project(
             let source = sources.get(&clip.source_id).ok_or_else(|| {
                 AppError::new(
                     "SOURCE_MISSING",
-                    format!("片段引用的素材不存在或已从资料库删除：{}", clip.source_id),
+                    t!(
+                        "editor.plan.clip_source_missing",
+                        source = clip.source_id.as_str()
+                    )
+                    .to_string(),
                 )
             })?;
             let actual = source.duration_ms();
             if actual <= 0 {
                 return Err(AppError::new(
                     "SOURCE_UNREADABLE",
-                    format!("无法读取素材「{}」的时长", source.recording.title),
+                    t!(
+                        "editor.plan.source_duration_unreadable",
+                        title = source.recording.title.as_str()
+                    )
+                    .to_string(),
                 ));
             }
             if clip.source_start_ms >= actual {
-                return Err(AppError::invalid_input(format!(
-                    "片段「{}」的素材起点超出素材时长",
-                    source.recording.title
-                )));
+                return Err(AppError::invalid_input(
+                    t!(
+                        "editor.plan.clip_source_start_exceeds",
+                        title = source.recording.title.as_str()
+                    )
+                    .to_string(),
+                ));
             }
             if clip.source_end_ms > actual {
                 if clip.source_end_ms - actual <= MAX_SOURCE_OVERRUN_MS {
                     clip.source_end_ms = actual;
                 } else {
-                    return Err(AppError::invalid_input(format!(
-                        "片段「{}」的素材终点超出素材时长",
-                        source.recording.title
-                    )));
+                    return Err(AppError::invalid_input(
+                        t!(
+                            "editor.plan.clip_source_end_exceeds",
+                            title = source.recording.title.as_str()
+                        )
+                        .to_string(),
+                    ));
                 }
             }
             if clip_duration_ms(clip) < MIN_CLIP_MS {
-                return Err(AppError::invalid_input(format!(
-                    "片段「{}」可用时长太短（至少 100 毫秒）",
-                    source.recording.title
-                )));
+                return Err(AppError::invalid_input(
+                    t!(
+                        "editor.plan.clip_available_too_short",
+                        title = source.recording.title.as_str()
+                    )
+                    .to_string(),
+                ));
             }
             match track.kind {
                 TrackKind::Video => {
                     if !source.probe.has_video {
-                        return Err(AppError::invalid_input(format!(
-                            "纯音频素材「{}」不能放到视频轨道",
-                            source.recording.title
-                        )));
+                        return Err(AppError::invalid_input(
+                            t!(
+                                "editor.plan.audio_only_on_video_track",
+                                title = source.recording.title.as_str()
+                            )
+                            .to_string(),
+                        ));
                     }
                 }
                 TrackKind::Audio => {
                     if !source.probe.has_audio {
-                        return Err(AppError::invalid_input(format!(
-                            "素材「{}」没有音频，不能放到音频轨道",
-                            source.recording.title
-                        )));
+                        return Err(AppError::invalid_input(
+                            t!(
+                                "editor.plan.no_audio_on_audio_track",
+                                title = source.recording.title.as_str()
+                            )
+                            .to_string(),
+                        ));
                     }
                 }
             }
         }
     }
     if project_duration_ms(&out) > MAX_PROJECT_DURATION_MS {
-        return Err(AppError::invalid_input("项目时长超出限制（最多 24 小时）"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.project_too_long").to_string(),
+        ));
     }
     Ok(out)
 }
@@ -283,7 +336,9 @@ fn validate_output_ext(output_kind: OutputKind, ext: &str) -> AppResult<()> {
     if ok {
         Ok(())
     } else {
-        Err(AppError::invalid_input(format!("不支持的输出容器：{ext}")))
+        Err(AppError::invalid_input(
+            t!("editor.plan.unsupported_container", ext = ext).to_string(),
+        ))
     }
 }
 
@@ -321,7 +376,9 @@ pub fn build_export_plan_normalized(
     validate_output_ext(output_kind, container_ext)?;
     let total = project_duration_ms(project);
     if total <= 0 {
-        return Err(AppError::invalid_input("项目为空，无法导出"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.project_empty_export").to_string(),
+        ));
     }
     let total_s = fmt_secs(total);
 
@@ -348,7 +405,10 @@ pub fn build_export_plan_normalized(
             for track in project.tracks.iter().filter(|t| t.kind == TrackKind::Video) {
                 for clip in &track.clips {
                     let Some(source) = sources.get(&clip.source_id) else {
-                        return Err(AppError::new("SOURCE_MISSING", "片段引用的素材不存在"));
+                        return Err(AppError::new(
+                            "SOURCE_MISSING",
+                            t!("editor.plan.clip_source_missing_short").to_string(),
+                        ));
                     };
                     let idx = inputs.len();
                     inputs.push(PlannedInput {
@@ -380,7 +440,10 @@ pub fn build_export_plan_normalized(
                 }
                 for clip in &track.clips {
                     let Some(source) = sources.get(&clip.source_id) else {
-                        return Err(AppError::new("SOURCE_MISSING", "片段引用的素材不存在"));
+                        return Err(AppError::new(
+                            "SOURCE_MISSING",
+                            t!("editor.plan.clip_source_missing_short").to_string(),
+                        ));
                     };
                     let gain = clip.volume * track.volume;
                     if clip.muted || gain <= 0.0001 || !source.probe.has_audio {
@@ -400,7 +463,9 @@ pub fn build_export_plan_normalized(
                 }
             }
             if video_layers.is_empty() {
-                return Err(AppError::invalid_input("没有可导出的视频片段"));
+                return Err(AppError::invalid_input(
+                    t!("editor.plan.no_video_clips").to_string(),
+                ));
             }
         }
         OutputKind::Audio => {
@@ -415,7 +480,10 @@ pub fn build_export_plan_normalized(
                 }
                 for clip in &track.clips {
                     let Some(source) = sources.get(&clip.source_id) else {
-                        return Err(AppError::new("SOURCE_MISSING", "片段引用的素材不存在"));
+                        return Err(AppError::new(
+                            "SOURCE_MISSING",
+                            t!("editor.plan.clip_source_missing_short").to_string(),
+                        ));
                     };
                     if clip.muted || !source.probe.has_audio {
                         continue;
@@ -439,7 +507,7 @@ pub fn build_export_plan_normalized(
             }
             if audio_layers.is_empty() {
                 return Err(AppError::invalid_input(
-                    "没有可导出的音频（音频可能已全部静音，或素材没有音轨）",
+                    t!("editor.plan.no_audio_clips").to_string(),
                 ));
             }
         }
@@ -592,33 +660,48 @@ pub fn build_fast_trim_plan(
     out_ext: &str,
 ) -> AppResult<FfmpegPlan> {
     if !source.probe.has_video {
-        return Err(AppError::invalid_input("纯音频素材不能使用快速视频裁剪"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.fast_trim_audio_only").to_string(),
+        ));
     }
     if !matches!(out_ext, "mp4" | "mkv") {
-        return Err(AppError::invalid_input("快速裁剪仅支持 MP4 / MKV 输出"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.fast_trim_unsupported_container").to_string(),
+        ));
     }
     if start_ms < 0 || end_ms <= start_ms {
-        return Err(AppError::invalid_input("裁剪起止时间无效"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_range_invalid").to_string(),
+        ));
     }
     let actual = source.duration_ms();
     if actual <= 0 {
-        return Err(AppError::new("SOURCE_UNREADABLE", "无法读取素材时长"));
+        return Err(AppError::new(
+            "SOURCE_UNREADABLE",
+            t!("editor.plan.source_duration_unreadable_short").to_string(),
+        ));
     }
     if start_ms >= actual {
-        return Err(AppError::invalid_input("裁剪起点超出素材时长"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_start_exceeds").to_string(),
+        ));
     }
     let end_ms = if end_ms > actual {
         if end_ms - actual <= MAX_SOURCE_OVERRUN_MS {
             actual
         } else {
-            return Err(AppError::invalid_input("裁剪终点超出素材时长"));
+            return Err(AppError::invalid_input(
+                t!("editor.plan.trim_end_exceeds").to_string(),
+            ));
         }
     } else {
         end_ms
     };
     let duration = end_ms - start_ms;
     if duration < MIN_CLIP_MS {
-        return Err(AppError::invalid_input("裁剪片段太短（至少 100 毫秒）"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_too_short").to_string(),
+        ));
     }
     let dur_s = fmt_secs(duration);
     let mut output_args: Vec<OsString> = Vec::new();
@@ -657,19 +740,29 @@ pub fn build_fast_trim_plan(
 
 pub fn validate_trim_structure(req: &TrimRequest) -> AppResult<()> {
     if req.source_id.trim().is_empty() {
-        return Err(AppError::invalid_input("缺少素材来源"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.missing_source").to_string(),
+        ));
     }
     if req.start_ms < 0 || req.end_ms <= req.start_ms {
-        return Err(AppError::invalid_input("裁剪起止时间无效"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_range_invalid").to_string(),
+        ));
     }
     if req.end_ms - req.start_ms < MIN_CLIP_MS {
-        return Err(AppError::invalid_input("裁剪片段太短（至少 100 毫秒）"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_too_short").to_string(),
+        ));
     }
     if req.end_ms - req.start_ms > MAX_PROJECT_DURATION_MS {
-        return Err(AppError::invalid_input("裁剪片段超出最大时长限制"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.trim_too_long").to_string(),
+        ));
     }
     if req.mode == TrimMode::Fast && req.output_kind == OutputKind::Audio {
-        return Err(AppError::invalid_input("快速无损仅支持视频裁剪"));
+        return Err(AppError::invalid_input(
+            t!("editor.plan.fast_trim_video_only").to_string(),
+        ));
     }
     Ok(())
 }
@@ -889,7 +982,7 @@ mod tests {
         t.muted = true;
         let p = project(vec![t]);
         let err = build_export_plan(&p, &sources(), OutputKind::Audio, "m4a").unwrap_err();
-        assert!(err.message.contains("没有可导出的音频"));
+        assert!(err.message.contains("no exportable audio"));
     }
 
     #[test]
@@ -903,7 +996,7 @@ mod tests {
         assert!(normalize_project(&overlap, &map)
             .unwrap_err()
             .message
-            .contains("重叠"));
+            .contains("overlap"));
 
         let out_of_range = project(vec![track(
             "v1",
@@ -913,7 +1006,7 @@ mod tests {
         assert!(normalize_project(&out_of_range, &map)
             .unwrap_err()
             .message
-            .contains("超出素材时长"));
+            .contains("exceeds the media duration"));
 
         // Within 1s tolerance the end is clamped to the probed duration.
         let near = project(vec![track(
@@ -932,7 +1025,7 @@ mod tests {
         assert!(normalize_project(&audio_on_video, &map)
             .unwrap_err()
             .message
-            .contains("纯音频"));
+            .contains("Audio-only"));
 
         let no_audio_on_audio = project(vec![track(
             "a1",
@@ -942,7 +1035,7 @@ mod tests {
         assert!(normalize_project(&no_audio_on_audio, &map)
             .unwrap_err()
             .message
-            .contains("没有音频"));
+            .contains("has no audio"));
 
         let empty = project(vec![]);
         assert!(build_export_plan(&empty, &map, OutputKind::Video, "mp4").is_err());

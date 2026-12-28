@@ -1,0 +1,106 @@
+{
+  "header": {
+    "title": "Record live",
+    "description": "Paste any live stream URL and let an installed plugin resolve the stream address. Recording runs in the Rust backend and keeps going even if you close the window.",
+    "stopAll": "Stop all"
+  },
+  "ffmpeg": {
+    "missing": "No usable ffmpeg was detected, so recording can't start yet. Plugin resolution and the library still work.",
+    "download": "Download in Settings"
+  },
+  "url": {
+    "empty": "Paste a live stream URL first",
+    "paste": "Paste",
+    "clipboardEmpty": "There's no text on the clipboard",
+    "clipboardError": "Couldn't read the clipboard. Paste the URL manually",
+    "resolving": "Resolving…",
+    "resolve": "Resolve URL",
+    "pluginNote": "Resolved by installed plugins in priority order. The app itself contains no site-specific rules.",
+    "managePlugins": "Manage plugins"
+  },
+  "resolveError": {
+    "title": "Couldn't resolve the URL",
+    "pluginSettings": "Plugin settings"
+  },
+  "follow": {
+    "follow": "Follow",
+    "followed": "Following",
+    "followAnyway": "Follow anyway",
+    "created": "Now following “{{title}}”",
+    "updated": "Updated “{{title}}”"
+  },
+  "toasts": {
+    "startWatch": "Recording started. Opening the live preview",
+    "startBackground": "Recording started. It keeps running in the background",
+    "stopping": "Stopping the recording and finalizing the video…",
+    "stoppingAll": "Stopping all recordings and finalizing them one by one…",
+    "discarded": "Deleted the unfinished recording segments",
+    "finalized": "Saved the recorded part to the library",
+    "resumed": "Recording resumed"
+  },
+  "resolved": {
+    "badge": "Resolved",
+    "resolvedAt": "Resolved {{time}}",
+    "quality": "Quality",
+    "start": "Start recording",
+    "hlsNote": "Segments are written as HLS without re-encoding; on stop, we finalize losslessly where possible. If the audio track is incompatible, only the audio is re-encoded, or the video stream is kept as-is."
+  },
+  "recoveries": {
+    "title": "Recordings to recover",
+    "note": "Segments stay on disk and are never deleted automatically",
+    "statusInterrupted": "Recording interrupted",
+    "statusUnfinished": "Unfinished",
+    "runs_one": "{{count}} run",
+    "runs_other": "{{count}} runs"
+  },
+  "sections": {
+    "active": "In progress",
+    "recentTasks": "Recent tasks",
+    "sessionTasks": "Tasks this session",
+    "recentRecordings": "Recent recordings",
+    "viewAll": "View all {{count}}"
+  },
+  "empty": {
+    "title": "No live recordings yet",
+    "description": "Resolve a live URL above to get started. Plugins can be installed, updated, or hot-reloaded at any time without interrupting active recordings.",
+    "installPlugin": "Install a resolver plugin"
+  },
+  "discard": {
+    "title": "Discard the unfinished recording?",
+    "message": "This permanently deletes {{segments}} from “{{title}}”. This can't be undone. If you only want to keep what was recorded, choose “Save recorded part”.",
+    "confirm": "Discard segments"
+  },
+  "actions": {
+    "watch": "Watch",
+    "watchAndRecord": "Watch & record",
+    "watchRecording": "Watch recording",
+    "stopAndSave": "Stop & save",
+    "resumeRecording": "Resume recording",
+    "saveRecordedPart": "Save recorded part",
+    "discard": "Discard",
+    "openLibrary": "Open library",
+    "showInFolder": "Show in folder",
+    "library": "Library",
+    "file": "File",
+    "removeFromList": "Remove from list"
+  },
+  "session": {
+    "metricFinalizing": "Finalizing",
+    "metricRecorded": "Recorded",
+    "metricDuration": "Duration",
+    "fileSize": "File size",
+    "encodingSpeed": "Encoding speed",
+    "runs": "Runs",
+    "runsValue_one": "{{count}} run",
+    "runsValue_other": "{{count}} runs",
+    "starting": "Starting",
+    "pulling": "Pulling the live stream, waiting for the first segment…",
+    "reconnecting": "Connection lost. Re-resolving the stream and reconnecting…",
+    "preview": "Segments are being written continuously. Open the preview to watch anytime.",
+    "recording": "Recording in progress",
+    "finalizingNote": "Finalizing the video losslessly. Please wait; segments are still kept locally.",
+    "autoLibrary": "Added to the library automatically when finished",
+    "recoverable": "Recoverable segments are kept locally",
+    "dismissTitle": "Remove from this session's tasks"
+  }
+}

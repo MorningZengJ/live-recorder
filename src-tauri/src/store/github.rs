@@ -246,7 +246,7 @@ fn build_client() -> AppResult<Client> {
             .timeout(Duration::from_secs(30)),
     )
     .build()
-    .map_err(|e| AppError::internal(format!("初始化 GitHub 客户端失败: {e}")))
+    .map_err(|e| AppError::internal(t!("store.client_init_failed", error = e).to_string()))
 }
 
 /// Client for the first asset API request. Redirects are followed manually so the
@@ -261,7 +261,7 @@ fn build_no_redirect_client() -> AppResult<Client> {
             .redirect(Policy::none()),
     )
     .build()
-    .map_err(|e| AppError::internal(format!("初始化 GitHub 下载客户端失败: {e}")))
+    .map_err(|e| AppError::internal(t!("store.download_client_init_failed", error = e).to_string()))
 }
 
 impl StoreService {
@@ -350,9 +350,12 @@ impl StoreService {
         if let Some(token) = self.token.read().as_ref() {
             req = req.header("Authorization", format!("Bearer {token}"));
         }
-        let resp = req
-            .send()
-            .map_err(|e| AppError::new("GITHUB_NETWORK", format!("无法连接 GitHub：{e}")))?;
+        let resp = req.send().map_err(|e| {
+            AppError::new(
+                "GITHUB_NETWORK",
+                t!("store.network_failed", error = e).to_string(),
+            )
+        })?;
         let status = resp.status();
         if status.is_success() {
             return Ok(resp);
@@ -375,7 +378,7 @@ impl StoreService {
                     .and_then(|m| m.as_str())
                     .map(|s| s.to_string())
             })
-            .unwrap_or_else(|| format!("GitHub 返回 {status}"));
+            .unwrap_or_else(|| t!("store.status_fallback", status = status).to_string());
         let msg_lower = msg.to_ascii_lowercase();
         let rate_limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN
@@ -388,41 +391,34 @@ impl StoreService {
                         .unwrap_or_default()
                 })
                 .unwrap_or_default();
-            let hint = if reset_hint.is_empty() {
-                String::new()
+            let message = if reset_hint.is_empty() {
+                t!("store.rate_limited", msg = msg)
             } else {
-                format!("，预计 {reset_hint} 重置")
+                t!("store.rate_limited_reset", time = reset_hint, msg = msg)
             };
-            return Err(AppError::new(
-                "GITHUB_RATE_LIMIT",
-                format!(
-                    "GitHub API 触发限流{hint}。可在设置中填写 GitHub Token 提高限额。（{msg}）"
-                ),
-            ));
+            return Err(AppError::new("GITHUB_RATE_LIMIT", message.to_string()));
         }
         if status == StatusCode::UNAUTHORIZED {
             return Err(AppError::new(
                 "GITHUB_AUTH",
-                format!("GitHub Token 无效或已过期，请重新配置 Token。（{msg}）"),
+                t!("store.token_invalid", msg = msg).to_string(),
             ));
         }
         if status == StatusCode::FORBIDDEN {
             return Err(AppError::new(
                 "GITHUB_FORBIDDEN",
-                format!(
-                    "GitHub 拒绝访问：Token 可能没有读取该仓库的权限。访问私有仓库需要 Contents: Read 权限（classic PAT 需 repo scope，fine-grained PAT 需授权该仓库并授予 Contents: Read）。（{msg}）"
-                ),
+                t!("store.forbidden", msg = msg).to_string(),
             ));
         }
         if status == StatusCode::NOT_FOUND {
             return Err(AppError::new(
                 "GITHUB_NOT_FOUND",
-                "GitHub 上找不到该仓库、Release，或当前 Token 无权访问。如果是私有仓库，请在“插件商店”中配置对该仓库有读取权限的 GitHub Token。",
+                t!("store.not_found").to_string(),
             ));
         }
         Err(AppError::new(
             "GITHUB_API",
-            format!("GitHub 请求失败（{status}）：{msg}"),
+            t!("store.api_request_failed", status = status, msg = msg).to_string(),
         ))
     }
 
@@ -437,8 +433,12 @@ impl StoreService {
             urlencode(&terms.join(" ")),
         );
         let resp = self.api_get(&url)?;
-        resp.json()
-            .map_err(|e| AppError::new("GITHUB_API", format!("解析 GitHub 搜索结果失败: {e}")))
+        resp.json().map_err(|e| {
+            AppError::new(
+                "GITHUB_API",
+                t!("store.search_parse_failed", error = e).to_string(),
+            )
+        })
     }
 
     fn graphql_download_counts(
@@ -613,9 +613,12 @@ impl StoreService {
     pub fn repo_listing(&self, repo: &str) -> AppResult<StoreListing> {
         let repo = normalize_repo(repo)?;
         let resp = self.api_get(&format!("/repos/{repo}"))?;
-        let parsed: ApiRepo = resp
-            .json()
-            .map_err(|e| AppError::new("GITHUB_API", format!("解析仓库信息失败: {e}")))?;
+        let parsed: ApiRepo = resp.json().map_err(|e| {
+            AppError::new(
+                "GITHUB_API",
+                t!("store.repo_parse_failed", error = e).to_string(),
+            )
+        })?;
         Ok(parsed.into_listing())
     }
 
@@ -630,18 +633,19 @@ impl StoreService {
                 if self.repo_listing(&repo).is_ok() {
                     return Err(AppError::new(
                         "STORE_NO_RELEASE",
-                        format!(
-                            "仓库 {repo} 可访问，但尚未发布 Release。请先发布包含 {RELEASE_ASSET_NAME} 资产的 Release。"
-                        ),
+                        t!("store.no_release", repo = repo, asset = RELEASE_ASSET_NAME).to_string(),
                     ));
                 }
                 return Err(err);
             }
             Err(err) => return Err(err),
         };
-        let release: ApiRelease = resp
-            .json()
-            .map_err(|e| AppError::new("GITHUB_API", format!("解析 Release 失败: {e}")))?;
+        let release: ApiRelease = resp.json().map_err(|e| {
+            AppError::new(
+                "GITHUB_API",
+                t!("store.release_parse_failed", error = e).to_string(),
+            )
+        })?;
         let asset = release.assets.iter().find(|a| a.name == RELEASE_ASSET_NAME);
         let asset_url = asset
             .map(|a| a.browser_download_url.trim().to_string())
@@ -685,9 +689,12 @@ impl StoreService {
         if let Some(token) = token {
             req = req.header("Authorization", format!("Bearer {token}"));
         }
-        let resp = req
-            .send()
-            .map_err(|e| AppError::new("GITHUB_NETWORK", format!("下载插件发布包失败：{e}")))?;
+        let resp = req.send().map_err(|e| {
+            AppError::new(
+                "GITHUB_NETWORK",
+                t!("store.download_failed", error = e).to_string(),
+            )
+        })?;
         let status = resp.status();
         if status.is_redirection() {
             let location = resp
@@ -698,18 +705,25 @@ impl StoreService {
                 .ok_or_else(|| {
                     AppError::new(
                         "STORE_DOWNLOAD",
-                        "GitHub 资源下载重定向缺少 Location 响应头",
+                        t!("store.redirect_missing_location").to_string(),
                     )
                 })?;
-            let base = url::Url::parse(api_url)
-                .map_err(|e| AppError::new("STORE_DOWNLOAD", format!("无效的下载地址：{e}")))?;
+            let base = url::Url::parse(api_url).map_err(|e| {
+                AppError::new(
+                    "STORE_DOWNLOAD",
+                    t!("store.invalid_download_url", error = e).to_string(),
+                )
+            })?;
             let target = base.join(&location).map_err(|e| {
-                AppError::new("STORE_DOWNLOAD", format!("无效的 GitHub 重定向地址：{e}"))
+                AppError::new(
+                    "STORE_DOWNLOAD",
+                    t!("store.invalid_redirect_url", error = e).to_string(),
+                )
             })?;
             if !matches!(target.scheme(), "http" | "https") {
                 return Err(AppError::new(
                     "STORE_DOWNLOAD",
-                    "GitHub 返回了不受支持的重定向协议",
+                    t!("store.unsupported_redirect_scheme").to_string(),
                 ));
             }
             // Signed storage URL: use a separate client with no Authorization header.
@@ -718,7 +732,12 @@ impl StoreService {
                 .get(target.as_str())
                 .timeout(Duration::from_secs(180))
                 .send()
-                .map_err(|e| AppError::new("GITHUB_NETWORK", format!("下载插件发布包失败：{e}")))?;
+                .map_err(|e| {
+                    AppError::new(
+                        "GITHUB_NETWORK",
+                        t!("store.download_failed", error = e).to_string(),
+                    )
+                })?;
             let status = resp.status();
             if !status.is_success() {
                 return Err(asset_download_error(status, token.is_some()));
@@ -738,7 +757,12 @@ impl StoreService {
             .get(url)
             .timeout(Duration::from_secs(180))
             .send()
-            .map_err(|e| AppError::new("GITHUB_NETWORK", format!("下载插件发布包失败：{e}")))?;
+            .map_err(|e| {
+                AppError::new(
+                    "GITHUB_NETWORK",
+                    t!("store.download_failed", error = e).to_string(),
+                )
+            })?;
         let status = resp.status();
         if !status.is_success() {
             return Err(asset_download_error(status, false));
@@ -752,16 +776,18 @@ impl StoreService {
         if release.asset_url.is_none() && release.asset_api_url.is_none() {
             return Err(AppError::new(
                 "STORE_NO_ASSET",
-                format!(
-                    "最新 Release（{}）没有提供 {RELEASE_ASSET_NAME} 资产",
-                    release.tag
-                ),
+                t!(
+                    "store.no_asset_in_latest_release",
+                    tag = release.tag.as_str(),
+                    asset = RELEASE_ASSET_NAME
+                )
+                .to_string(),
             ));
         }
         if release.asset_size > MAX_ASSET_BYTES {
             return Err(AppError::new(
                 "STORE_ASSET_TOO_LARGE",
-                "插件发布包超过 40 MB 上限",
+                t!("store.asset_too_large").to_string(),
             ));
         }
         let token = self.token.read().clone();
@@ -778,7 +804,7 @@ impl StoreService {
             _ => {
                 return Err(AppError::new(
                     "STORE_NO_ASSET",
-                    "Release 中没有可下载的插件资产",
+                    t!("store.no_downloadable_asset").to_string(),
                 ))
             }
         };
@@ -869,43 +895,55 @@ fn read_limited_asset(mut resp: reqwest::blocking::Response) -> AppResult<Vec<u8
         if len > MAX_ASSET_BYTES {
             return Err(AppError::new(
                 "STORE_ASSET_TOO_LARGE",
-                "插件发布包超过 40 MB 上限",
+                t!("store.asset_too_large").to_string(),
             ));
         }
     }
     let mut bytes = Vec::new();
     let mut limited = (&mut resp).take(MAX_ASSET_BYTES + 1);
-    limited
-        .read_to_end(&mut bytes)
-        .map_err(|e| AppError::new("STORE_DOWNLOAD", format!("读取插件发布包失败：{e}")))?;
+    limited.read_to_end(&mut bytes).map_err(|e| {
+        AppError::new(
+            "STORE_DOWNLOAD",
+            t!("store.read_package_failed", error = e).to_string(),
+        )
+    })?;
     if bytes.len() as u64 > MAX_ASSET_BYTES {
         return Err(AppError::new(
             "STORE_ASSET_TOO_LARGE",
-            "插件发布包超过 40 MB 上限",
+            t!("store.asset_too_large").to_string(),
         ));
     }
     Ok(bytes)
 }
 
 fn asset_download_error(status: StatusCode, used_token: bool) -> AppError {
-    let hint = if matches!(
+    let message = if matches!(
         status,
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
     ) {
         if used_token {
-            "请确认 Token 未过期，并且对该私有仓库具有 Contents: Read 权限（classic PAT 需 repo scope）。"
+            t!(
+                "store.download_http_failed_with_hint",
+                status = status,
+                hint = t!("store.download_auth_hint_token")
+            )
         } else {
-            "如果这是私有仓库，请先在“插件商店”中配置对该仓库有读取权限的 GitHub Token。"
+            t!(
+                "store.download_http_failed_with_hint",
+                status = status,
+                hint = t!("store.download_auth_hint_no_token")
+            )
         }
     } else if status == StatusCode::TOO_MANY_REQUESTS {
-        "GitHub 下载触发限流，请稍后重试或配置 GitHub Token。"
+        t!(
+            "store.download_http_failed_with_hint",
+            status = status,
+            hint = t!("store.download_rate_limit_hint")
+        )
     } else {
-        ""
+        t!("store.download_http_failed", status = status)
     };
-    AppError::new(
-        "STORE_DOWNLOAD",
-        format!("下载插件发布包失败（HTTP {status}）。{hint}"),
-    )
+    AppError::new("STORE_DOWNLOAD", message.to_string())
 }
 
 fn urlencode(s: &str) -> String {
@@ -938,7 +976,9 @@ pub fn normalize_repo(input: &str) -> AppResult<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
     {
-        return Err(AppError::invalid_input("GitHub 仓库格式应为 owner/repo"));
+        return Err(AppError::invalid_input(
+            t!("store.invalid_repo_format").to_string(),
+        ));
     }
     Ok(format!("{owner}/{repo}"))
 }
@@ -991,16 +1031,19 @@ fn load_github_token() -> Option<String> {
 }
 
 fn save_github_token(token: Option<&str>) -> AppResult<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .map_err(|e| AppError::internal(format!("无法访问系统凭据管理器: {e}")))?;
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| {
+        AppError::internal(t!("store.credential_manager_unavailable", error = e).to_string())
+    })?;
     match token {
         Some(t) => entry
             .set_password(t)
-            .map_err(|e| AppError::internal(format!("保存 GitHub Token 失败: {e}"))),
+            .map_err(|e| AppError::internal(t!("store.save_token_failed", error = e).to_string())),
         None => match entry.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(AppError::internal(format!("清除 GitHub Token 失败: {e}"))),
+            Err(e) => Err(AppError::internal(
+                t!("store.clear_token_failed", error = e).to_string(),
+            )),
         },
     }
 }
@@ -1287,7 +1330,7 @@ mod tests {
             .download_latest_plugin("acme/private-plugin")
             .unwrap_err();
         assert_eq!(err.code, "GITHUB_NOT_FOUND");
-        assert!(err.message.contains("私有仓库"));
+        assert!(err.message.contains("private repository"));
         assert!(err.message.contains("GitHub Token"));
         let reqs = server.requests();
         assert_eq!(reqs.len(), 2);
@@ -1319,7 +1362,7 @@ mod tests {
             .download_latest_plugin("acme/private-plugin")
             .unwrap_err();
         assert_eq!(err.code, "STORE_NO_RELEASE");
-        assert!(err.message.contains("尚未发布 Release"));
+        assert!(err.message.contains("no published release"));
         assert!(err.message.contains(RELEASE_ASSET_NAME));
         let reqs = server.requests();
         assert_eq!(reqs.len(), 2);

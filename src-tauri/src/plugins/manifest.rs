@@ -70,60 +70,72 @@ impl PluginManifest {
         if self.schema_version != SUPPORTED_SCHEMA_VERSION {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                format!(
-                    "不支持的插件清单版本 {}（应用支持 {}）",
-                    self.schema_version, SUPPORTED_SCHEMA_VERSION
-                ),
+                t!(
+                    "plugins.manifest.unsupported_schema_version",
+                    version = self.schema_version,
+                    supported = SUPPORTED_SCHEMA_VERSION
+                )
+                .to_string(),
             ));
         }
         if self.api_version != SUPPORTED_API_VERSION {
             return Err(AppError::new(
                 "PLUGIN_API",
-                format!(
-                    "插件 API 版本 {} 与当前应用（{}）不兼容",
-                    self.api_version, SUPPORTED_API_VERSION
-                ),
+                t!(
+                    "plugins.manifest.incompatible_api_version",
+                    version = self.api_version,
+                    supported = SUPPORTED_API_VERSION
+                )
+                .to_string(),
             ));
         }
         validate_plugin_id(&self.id)?;
         if self.name.trim().is_empty() || self.name.chars().count() > 60 {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                "插件名称不能为空且不能超过 60 个字符",
+                t!("plugins.manifest.name_invalid").to_string(),
             ));
         }
         semver::Version::parse(&self.version).map_err(|_| {
             AppError::new(
                 "PLUGIN_MANIFEST",
-                format!("插件版本号不是合法的 semver: {}", self.version),
+                t!("plugins.manifest.invalid_version", version = self.version).to_string(),
             )
         })?;
-        validate_relative_file(&self.entry, "入口")?;
+        validate_relative_file(&self.entry, &t!("plugins.manifest.label_entry"))?;
         if !self.entry.ends_with(".js") && !self.entry.ends_with(".mjs") {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                "入口文件必须是单文件 JavaScript 包（.js / .mjs）",
+                t!("plugins.manifest.entry_must_be_js").to_string(),
             ));
         }
         if let Some(icon) = &self.icon {
-            validate_relative_file(icon, "图标")?;
+            validate_relative_file(icon, &t!("plugins.manifest.label_icon"))?;
         }
         if self.match_patterns.is_empty() {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                "清单必须至少包含一个 match 网址模式",
+                t!("plugins.manifest.match_pattern_required").to_string(),
             ));
         }
         for pattern in &self.match_patterns {
             Glob::new(pattern).map_err(|e| {
                 AppError::new(
                     "PLUGIN_MANIFEST",
-                    format!("match 模式无效 `{pattern}`: {e}"),
+                    t!(
+                        "plugins.manifest.invalid_match_pattern",
+                        pattern = pattern,
+                        error = e
+                    )
+                    .to_string(),
                 )
             })?;
         }
         if !self.match_patterns.iter().any(|p| !p.trim().is_empty()) {
-            return Err(AppError::new("PLUGIN_MANIFEST", "match 模式不能为空"));
+            return Err(AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.match_pattern_empty").to_string(),
+            ));
         }
         for host in &self.permissions.network {
             validate_host_pattern(host)?;
@@ -135,7 +147,7 @@ impl PluginManifest {
             {
                 return Err(AppError::new(
                     "PLUGIN_MANIFEST",
-                    "homepage 必须是 http(s) 网址",
+                    t!("plugins.manifest.invalid_homepage").to_string(),
                 ));
             }
         }
@@ -156,12 +168,15 @@ pub fn validate_plugin_id(id: &str) -> AppResult<()> {
     if id.is_empty() || id.len() > 80 || !id.contains('.') {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            "插件 id 必须是由点分隔的反向域名（如 com.example.live）",
+            t!("plugins.manifest.invalid_id_format").to_string(),
         ));
     }
     for segment in id.split('.') {
         if segment.is_empty() || segment.len() > 32 {
-            return Err(AppError::new("PLUGIN_MANIFEST", "插件 id 段长度无效"));
+            return Err(AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.invalid_id_segment_length").to_string(),
+            ));
         }
         if !segment
             .chars()
@@ -169,13 +184,13 @@ pub fn validate_plugin_id(id: &str) -> AppResult<()> {
         {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                "插件 id 只能包含小写字母、数字、连字符和点",
+                t!("plugins.manifest.invalid_id_chars").to_string(),
             ));
         }
         if segment.starts_with('-') || segment.ends_with('-') {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                "插件 id 的段不能以连字符开头或结尾",
+                t!("plugins.manifest.invalid_id_segment_hyphen").to_string(),
             ));
         }
     }
@@ -186,19 +201,19 @@ fn validate_relative_file(value: &str, label: &str) -> AppResult<()> {
     if value.trim().is_empty() {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("{label}路径不能为空"),
+            t!("plugins.manifest.path_empty", label = label).to_string(),
         ));
     }
     if value.contains('\\') {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("{label}路径必须使用 / 分隔"),
+            t!("plugins.manifest.path_use_forward_slashes", label = label).to_string(),
         ));
     }
     if util::safe_join(Path::new("plugin-root"), value).is_none() {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("{label}路径不得是绝对路径或包含 .."),
+            t!("plugins.manifest.path_invalid", label = label).to_string(),
         ));
     }
     Ok(())
@@ -211,7 +226,10 @@ pub fn normalize_host_pattern(input: &str) -> String {
 pub fn validate_host_pattern(input: &str) -> AppResult<()> {
     let host = normalize_host_pattern(input);
     if host.is_empty() {
-        return Err(AppError::new("PLUGIN_MANIFEST", "网络权限中的域名不能为空"));
+        return Err(AppError::new(
+            "PLUGIN_MANIFEST",
+            t!("plugins.manifest.host_empty").to_string(),
+        ));
     }
     if host.contains('/')
         || host.contains('@')
@@ -220,7 +238,7 @@ pub fn validate_host_pattern(input: &str) -> AppResult<()> {
     {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{input}` 只能写域名，不能包含协议、端口或路径"),
+            t!("plugins.manifest.host_invalid", host = input).to_string(),
         ));
     }
     if host == "localhost" || host == "127.0.0.1" || host == "::1" {
@@ -231,21 +249,21 @@ pub fn validate_host_pattern(input: &str) -> AppResult<()> {
     } else {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{input}` 不允许直接填写非回环 IP 地址，请使用域名"),
+            t!("plugins.manifest.host_ip_not_allowed", host = input).to_string(),
         ));
     }
     if let Some(suffix) = host.strip_prefix("*.") {
         if suffix.is_empty() || suffix.starts_with('.') || suffix.contains('*') {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                format!("网络权限通配符无效: `{input}`"),
+                t!("plugins.manifest.wildcard_invalid", host = input).to_string(),
             ));
         }
         let labels: Vec<&str> = suffix.split('.').collect();
         if labels.len() < 2 {
             return Err(AppError::new(
                 "PLUGIN_MANIFEST",
-                format!("通配域名 `{input}` 的范围过宽，至少需要两级域名（如 *.example.com）"),
+                t!("plugins.manifest.wildcard_too_broad", host = input).to_string(),
             ));
         }
         for label in labels {
@@ -256,14 +274,14 @@ pub fn validate_host_pattern(input: &str) -> AppResult<()> {
     if host.contains('*') {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("通配符只能出现在域名最左侧（*.example.com）: `{input}`"),
+            t!("plugins.manifest.wildcard_position", host = input).to_string(),
         ));
     }
     let labels: Vec<&str> = host.split('.').collect();
     if labels.len() < 2 {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{input}` 必须是完整域名（如 api.example.com）"),
+            t!("plugins.manifest.host_not_fully_qualified", host = input).to_string(),
         ));
     }
     for label in labels {
@@ -276,19 +294,19 @@ fn validate_dns_label(label: &str, original: &str) -> AppResult<()> {
     if label.is_empty() || label.len() > 63 {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{original}` 中的域名段长度无效"),
+            t!("plugins.manifest.host_label_length", host = original).to_string(),
         ));
     }
     if label.starts_with('-') || label.ends_with('-') {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{original}` 中的域名段不能以连字符开头或结尾"),
+            t!("plugins.manifest.host_label_hyphen", host = original).to_string(),
         ));
     }
     if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            format!("网络权限 `{original}` 包含非法字符"),
+            t!("plugins.manifest.host_label_chars", host = original).to_string(),
         ));
     }
     Ok(())
@@ -310,20 +328,21 @@ pub fn host_matches(patterns: &[String], host: &str) -> bool {
 
 /// Check an outbound media URL against protocol rules and host allowlist.
 pub fn validate_stream_url(url: &str, approved_network: &[String]) -> AppResult<url::Url> {
-    let parsed = url::Url::parse(url)
-        .map_err(|e| AppError::invalid_input(format!("插件返回的流地址无效: {e}")))?;
+    let parsed = url::Url::parse(url).map_err(|e| {
+        AppError::invalid_input(t!("plugins.manifest.invalid_stream_url", error = e).to_string())
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(AppError::invalid_input(
-            "插件返回的流地址只允许 http/https 协议",
+            t!("plugins.manifest.stream_url_scheme").to_string(),
         ));
     }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| AppError::invalid_input("插件返回的流地址缺少主机名"))?;
+    let host = parsed.host_str().ok_or_else(|| {
+        AppError::invalid_input(t!("plugins.manifest.stream_url_missing_host").to_string())
+    })?;
     if !host_matches(approved_network, host) {
         return Err(AppError::new(
             "PLUGIN_PERMISSION",
-            format!("插件返回了未获授权的流媒体域名: {host}"),
+            t!("plugins.manifest.stream_host_not_approved", host = host).to_string(),
         ));
     }
     Ok(parsed)
@@ -359,36 +378,58 @@ pub fn validate_manifest_file(root: &Path) -> AppResult<PluginManifest> {
     let raw = std::fs::read_to_string(&manifest_path).map_err(|_| {
         AppError::new(
             "PLUGIN_MANIFEST",
-            format!("插件根目录缺少清单文件 {MANIFEST_FILE}"),
+            t!("plugins.manifest.missing_manifest", file = MANIFEST_FILE).to_string(),
         )
     })?;
-    let manifest: PluginManifest = serde_json::from_str(&raw)
-        .map_err(|e| AppError::new("PLUGIN_MANIFEST", format!("插件清单不是合法 JSON: {e}")))?;
+    let manifest: PluginManifest = serde_json::from_str(&raw).map_err(|e| {
+        AppError::new(
+            "PLUGIN_MANIFEST",
+            t!("plugins.manifest.invalid_json", error = e).to_string(),
+        )
+    })?;
     manifest.validate()?;
-    let entry_path = util::safe_join(root, &manifest.entry)
-        .ok_or_else(|| AppError::new("PLUGIN_MANIFEST", "插件入口路径无效"))?;
+    let entry_path = util::safe_join(root, &manifest.entry).ok_or_else(|| {
+        AppError::new(
+            "PLUGIN_MANIFEST",
+            t!("plugins.manifest.invalid_entry_path").to_string(),
+        )
+    })?;
     let entry_meta = std::fs::metadata(&entry_path).map_err(|_| {
         AppError::new(
             "PLUGIN_MANIFEST",
-            format!("插件入口文件不存在: {}", manifest.entry),
+            t!("plugins.manifest.entry_missing", path = manifest.entry).to_string(),
         )
     })?;
     if !entry_meta.is_file() {
-        return Err(AppError::new("PLUGIN_MANIFEST", "插件入口不是文件"));
+        return Err(AppError::new(
+            "PLUGIN_MANIFEST",
+            t!("plugins.manifest.entry_not_file").to_string(),
+        ));
     }
     if entry_meta.len() as usize > MAX_ENTRY_BYTES {
         return Err(AppError::new(
             "PLUGIN_MANIFEST",
-            "插件入口文件超过 8 MB 上限",
+            t!("plugins.manifest.entry_too_large").to_string(),
         ));
     }
     if let Some(icon) = &manifest.icon {
-        let icon_path = util::safe_join(root, icon)
-            .ok_or_else(|| AppError::new("PLUGIN_MANIFEST", "插件图标路径无效"))?;
-        let icon_meta = std::fs::metadata(&icon_path)
-            .map_err(|_| AppError::new("PLUGIN_MANIFEST", format!("插件图标文件不存在: {icon}")))?;
+        let icon_path = util::safe_join(root, icon).ok_or_else(|| {
+            AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.invalid_icon_path").to_string(),
+            )
+        })?;
+        let icon_meta = std::fs::metadata(&icon_path).map_err(|_| {
+            AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.icon_missing", path = icon).to_string(),
+            )
+        })?;
         if icon_meta.len() as usize > MAX_ICON_BYTES {
-            return Err(AppError::new("PLUGIN_MANIFEST", "插件图标超过 1 MB 上限"));
+            return Err(AppError::new(
+                "PLUGIN_MANIFEST",
+                t!("plugins.manifest.icon_too_large").to_string(),
+            ));
         }
     }
     Ok(manifest)

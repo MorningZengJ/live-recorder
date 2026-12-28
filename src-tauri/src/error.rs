@@ -31,8 +31,8 @@ impl AppError {
         Self::new("INTERNAL", message)
     }
 
-    pub fn not_found(what: &str) -> Self {
-        Self::new("NOT_FOUND", format!("未找到{what}"))
+    pub fn not_found(what: impl fmt::Display) -> Self {
+        Self::new("NOT_FOUND", t!("errors.not_found", what = what.to_string()))
     }
 
     pub fn invalid_input(message: impl Into<String>) -> Self {
