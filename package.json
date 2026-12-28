@@ -12,7 +12,8 @@
     "i18n:check": "node tools/check-i18n.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "icon": "tauri icon src-tauri/icons/source.png"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
