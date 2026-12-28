@@ -48,12 +48,11 @@ interface RecordPageProps {
   onRefresh: () => void;
   notify: (kind: "success" | "error" | "info", message: string) => void;
   onNavigate: (page: PageKey, sessionId?: string, settingsTab?: SettingsTab) => void;
-  initialUrl?: string | null;
 }
 
-export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUrl }: RecordPageProps) {
+export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordPageProps) {
   const { t } = useTranslation(["record", "common"]);
-  const [url, setUrl] = useState(initialUrl ?? "");
+  const [url, setUrl] = useState("");
   const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<ResolvedStream | null>(null);
   const [qualityId, setQualityId] = useState<string | null>(null);
@@ -63,13 +62,6 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate, initialUr
   const [recoveryBusy, setRecoveryBusy] = useState<string | null>(null);
   const [discardTarget, setDiscardTarget] = useState<RecoveryItem | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
-
-  useEffect(() => {
-    if (initialUrl) {
-      setUrl(initialUrl);
-      setResolveError(null);
-    }
-  }, [initialUrl]);
 
   const sessions = bootstrap.sessions;
   const activeSessions = useMemo(

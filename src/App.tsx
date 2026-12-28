@@ -20,7 +20,6 @@ export default function App() {
   const [page, setPage] = useState<PageKey>("record");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [watchId, setWatchId] = useState<string | null>(null);
-  const [pendingRecordUrl, setPendingRecordUrl] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmQuitOpen, setConfirmQuitOpen] = useState(false);
   const [quitting, setQuitting] = useState(false);
@@ -212,7 +211,6 @@ export default function App() {
 
   const goToPage = useCallback((next: PageKey, sessionId?: string, nextSettingsTab?: SettingsTab) => {
     if (next === "watch" && sessionId) setWatchId(sessionId);
-    setPendingRecordUrl(null);
     if (next === "settings") setSettingsTab(nextSettingsTab ?? "general");
     setPage(next);
     if (mainRef.current) mainRef.current.scrollTop = 0;
@@ -263,12 +261,6 @@ export default function App() {
     },
     [notify],
   );
-
-  const openRecordWithUrl = useCallback((url: string) => {
-    setPendingRecordUrl(url);
-    setPage("record");
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, []);
 
   const confirmQuit = async () => {
     setQuitting(true);
@@ -334,7 +326,6 @@ export default function App() {
           bootstrap={bootstrap}
           onRefresh={scheduleRefresh}
           notify={notify}
-          onRecordUrl={openRecordWithUrl}
         />
       );
       break;
@@ -393,7 +384,6 @@ export default function App() {
           onRefresh={scheduleRefresh}
           notify={notify}
           onNavigate={navigate}
-          initialUrl={pendingRecordUrl}
         />
       );
       break;
@@ -405,7 +395,6 @@ export default function App() {
           onRefresh={scheduleRefresh}
           notify={notify}
           onNavigate={navigate}
-          initialUrl={pendingRecordUrl}
         />
       );
   }

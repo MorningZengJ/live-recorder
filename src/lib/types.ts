@@ -15,6 +15,8 @@ export interface LanguageView {
 export interface Settings {
   outputDir: string;
   filenameTemplate: string;
+  folderByPlugin: boolean;
+  folderByStreamer: boolean;
   maxConcurrent: number;
   autoReconnect: boolean;
   closeToTray: boolean;

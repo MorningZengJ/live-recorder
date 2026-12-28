@@ -61,11 +61,12 @@
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Never checked",
     "refresh": "Refresh",
-    "record": "Open in Record",
+    "record": "Record now",
     "unfollowAria": "Unfollow"
   },
   "toasts": {
     "refreshed": "Refreshed “{{title}}”",
+    "recordingStarted": "Started recording “{{title}}”",
     "intervalSet": {
       "minutes_one": "Scheduled refresh set to every minute",
       "minutes_other": "Scheduled refresh set to every {{count}} minutes",

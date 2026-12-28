@@ -28,7 +28,6 @@ interface FollowsPageProps {
   bootstrap: Bootstrap;
   onRefresh: () => void;
   notify: (kind: "success" | "error" | "info", message: string) => void;
-  onRecordUrl: (url: string) => void;
 }
 
 type FollowsTFunction = TFunction<readonly ["follows", "common"]>;
@@ -90,12 +89,13 @@ function pluginNameOf(follow: FollowItem, plugins: LoadedPluginView[], t: Follow
   return follow.pluginName || t("plugin.unknown");
 }
 
-export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: FollowsPageProps) {
+export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) {
   const { t, i18n } = useTranslation(["follows", "common"]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [pluginFilter, setPluginFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [startingId, setStartingId] = useState<string | null>(null);
   const [intervalBusyId, setIntervalBusyId] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FollowItem | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -167,6 +167,21 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
       notify("error", normalizeError(e).message);
     } finally {
       setRefreshingId(null);
+    }
+  };
+
+  const startRecording = async (follow: FollowItem) => {
+    if (startingId !== null) return;
+    setStartingId(follow.id);
+    try {
+      await api.followStartRecording(follow.id);
+      notify("success", t("toasts.recordingStarted", { title: follow.title }));
+      onRefresh();
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+      onRefresh();
+    } finally {
+      setStartingId(null);
     }
   };
 
@@ -338,11 +353,13 @@ export function FollowsPage({ bootstrap, onRefresh, notify, onRecordUrl }: Follo
                   follow={follow}
                   plugins={plugins}
                   refreshing={refreshingId === follow.id}
+                  starting={startingId === follow.id}
+                  recordBusy={startingId !== null}
                   intervalBusy={intervalBusyId === follow.id}
                   onRefresh={refreshFollow}
                   onSetInterval={setIntervalFor}
                   onRemove={setRemoveTarget}
-                  onRecord={onRecordUrl}
+                  onRecord={startRecording}
                   notify={notify}
                 />
               ))}
@@ -369,6 +386,8 @@ function FollowCard({
   follow,
   plugins,
   refreshing,
+  starting,
+  recordBusy,
   intervalBusy,
   onRefresh,
   onSetInterval,
@@ -379,11 +398,13 @@ function FollowCard({
   follow: FollowItem;
   plugins: LoadedPluginView[];
   refreshing: boolean;
+  starting: boolean;
+  recordBusy: boolean;
   intervalBusy: boolean;
   onRefresh: (follow: FollowItem) => void;
   onSetInterval: (follow: FollowItem, seconds: number) => void;
   onRemove: (follow: FollowItem) => void;
-  onRecord: (url: string) => void;
+  onRecord: (follow: FollowItem) => void;
   notify: (kind: "success" | "error" | "info", message: string) => void;
 }) {
   const { t } = useTranslation(["follows", "common"]);
@@ -595,9 +616,10 @@ function FollowCard({
           <Button
             size="sm"
             variant="secondary"
-            disabled={refreshing}
-            onClick={() => onRecord(follow.url)}
-            icon={<Radio size={12} />}
+            loading={starting}
+            disabled={refreshing || recordBusy}
+            onClick={() => onRecord(follow)}
+            icon={!starting ? <Radio size={12} /> : undefined}
           >
             {t("card.record")}
           </Button>

@@ -35,6 +35,14 @@
       "label": "文件名模板",
       "hint": "可用变量：{date} {time} {datetime} {title} {author} {quality} {plugin}"
     },
+    "folderByPlugin": {
+      "title": "按插件创建文件夹",
+      "description": "录制文件保存到「输出目录/插件名/」下，按解析插件分类。"
+    },
+    "folderByStreamer": {
+      "title": "按主播创建文件夹",
+      "description": "录制文件保存到主播名文件夹下（与按插件同时开启时为「输出目录/插件名/主播名/」）；没有主播信息时直接保存到上级目录。"
+    },
     "maxConcurrent": {
       "label": "同时录制上限",
       "option_other": "{{count}} 个任务"

@@ -53,11 +53,12 @@
     "lastChecked": "上次检查 {{time}}",
     "neverChecked": "尚未检查",
     "refresh": "刷新",
-    "record": "带入录制",
+    "record": "开始录制",
     "unfollowAria": "取消关注"
   },
   "toasts": {
     "refreshed": "已刷新「{{title}}」",
+    "recordingStarted": "已开始录制「{{title}}」",
     "intervalSet": {
       "minutes_other": "已设置每 {{count}} 分钟刷新",
       "hours_other": "已设置每 {{count}} 小时刷新",

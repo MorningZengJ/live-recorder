@@ -1,4 +1,4 @@
-use crate::config::{ensure_output_dir, AppPaths, Settings};
+use crate::config::{ensure_output_dir, recording_output_dir, AppPaths, Settings};
 use crate::error::{AppError, AppResult};
 use crate::ffmpeg::manager::{FfmpegManager, FfmpegTools};
 use crate::library::{generate_thumbnail, Library, Recording};
@@ -255,7 +255,15 @@ impl RecorderManager {
         if quality.segment_decrypt.is_some() {
             prepare_mouflon_pair(&quality)?;
         }
-        let output_dir = ensure_output_dir(&settings.output_dir)?;
+        // Snapshot the effective output directory at start so running/recovered
+        // sessions keep writing to the location chosen when they began.
+        let output_dir = recording_output_dir(
+            &settings,
+            &plugin.manifest.name,
+            &plugin.manifest.id,
+            stream.author.as_deref(),
+        );
+        let output_dir = ensure_output_dir(&output_dir.to_string_lossy())?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let work_dir = self.work_dir(&id);
         fs::create_dir_all(work_dir.join("runs"))?;

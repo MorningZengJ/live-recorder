@@ -77,6 +77,7 @@ export const api = {
   followRemove: (id: string) => invoke<void>("follow_remove", { id }),
   followSetInterval: (id: string, intervalSeconds: number) =>
     invoke<FollowItem>("follow_set_interval", { id, intervalSeconds }),
+  followStartRecording: (id: string) => invoke<SessionView>("follow_start_recording", { id }),
   quitApp: () => invoke<void>("quit_app"),
 
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),

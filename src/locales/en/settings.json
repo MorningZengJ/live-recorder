@@ -35,6 +35,14 @@
       "label": "Filename template",
       "hint": "Available variables: {date} {time} {datetime} {title} {author} {quality} {plugin}"
     },
+    "folderByPlugin": {
+      "title": "Create folders by plugin",
+      "description": "Save recordings under “Output directory/Plugin name/”, grouped by the resolving plugin."
+    },
+    "folderByStreamer": {
+      "title": "Create folders by streamer",
+      "description": "Save recordings in a folder named after the streamer (with plugin folders enabled: “Output directory/Plugin name/Streamer name/”). When no streamer is known, files go directly into the parent folder."
+    },
     "maxConcurrent": {
       "label": "Maximum concurrent recordings",
       "option_one": "{{count}} task",

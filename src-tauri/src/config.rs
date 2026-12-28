@@ -62,6 +62,8 @@ impl AppPaths {
 pub struct Settings {
     pub output_dir: String,
     pub filename_template: String,
+    pub folder_by_plugin: bool,
+    pub folder_by_streamer: bool,
     pub max_concurrent: usize,
     pub auto_reconnect: bool,
     pub close_to_tray: bool,
@@ -80,6 +82,8 @@ impl Default for Settings {
         Self {
             output_dir: String::new(),
             filename_template: "{date}-{time}-{title}".to_string(),
+            folder_by_plugin: true,
+            folder_by_streamer: true,
             max_concurrent: 3,
             auto_reconnect: true,
             close_to_tray: true,
@@ -144,6 +148,36 @@ pub fn save_settings(paths: &AppPaths, settings: &Settings) -> AppResult<()> {
     util::write_json(&paths.settings_path, settings)
 }
 
+/// Resolve the directory a recording should be written to, applying the optional
+/// plugin and streamer sub-folder settings in a stable order:
+/// `<output_dir>/<plugin>/<streamer>/`.
+///
+/// The streamer level is skipped when the stream has no author so that no
+/// placeholder folder is created. Folder names are sanitized with the same rules
+/// as recording file names (illegal characters, reserved device names).
+pub fn recording_output_dir(
+    settings: &Settings,
+    plugin_name: &str,
+    plugin_id: &str,
+    author: Option<&str>,
+) -> PathBuf {
+    let mut dir = PathBuf::from(settings.output_dir.trim());
+    if settings.folder_by_plugin {
+        let name = if plugin_name.trim().is_empty() {
+            plugin_id.trim()
+        } else {
+            plugin_name.trim()
+        };
+        dir.push(util::sanitize_filename(name, "plugin"));
+    }
+    if settings.folder_by_streamer {
+        if let Some(author) = author.map(str::trim).filter(|a| !a.is_empty()) {
+            dir.push(util::sanitize_filename(author, "unknown"));
+        }
+    }
+    dir
+}
+
 /// Create the recording directory for an output path, creating the folder when missing.
 pub fn ensure_output_dir(path: &str) -> AppResult<PathBuf> {
     let dir = Path::new(path);
@@ -179,6 +213,86 @@ mod tests {
         s.validate_and_normalize().unwrap();
         assert_eq!(s.max_concurrent, 8);
         assert_eq!(s.segment_seconds, 4);
+    }
+
+    #[test]
+    fn folder_settings_default_to_enabled() {
+        let settings = Settings::default();
+        assert!(settings.folder_by_plugin);
+        assert!(settings.folder_by_streamer);
+
+        // Existing settings.json files predate the folder options: missing fields
+        // must fall back to the default (enabled), not false.
+        let legacy: Settings = serde_json::from_str(r#"{"outputDir":"C:/tmp"}"#).unwrap();
+        assert!(legacy.folder_by_plugin);
+        assert!(legacy.folder_by_streamer);
+    }
+
+    #[test]
+    fn recording_output_dir_applies_folder_switches() {
+        let base = PathBuf::from("C:/tmp");
+        let mut settings = Settings {
+            output_dir: "C:/tmp".into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", Some("Streamer")),
+            base.join("Plugin").join("Streamer")
+        );
+
+        settings.folder_by_plugin = false;
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", Some("Streamer")),
+            base.join("Streamer")
+        );
+
+        settings.folder_by_plugin = true;
+        settings.folder_by_streamer = false;
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", Some("Streamer")),
+            base.join("Plugin")
+        );
+
+        settings.folder_by_plugin = false;
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", Some("Streamer")),
+            base
+        );
+    }
+
+    #[test]
+    fn recording_output_dir_handles_missing_and_unsafe_names() {
+        let settings = Settings {
+            output_dir: "C:/tmp".into(),
+            ..Settings::default()
+        };
+
+        // Missing author skips the streamer level instead of creating a placeholder folder.
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", None),
+            PathBuf::from("C:/tmp").join("Plugin")
+        );
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "plugin-id", Some("   ")),
+            PathBuf::from("C:/tmp").join("Plugin")
+        );
+
+        // Empty plugin name falls back to the plugin id.
+        assert_eq!(
+            recording_output_dir(&settings, "  ", "plugin-id", Some("Streamer")),
+            PathBuf::from("C:/tmp").join("plugin-id").join("Streamer")
+        );
+
+        // Illegal characters and Windows reserved names are sanitized.
+        assert_eq!(
+            recording_output_dir(&settings, "My/Plugin:Name", "id", Some("CON")),
+            PathBuf::from("C:/tmp").join("My_Plugin_Name").join("_CON")
+        );
+        assert_eq!(
+            recording_output_dir(&settings, "Plugin", "id", Some("a<b>c")),
+            PathBuf::from("C:/tmp").join("Plugin").join("a_b_c")
+        );
     }
 
     #[test]

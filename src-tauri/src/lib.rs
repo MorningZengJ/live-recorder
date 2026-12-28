@@ -102,6 +102,7 @@ pub fn run() {
             commands::get_bootstrap,
             commands::resolve_url,
             commands::start_recording,
+            commands::follow_start_recording,
             commands::stop_recording,
             commands::stop_all_recordings,
             commands::dismiss_session,

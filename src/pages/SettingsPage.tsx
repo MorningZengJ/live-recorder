@@ -400,6 +400,19 @@ export function SettingsPage({
 
             <div className="hairline" />
             <SettingRow
+              title={t("recording.folderByPlugin.title")}
+              description={t("recording.folderByPlugin.description")}
+              checked={draft.folderByPlugin}
+              onChange={(v) => set("folderByPlugin", v)}
+            />
+            <SettingRow
+              title={t("recording.folderByStreamer.title")}
+              description={t("recording.folderByStreamer.description")}
+              checked={draft.folderByStreamer}
+              onChange={(v) => set("folderByStreamer", v)}
+            />
+            <div className="hairline" />
+            <SettingRow
               title={t("recording.autoReconnect.title")}
               description={t("recording.autoReconnect.description")}
               checked={draft.autoReconnect}

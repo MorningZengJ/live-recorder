@@ -134,6 +134,39 @@ pub async fn start_recording(
 }
 
 #[tauri::command]
+pub async fn follow_start_recording(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> AppResult<SessionView> {
+    let state = state.inner().clone();
+    run_blocking(move || {
+        let follow = state
+            .library
+            .follow_get(&id)?
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))?;
+        let plugin_id = match follow
+            .plugin_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(plugin_id) => plugin_id.to_string(),
+            None => state
+                .plugins
+                .resolve(&follow.url)?
+                .plugin
+                .manifest
+                .id
+                .clone(),
+        };
+        state
+            .recorder
+            .start_recording(&follow.url, &plugin_id, None)
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn stop_recording(state: State<'_, Arc<AppState>>, id: String) -> AppResult<()> {
     state.recorder.stop_recording(&id)
 }
