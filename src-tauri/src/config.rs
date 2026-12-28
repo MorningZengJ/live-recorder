@@ -16,6 +16,7 @@ pub struct AppPaths {
     pub db_path: PathBuf,
     pub settings_path: PathBuf,
     pub plugins_registry_path: PathBuf,
+    pub store_cache_path: PathBuf,
     pub logs_dir: PathBuf,
     pub default_output_dir: PathBuf,
 }
@@ -32,6 +33,7 @@ impl AppPaths {
             db_path: data_dir.join("library.db"),
             settings_path: data_dir.join("settings.json"),
             plugins_registry_path: data_dir.join("plugins.json"),
+            store_cache_path: data_dir.join("store-cache.json"),
             logs_dir: data_dir.join("logs"),
             data_dir,
             default_output_dir,

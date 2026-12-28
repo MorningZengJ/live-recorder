@@ -31,6 +31,7 @@ import type {
   PluginIssue,
   StagedPluginInfo,
   StoreListing,
+  StoreSearchResult,
   StoreUpdate,
 } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
@@ -701,7 +702,7 @@ function StoreTab({
 }) {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [privateItems, setPrivateItems] = useState<StoreListing[]>([]);
   const [privateTotal, setPrivateTotal] = useState(0);
   const [items, setItems] = useState<StoreListing[]>([]);
@@ -723,40 +724,76 @@ function StoreTab({
   const [savingToken, setSavingToken] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(!bootstrap.githubTokenSet);
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
+  const requestSeq = useRef(0);
 
   const openTokenConfig = () => {
     setTokenOpen(true);
     window.setTimeout(() => tokenInputRef.current?.focus(), 0);
   };
 
+  const applyResult = useCallback((result: StoreSearchResult) => {
+    setPrivateItems(result.privateItems);
+    setPrivateTotal(result.privateTotal);
+    setItems(result.items);
+    setTotal(result.total);
+    setPage(result.page);
+    setPageSize(result.pageSize);
+    setTotalPages(result.totalPages);
+    setDownloadsRanked(result.downloadsRanked);
+    setLimited(result.limited);
+  }, []);
+
+  const clearResult = useCallback(() => {
+    setPrivateItems([]);
+    setPrivateTotal(0);
+    setItems([]);
+    setTotal(0);
+    setPage(1);
+    setTotalPages(0);
+  }, []);
+
   const load = useCallback(
-    async (q: string, nextPage: number) => {
+    async (q: string, nextPage: number, options?: { force?: boolean }) => {
+      const seq = ++requestSeq.current;
+      const force = options?.force ?? false;
+
+      let cached: StoreSearchResult | null = null;
+      try {
+        cached = await api.storeCachedSearch(q, nextPage);
+      } catch {
+        cached = null;
+      }
+      if (seq !== requestSeq.current) return;
+
+      if (cached) {
+        // Render cached data immediately and refresh silently in the background.
+        applyResult(cached);
+        setError(null);
+        setLoading(false);
+        try {
+          const fresh = await api.storeSearch(q, nextPage, force);
+          if (seq === requestSeq.current) applyResult(fresh);
+        } catch {
+          // Keep showing cached data without surfacing background refresh errors.
+        }
+        return;
+      }
+
       setLoading(true);
       setError(null);
       try {
-        const result = await api.storeSearch(q, nextPage);
-        setPrivateItems(result.privateItems);
-        setPrivateTotal(result.privateTotal);
-        setItems(result.items);
-        setTotal(result.total);
-        setPage(result.page);
-        setPageSize(result.pageSize);
-        setTotalPages(result.totalPages);
-        setDownloadsRanked(result.downloadsRanked);
-        setLimited(result.limited);
+        const result = await api.storeSearch(q, nextPage, force);
+        if (seq !== requestSeq.current) return;
+        applyResult(result);
       } catch (e) {
+        if (seq !== requestSeq.current) return;
         setError(normalizeError(e));
-        setPrivateItems([]);
-        setPrivateTotal(0);
-        setItems([]);
-        setTotal(0);
-        setPage(1);
-        setTotalPages(0);
+        clearResult();
       } finally {
-        setLoading(false);
+        if (seq === requestSeq.current) setLoading(false);
       }
     },
-    [],
+    [applyResult, clearResult],
   );
 
   const saveToken = async (clear = false) => {
@@ -768,8 +805,11 @@ function StoreTab({
       notify("success", hasToken ? "GitHub Token 已保存" : "已清除 GitHub Token");
       onRefresh();
       // The token changes which private repositories GitHub returns and enables
-      // download-count ranking; refresh the current query from page 1 immediately.
-      await load(submittedQuery, 1);
+      // download-count ranking; drop cached/visible results and refresh from page 1.
+      clearResult();
+      setError(null);
+      setLoading(true);
+      await load(submittedQuery, 1, { force: true });
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -987,7 +1027,11 @@ function StoreTab({
             code={error.code}
             action={
               <>
-                <Button size="sm" variant="secondary" onClick={() => load(submittedQuery, 1)}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void load(submittedQuery, 1, { force: true })}
+                >
                   重试
                 </Button>
                 {(error.code === "GITHUB_RATE_LIMIT" ||

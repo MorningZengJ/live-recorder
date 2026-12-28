@@ -584,29 +584,53 @@ pub async fn reload_plugin(
 // GitHub store
 // ---------------------------------------------------------------------------
 
+fn apply_installed_flags(state: &AppState, result: &mut StoreSearchResult) {
+    let views = state.plugins.list_views();
+    for item in result
+        .items
+        .iter_mut()
+        .chain(result.private_items.iter_mut())
+    {
+        if let Some(v) = views.iter().find(|v| {
+            v.source.kind == "store" && v.source.repo.as_deref() == Some(item.repo.as_str())
+        }) {
+            item.installed = true;
+            item.installed_version = Some(v.version.clone());
+            item.latest_tag = v.source.release_tag.clone();
+        } else {
+            item.installed = false;
+            item.installed_version = None;
+            item.latest_tag = None;
+            item.update_available = false;
+        }
+    }
+}
+
+#[tauri::command]
+pub fn store_cached_search(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+    page: Option<u32>,
+) -> Option<StoreSearchResult> {
+    let mut result = state.store.cached_search(&query, page.unwrap_or(1))?;
+    apply_installed_flags(state.inner(), &mut result);
+    Some(result)
+}
+
 #[tauri::command]
 pub async fn store_search(
     state: State<'_, Arc<AppState>>,
     query: String,
     page: Option<u32>,
+    force: Option<bool>,
 ) -> AppResult<StoreSearchResult> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let mut result = state.store.search(&query, page.unwrap_or(1))?;
-        let views = state.plugins.list_views();
-        for item in result
-            .items
-            .iter_mut()
-            .chain(result.private_items.iter_mut())
-        {
-            if let Some(v) = views.iter().find(|v| {
-                v.source.kind == "store" && v.source.repo.as_deref() == Some(item.repo.as_str())
-            }) {
-                item.installed = true;
-                item.installed_version = Some(v.version.clone());
-                item.latest_tag = v.source.release_tag.clone();
-            }
-        }
+        let mut result =
+            state
+                .store
+                .search_with_cache(&query, page.unwrap_or(1), force.unwrap_or(false))?;
+        apply_installed_flags(&state, &mut result);
         Ok(result)
     })
     .await

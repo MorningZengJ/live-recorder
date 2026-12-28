@@ -46,6 +46,18 @@ pub fn run() {
             wire_callbacks(&handle, &state);
             setup_tray(&handle)?;
             crate::follows::spawn_scheduler(handle.clone(), state.clone());
+            let warm_state = state.clone();
+            let _ = std::thread::Builder::new()
+                .name("store-cache-warmup".into())
+                .spawn(move || {
+                    if let Err(err) = warm_state.store.search_with_cache("", 1, true) {
+                        tracing::debug!(
+                            code = %err.code,
+                            message = %err.message,
+                            "启动时刷新插件商店缓存失败"
+                        );
+                    }
+                });
             let start_minimized = std::env::args().any(|a| a == "--minimized");
             if start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
@@ -111,6 +123,7 @@ pub fn run() {
             commands::remove_plugin,
             commands::reorder_plugins,
             commands::reload_plugin,
+            commands::store_cached_search,
             commands::store_search,
             commands::store_inspect,
             commands::store_check_updates,

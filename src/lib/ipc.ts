@@ -93,8 +93,10 @@ export const api = {
   reloadPlugin: (id: string, approvedNetwork?: string[] | null) =>
     invoke<PluginReloadResult>("reload_plugin", { id, approvedNetwork: approvedNetwork ?? null }),
 
-  storeSearch: (query: string, page = 1) =>
-    invoke<StoreSearchResult>("store_search", { query, page }),
+  storeCachedSearch: (query: string, page = 1) =>
+    invoke<StoreSearchResult | null>("store_cached_search", { query, page }),
+  storeSearch: (query: string, page = 1, force = false) =>
+    invoke<StoreSearchResult>("store_search", { query, page, force }),
   storeInspect: (repo: string) => invoke<StagedPluginInfo>("store_inspect", { repo }),
   storeCheckUpdates: () => invoke<StoreUpdate[]>("store_check_updates"),
   setGithubToken: (token: string | null) => invoke<boolean>("set_github_token", { token }),

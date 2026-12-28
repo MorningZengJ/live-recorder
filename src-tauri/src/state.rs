@@ -58,7 +58,7 @@ impl AppState {
             library.clone(),
             paths.covers_dir.clone(),
         ));
-        let store = Arc::new(StoreService::new()?);
+        let store = Arc::new(StoreService::new(paths.store_cache_path.clone())?);
         let settings = Arc::new(RwLock::new(settings));
         let editor = EditorManager::new(
             paths.clone(),

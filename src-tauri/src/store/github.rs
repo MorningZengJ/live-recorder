@@ -1,13 +1,17 @@
 use crate::error::{AppError, AppResult};
 use crate::plugins::manager::PluginManager;
 use crate::plugins::models::StagedPluginInfo;
+use crate::store::cache::{CacheKey, StoreCache};
+use crate::util;
 use parking_lot::RwLock;
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::PathBuf;
 use std::time::Duration;
 
 pub const PLUGIN_TOPIC: &str = "live-recorder-plugin";
@@ -168,7 +172,7 @@ pub struct ReleaseInfo {
     pub asset_size: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreSearchResult {
     /// Private repositories accessible to the configured token, pinned above the public list.
@@ -231,6 +235,7 @@ struct GraphqlAsset {
 pub struct StoreService {
     api_base: String,
     token: RwLock<Option<String>>,
+    cache: StoreCache,
 }
 
 fn build_client() -> AppResult<Client> {
@@ -260,23 +265,28 @@ fn build_no_redirect_client() -> AppResult<Client> {
 }
 
 impl StoreService {
-    pub fn new() -> AppResult<Self> {
+    pub fn new(cache_path: PathBuf) -> AppResult<Self> {
         let api_base = std::env::var("LIVE_RECORDER_GITHUB_API")
             .unwrap_or_else(|_| "https://api.github.com".to_string())
             .trim_end_matches('/')
             .to_string();
-        let token = github_token_for_api();
+        let token = github_token_for_api().filter(|t| !t.trim().is_empty());
+        let cache = StoreCache::new(Some(cache_path), &auth_scope_for(token.as_deref()));
         Ok(Self {
             api_base,
-            token: RwLock::new(token.filter(|t| !t.trim().is_empty())),
+            token: RwLock::new(token),
+            cache,
         })
     }
 
     #[cfg(test)]
     pub fn with_api(api_base: &str, token: Option<&str>) -> Self {
+        let token = token.map(|s| s.to_string());
+        let cache = StoreCache::new(None, &auth_scope_for(token.as_deref()));
         Self {
             api_base: api_base.trim_end_matches('/').to_string(),
-            token: RwLock::new(token.map(|s| s.to_string())),
+            token: RwLock::new(token),
+            cache,
         }
     }
 
@@ -284,13 +294,46 @@ impl StoreService {
         self.token.read().is_some()
     }
 
+    /// Non-secret partition key for cached results. Raw tokens never reach the cache file.
+    pub fn auth_scope(&self) -> String {
+        auth_scope_for(self.token.read().as_deref())
+    }
+
     pub fn set_token(&self, token: Option<&str>) -> AppResult<()> {
         let cleaned = token
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
+        let changed = self.token.read().as_deref() != cleaned.as_deref();
         save_github_token(cleaned.as_deref())?;
-        *self.token.write() = cleaned;
+        if changed {
+            // Hold the token lock across the clear so concurrent calls observe either the old
+            // token with its old cache, or the new token with an empty cache.
+            let mut current = self.token.write();
+            *current = cleaned;
+            self.cache.clear();
+        }
         Ok(())
+    }
+
+    pub fn cached_search(&self, query: &str, page: u32) -> Option<StoreSearchResult> {
+        let key = CacheKey::new(&self.auth_scope(), query, page);
+        self.cache.cached(&key)
+    }
+
+    /// Returns cached store data when allowed, otherwise refreshes it through GitHub.
+    /// `force` bypasses the per-key refresh throttle (still joining an in-flight refresh).
+    pub fn search_with_cache(
+        &self,
+        query: &str,
+        page: u32,
+        force: bool,
+    ) -> AppResult<StoreSearchResult> {
+        let key = CacheKey::new(&self.auth_scope(), query, page);
+        let search_query = key.query.clone();
+        let search_page = key.page;
+        self.cache.get_or_refresh(&key, force, util::now_ms(), || {
+            self.search(&search_query, search_page)
+        })
     }
 
     fn api_get(&self, path_or_url: &str) -> AppResult<reqwest::blocking::Response> {
@@ -783,6 +826,19 @@ impl StoreService {
             }
         }
         updates
+    }
+}
+
+fn auth_scope_for(token: Option<&str>) -> String {
+    match token.map(str::trim).filter(|t| !t.is_empty()) {
+        None => "anon".to_string(),
+        Some(token) => {
+            let mut hasher = Sha256::new();
+            hasher.update(b"live-recorder-store-scope:");
+            hasher.update(token.as_bytes());
+            let digest = hasher.finalize();
+            format!("token:{}", hex::encode(&digest[..16]))
+        }
     }
 }
 
@@ -1569,6 +1625,51 @@ mod tests {
         assert!(parse_repo_url("foo/bar baz").is_none());
         assert!(parse_repo_url("topic:live-recorder-plugin").is_none());
         assert!(parse_repo_url("live-recorder-plugin").is_none());
+    }
+
+    #[test]
+    fn search_with_cache_reuses_fresh_result_and_force_refreshes() {
+        let server = MockServer::start(2, |_port, req| {
+            assert!(req.path.contains("is%3Apublic"));
+            MockResponse::json(
+                200,
+                json!({
+                    "total_count": 1,
+                    "items": [repo_json("acme/demo", false, 1, false)]
+                })
+                .to_string(),
+            )
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+
+        let first = service
+            .search_with_cache("demo", 1, false)
+            .expect("initial search");
+        assert_eq!(first.items[0].repo, "acme/demo");
+        assert_eq!(server.requests().len(), 1);
+
+        let cached = service
+            .search_with_cache("demo", 1, false)
+            .expect("cached search");
+        assert_eq!(cached.items[0].repo, "acme/demo");
+        assert_eq!(server.requests().len(), 1);
+
+        let forced = service
+            .search_with_cache("demo", 1, true)
+            .expect("forced refresh");
+        assert_eq!(forced.items[0].repo, "acme/demo");
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn auth_scope_keeps_tokens_out_of_cache_keys() {
+        assert_eq!(auth_scope_for(None), "anon");
+        assert_eq!(auth_scope_for(Some("   ")), "anon");
+        let scope = auth_scope_for(Some("secret-token"));
+        assert_eq!(scope, auth_scope_for(Some(" secret-token ")));
+        assert_ne!(scope, auth_scope_for(Some("other-token")));
+        assert_ne!(scope, "secret-token");
+        assert!(!scope.contains("secret-token"));
     }
 
     #[test]
