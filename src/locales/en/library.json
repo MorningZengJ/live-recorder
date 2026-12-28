@@ -19,7 +19,7 @@
   },
   "empty": {
     "title": "Your library is empty",
-    "description": "Once a recording finishes and is successfully finalized, the video will appear here automatically, grouped by streamer or date. Damaged or interrupted recordings are not added to the library and can be recovered on the Record page."
+    "description": "Once a recording finishes and is successfully finalized, the video will appear here automatically, grouped by streamer or date. Ended or interrupted recordings are merged automatically; only segments that fail to finalize stay on the Record page for recovery."
   },
   "noResults": {
     "title": "No matching recordings",

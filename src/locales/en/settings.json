@@ -55,7 +55,12 @@
     },
     "autoReconnect": {
       "title": "Automatically reconnect after disconnection",
-      "description": "When the stream drops, resolve the URL again using the current plugin snapshot, reconnect up to 3 times, and keep writing to the same recording."
+      "description": "When a stream ends or drops, re-resolve and try to resume during the wait window; a resumed stream keeps writing to the same recording. When off, endings and interruptions are finalized into one file immediately."
+    },
+    "resumeWait": {
+      "label": "Resume wait time",
+      "hint": "How long to wait after a stream ends or is interrupted. Resuming within this window is merged into the same video; after it expires the recording is finalized automatically. 0 finalizes immediately.",
+      "unit": "minutes (0–120)"
     }
   },
   "proxy": {

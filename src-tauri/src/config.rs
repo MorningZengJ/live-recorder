@@ -66,6 +66,10 @@ pub struct Settings {
     pub folder_by_streamer: bool,
     pub max_concurrent: usize,
     pub auto_reconnect: bool,
+    /// How long a finished or interrupted live session waits for the stream to resume
+    /// before it is automatically finalized. 0 finalizes immediately. Stored in seconds
+    /// so callers/tests can use short windows; the settings UI edits minutes.
+    pub resume_wait_seconds: u32,
     pub close_to_tray: bool,
     pub autostart: bool,
     pub notifications: bool,
@@ -86,6 +90,7 @@ impl Default for Settings {
             folder_by_streamer: true,
             max_concurrent: 3,
             auto_reconnect: true,
+            resume_wait_seconds: 120,
             close_to_tray: true,
             autostart: false,
             notifications: true,
@@ -112,6 +117,7 @@ impl Settings {
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
         self.segment_seconds = self.segment_seconds.clamp(2, 10);
+        self.resume_wait_seconds = self.resume_wait_seconds.min(7200);
         self.language = crate::i18n::normalize_preference(&self.language).to_string();
         self.proxy = self.proxy.trim().trim_end_matches('/').to_string();
         if !self.proxy.is_empty() {
@@ -293,6 +299,21 @@ mod tests {
             recording_output_dir(&settings, "Plugin", "id", Some("a<b>c")),
             PathBuf::from("C:/tmp").join("Plugin").join("a_b_c")
         );
+    }
+
+    #[test]
+    fn resume_wait_defaults_and_clamps() {
+        let mut s = Settings {
+            output_dir: "C:/tmp".into(),
+            resume_wait_seconds: 99999,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::default().resume_wait_seconds, 120);
+        s.validate_and_normalize().unwrap();
+        assert_eq!(s.resume_wait_seconds, 7200);
+
+        let legacy: Settings = serde_json::from_str(r#"{"outputDir":"C:/tmp"}"#).unwrap();
+        assert_eq!(legacy.resume_wait_seconds, 120);
     }
 
     #[test]

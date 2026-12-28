@@ -25,6 +25,7 @@
     "starting": "准备中",
     "recording": "录制中",
     "reconnecting": "重连中",
+    "waiting": "等待复播",
     "finalizing": "合成中",
     "completed": "已完成",
     "interrupted": "已中断",

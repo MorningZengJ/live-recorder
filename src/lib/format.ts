@@ -69,11 +69,22 @@ export function formatRelative(iso?: string | null, locale: string = i18n.langua
 }
 
 export function isActiveStatus(status: SessionStatus): boolean {
-  return status === "starting" || status === "recording" || status === "reconnecting" || status === "finalizing";
+  return (
+    status === "starting" ||
+    status === "recording" ||
+    status === "reconnecting" ||
+    status === "waiting" ||
+    status === "finalizing"
+  );
 }
 
 export function isRecordingStatus(status: SessionStatus): boolean {
-  return status === "starting" || status === "recording" || status === "reconnecting";
+  return (
+    status === "starting" ||
+    status === "recording" ||
+    status === "reconnecting" ||
+    status === "waiting"
+  );
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

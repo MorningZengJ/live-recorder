@@ -1,3 +1,4 @@
+pub mod auto_record;
 pub mod ffmpeg;
 pub mod finalize;
 pub mod hls_rewrite;

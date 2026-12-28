@@ -144,24 +144,12 @@ pub async fn follow_start_recording(
             .library
             .follow_get(&id)?
             .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))?;
-        let plugin_id = match follow
-            .plugin_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        {
-            Some(plugin_id) => plugin_id.to_string(),
-            None => state
-                .plugins
-                .resolve(&follow.url)?
-                .plugin
-                .manifest
-                .id
-                .clone(),
-        };
-        state
-            .recorder
-            .start_recording(&follow.url, &plugin_id, None)
+        state.recorder.start_follow_recording(
+            &follow.id,
+            &follow.url,
+            follow.plugin_id.as_deref(),
+            false,
+        )
     })
     .await
 }
@@ -318,7 +306,12 @@ pub async fn follow_add(
 ) -> AppResult<FollowMutationResult> {
     let app_state = state.inner().clone();
     let task_state = app_state.clone();
-    let mut result = run_blocking(move || task_state.follows.add(&url)).await?;
+    let mut result = run_blocking(move || {
+        let result = task_state.follows.add(&url)?;
+        task_state.auto_record.on_follow_refreshed(&result.follow);
+        Ok(result)
+    })
+    .await?;
     result.follow = decorate_follow(&app_state, result.follow);
     let _ = app.emit("follows://changed", ());
     Ok(result)
@@ -332,7 +325,12 @@ pub async fn follow_refresh(
 ) -> AppResult<FollowMutationResult> {
     let app_state = state.inner().clone();
     let task_state = app_state.clone();
-    let mut result = run_blocking(move || task_state.follows.refresh(&id)).await?;
+    let mut result = run_blocking(move || {
+        let result = task_state.follows.refresh(&id)?;
+        task_state.auto_record.on_follow_refreshed(&result.follow);
+        Ok(result)
+    })
+    .await?;
     result.follow = decorate_follow(&app_state, result.follow);
     let _ = app.emit("follows://changed", ());
     Ok(result)
@@ -345,7 +343,12 @@ pub async fn follow_remove(
     id: String,
 ) -> AppResult<()> {
     let task_state = state.inner().clone();
-    run_blocking(move || task_state.follows.remove(&id)).await?;
+    run_blocking(move || {
+        task_state.follows.remove(&id)?;
+        task_state.auto_record.on_follow_removed(&id);
+        Ok(())
+    })
+    .await?;
     let _ = app.emit("follows://changed", ());
     Ok(())
 }
@@ -359,8 +362,41 @@ pub async fn follow_set_interval(
 ) -> AppResult<Follow> {
     let app_state = state.inner().clone();
     let task_state = app_state.clone();
-    let follow =
-        run_blocking(move || task_state.follows.set_interval(&id, interval_seconds)).await?;
+    let follow = run_blocking(move || {
+        let follow = task_state.follows.set_interval(&id, interval_seconds)?;
+        task_state.auto_record.on_follow_refreshed(&follow);
+        Ok(follow)
+    })
+    .await?;
+    let follow = decorate_follow(&app_state, follow);
+    let _ = app.emit("follows://changed", ());
+    Ok(follow)
+}
+
+#[tauri::command]
+pub async fn follow_set_auto_record(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    enabled: bool,
+) -> AppResult<Follow> {
+    let app_state = state.inner().clone();
+    let task_state = app_state.clone();
+    let follow = run_blocking(move || {
+        let follow = task_state.follows.set_auto_record(&id, enabled)?;
+        if enabled {
+            // Catch a stream that is already live immediately instead of waiting a full interval.
+            let refreshed = task_state.follows.refresh_status(&id)?;
+            task_state
+                .auto_record
+                .on_follow_refreshed(&refreshed.follow);
+            Ok(refreshed.follow)
+        } else {
+            task_state.auto_record.on_follow_disabled(&id);
+            Ok(follow)
+        }
+    })
+    .await?;
     let follow = decorate_follow(&app_state, follow);
     let _ = app.emit("follows://changed", ());
     Ok(follow)

@@ -25,6 +25,7 @@
     "starting": "Preparing",
     "recording": "Recording",
     "reconnecting": "Reconnecting",
+    "waiting": "Waiting to resume",
     "finalizing": "Finalizing",
     "completed": "Completed",
     "interrupted": "Interrupted",

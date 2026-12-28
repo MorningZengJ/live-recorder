@@ -33,9 +33,11 @@ export function Sidebar({
 }) {
   const { t } = useTranslation(["app", "common"]);
   const activeCount = bootstrap.sessions.filter((s) =>
-    ["starting", "recording", "reconnecting", "finalizing"].includes(s.status),
+    ["starting", "recording", "reconnecting", "waiting", "finalizing"].includes(s.status),
   ).length;
-  const recordingCount = bootstrap.sessions.filter((s) => s.status === "recording" || s.status === "reconnecting").length;
+  const recordingCount = bootstrap.sessions.filter(
+    (s) => s.status === "recording" || s.status === "reconnecting" || s.status === "waiting",
+  ).length;
   const ffmpegOk = bootstrap.ffmpeg.available;
 
   return (

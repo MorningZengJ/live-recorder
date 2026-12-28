@@ -10,6 +10,9 @@ follows:
   invalid_interval:
     en: "The refresh interval must be off, or between 1 minute and 7 days (60–604800 seconds)"
     zh-CN: "刷新间隔需为关闭，或 1 分钟到 7 天（60–604800 秒）"
+  auto_record_requires_interval:
+    en: "Choose a refresh interval before enabling record when live"
+    zh-CN: "请先为该关注项设置刷新间隔，再开启「开播就录制」"
   not_live:
     en: "The streamer is not live right now"
     zh-CN: "主播当前未开播"
@@ -110,6 +113,9 @@ library:
   follow_interval_update_failed:
     en: "Could not update the followed streamer's refresh interval: %{error}"
     zh-CN: "更新关注刷新间隔失败: %{error}"
+  follow_auto_record_update_failed:
+    en: "Could not update the followed streamer's auto-record setting: %{error}"
+    zh-CN: "更新关注自动录制设置失败: %{error}"
   follow_delete_failed:
     en: "Could not delete the followed streamer: %{error}"
     zh-CN: "删除关注项失败: %{error}"

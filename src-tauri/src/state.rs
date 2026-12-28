@@ -6,6 +6,7 @@ use crate::follows::FollowService;
 use crate::library::Library;
 use crate::media::MediaServer;
 use crate::plugins::manager::PluginManager;
+use crate::recorder::auto_record::AutoRecordService;
 use crate::recorder::manager::RecorderManager;
 use crate::store::github::StoreService;
 use parking_lot::RwLock;
@@ -26,6 +27,7 @@ pub struct AppState {
     pub media: Arc<MediaServer>,
     pub follows: Arc<FollowService>,
     pub recorder: Arc<RecorderManager>,
+    pub auto_record: Arc<AutoRecordService>,
     pub editor: Arc<EditorManager>,
     pub quitting: AtomicBool,
 }
@@ -74,6 +76,8 @@ impl AppState {
             library.clone(),
             media.clone(),
         );
+        let auto_record =
+            AutoRecordService::new(follows.clone(), library.clone(), recorder.clone());
         Ok(Arc::new(Self {
             paths,
             settings,
@@ -84,6 +88,7 @@ impl AppState {
             media,
             follows,
             recorder,
+            auto_record,
             editor,
             quitting: AtomicBool::new(false),
         }))
@@ -126,6 +131,9 @@ pub fn wire_callbacks(app: &AppHandle, state: &Arc<AppState>) {
             let _ = rebuild_tray_menu(&handle);
             sync_keep_awake(&handle);
             if let Some(state) = handle.try_state::<Arc<AppState>>() {
+                if state.auto_record.on_session_finished(&view) {
+                    let _ = handle.emit("follows://changed", ());
+                }
                 if state.settings.read().notifications {
                     use tauri_plugin_notification::NotificationExt;
                     let (title, body) = match view.status {
@@ -193,6 +201,7 @@ pub(crate) fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result
                 crate::recorder::models::SessionStatus::Starting
                     | crate::recorder::models::SessionStatus::Recording
                     | crate::recorder::models::SessionStatus::Reconnecting
+                    | crate::recorder::models::SessionStatus::Waiting
             )
         })
         .count();
@@ -271,7 +280,7 @@ pub fn request_quit(app: &AppHandle, state: &Arc<AppState>) {
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
-    state.recorder.request_stop_all();
+    state.recorder.stop_all_for_shutdown();
     state.editor.cancel_all();
     let app = app.clone();
     let state = state.clone();

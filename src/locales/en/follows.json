@@ -1,7 +1,7 @@
 {
   "header": {
     "title": "Follows",
-    "description": "Followed channels saved on this device. Covers are cached locally (refreshed every 24 hours), and live status is refreshed in the background at each item's configured interval. Resolve a link on the Record page to add a follow."
+    "description": "Followed channels saved on this device. Covers are cached locally (refreshed every 24 hours), live status is refreshed in the background at each item's configured interval, and each streamer can enable record when live. Resolve a link on the Record page to add a follow."
   },
   "counts": {
     "follows_one": "{{count}} follow",
@@ -62,11 +62,18 @@
     "neverChecked": "Never checked",
     "refresh": "Refresh",
     "record": "Record now",
-    "unfollowAria": "Unfollow"
+    "unfollowAria": "Unfollow",
+    "autoRecord": "Record when live",
+    "autoRecordHint": "Checks live status at the follow's refresh interval; starts recording automatically and merges interruptions or brief offline gaps in the same broadcast.",
+    "autoRecordNeedsInterval": "Choose a refresh interval before enabling record when live.",
+    "autoRecordSuppressed": "Auto-record was stopped manually for this broadcast; it re-arms after the streamer goes offline.",
+    "autoRecordAria": "Record “{{title}}” when live"
   },
   "toasts": {
     "refreshed": "Refreshed “{{title}}”",
     "recordingStarted": "Started recording “{{title}}”",
+    "autoRecordOn": "Record when live enabled for “{{title}}”",
+    "autoRecordOff": "Record when live disabled for “{{title}}”",
     "intervalSet": {
       "minutes_one": "Scheduled refresh set to every minute",
       "minutes_other": "Scheduled refresh set to every {{count}} minutes",

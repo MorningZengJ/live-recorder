@@ -47,7 +47,7 @@
   },
   "recoveries": {
     "title": "Recordings to recover",
-    "note": "Segments stay on disk and are never deleted automatically",
+    "note": "Ended or interrupted recordings are finalized automatically; only failed segments stay here so you can resume, save manually, or discard them.",
     "statusInterrupted": "Recording interrupted",
     "statusUnfinished": "Unfinished",
     "runs_one": "{{count}} run",
@@ -96,6 +96,7 @@
     "starting": "Starting",
     "pulling": "Pulling the live stream, waiting for the first segment…",
     "reconnecting": "Connection lost. Re-resolving the stream and reconnecting…",
+    "waiting": "The live stream ended. Waiting for it to resume so it can be merged into the same video…",
     "preview": "Segments are being written continuously. Open the preview to watch anytime.",
     "recording": "Recording in progress",
     "finalizingNote": "Finalizing the video losslessly. Please wait; segments are still kept locally.",

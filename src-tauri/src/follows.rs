@@ -73,6 +73,8 @@ impl FollowService {
                     status: "unknown".to_string(),
                     last_error: None,
                     refresh_interval_seconds: DEFAULT_REFRESH_SECONDS,
+                    auto_record: false,
+                    auto_record_suppressed: false,
                     last_checked_ms: 0,
                     last_checked_at: None,
                     added_at: now_iso.clone(),
@@ -130,6 +132,30 @@ impl FollowService {
         })
     }
 
+    /// Refresh live status without forcing a cover download. Used by auto-record at
+    /// startup and when the switch is enabled.
+    pub fn refresh_status(&self, id: &str) -> AppResult<FollowMutationResult> {
+        let follow = self
+            .library
+            .follow_get(id)?
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))?;
+        if !self.begin_inflight(id) {
+            return Ok(FollowMutationResult {
+                follow,
+                created: false,
+                warning: Some(t!("follows.refresh_in_progress").to_string()),
+            });
+        }
+        let result = self.refresh_inner(follow, false);
+        self.end_inflight(id);
+        let (follow, warning) = result?;
+        Ok(FollowMutationResult {
+            follow,
+            created: false,
+            warning,
+        })
+    }
+
     pub fn set_interval(&self, id: &str, seconds: i64) -> AppResult<Follow> {
         if seconds != 0 && !(MIN_REFRESH_SECONDS..=MAX_REFRESH_SECONDS).contains(&seconds) {
             return Err(AppError::invalid_input(
@@ -139,8 +165,29 @@ impl FollowService {
         if self.library.follow_get(id)?.is_none() {
             return Err(AppError::not_found(t!("nouns.follow_item")));
         }
+        let now = util::now_iso();
+        self.library.follow_set_interval(id, seconds, &now)?;
+        if seconds == 0 {
+            // Automatic recording needs periodic checks; turning checks off also disarms it.
+            self.library.follow_set_auto_record(id, false, &now)?;
+        }
         self.library
-            .follow_set_interval(id, seconds, &util::now_iso())?;
+            .follow_get(id)?
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))
+    }
+
+    pub fn set_auto_record(&self, id: &str, enabled: bool) -> AppResult<Follow> {
+        let follow = self
+            .library
+            .follow_get(id)?
+            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))?;
+        if enabled && follow.refresh_interval_seconds <= 0 {
+            return Err(AppError::invalid_input(
+                t!("follows.auto_record_requires_interval").to_string(),
+            ));
+        }
+        self.library
+            .follow_set_auto_record(id, enabled, &util::now_iso())?;
         self.library
             .follow_get(id)?
             .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))
@@ -160,11 +207,12 @@ impl FollowService {
     }
 
     /// Called by the scheduler. Refreshes due live-status checks first, then due covers.
-    /// Returns the number of changes so the caller can emit a UI event.
-    pub fn refresh_due(&self, now_ms: i64) -> usize {
-        let mut changed = 0usize;
+    /// Returns the refreshed follows (for auto-record evaluation) plus a change count so the
+    /// caller can emit a UI event.
+    pub fn refresh_due(&self, now_ms: i64) -> RefreshDueResult {
+        let mut result = RefreshDueResult::default();
         let Ok(follows) = self.library.follow_list() else {
-            return 0;
+            return result;
         };
         for follow in follows {
             if !interval_due(
@@ -178,15 +226,16 @@ impl FollowService {
                 continue;
             }
             let follow_id = follow.id.clone();
-            let result = self.refresh_inner(follow, false);
+            let outcome = self.refresh_inner(follow, false);
             self.end_inflight(&follow_id);
-            if result.is_ok() {
-                changed += 1;
+            if let Ok((follow, _)) = outcome {
+                result.changed += 1;
+                result.refreshed.push(follow);
             }
         }
         // Re-read after status refreshes: cover checks are independent of the status interval.
         let Ok(follows) = self.library.follow_list() else {
-            return changed;
+            return result;
         };
         for follow in follows {
             if follow.avatar_url.is_none() || follow.plugin_id.is_none() {
@@ -198,13 +247,13 @@ impl FollowService {
             if !self.begin_inflight(&follow.id) {
                 continue;
             }
-            let result = self.refresh_cover_only(&follow, now_ms);
+            let outcome = self.refresh_cover_only(&follow, now_ms);
             self.end_inflight(&follow.id);
-            if result.is_ok() {
-                changed += 1;
+            if outcome.is_ok() {
+                result.changed += 1;
             }
         }
-        changed
+        result
     }
 
     fn refresh_inner(
@@ -388,20 +437,36 @@ fn remove_file_if_exists(path: &Path) {
     }
 }
 
+#[derive(Default)]
+pub struct RefreshDueResult {
+    pub changed: usize,
+    pub refreshed: Vec<Follow>,
+}
+
 /// Background scheduler: every 15 seconds refreshes due live statuses and 24h-stale covers.
 /// It runs while the app process (including the tray) is alive; on next launch due items catch up.
 pub fn spawn_scheduler(app: AppHandle, state: Arc<AppState>) {
     let _ = std::thread::Builder::new()
         .name("follows-scheduler".into())
-        .spawn(move || loop {
-            if state.quitting.load(Ordering::SeqCst) {
-                break;
+        .spawn(move || {
+            // Catch currently-live auto-record follows immediately at startup instead of waiting
+            // for their regular interval.
+            state.auto_record.startup_sweep();
+            let _ = app.emit("follows://changed", ());
+            loop {
+                if state.quitting.load(Ordering::SeqCst) {
+                    break;
+                }
+                let outcome = state.follows.refresh_due(util::now_ms());
+                if outcome.changed > 0 {
+                    let _ = app.emit("follows://changed", ());
+                }
+                for follow in &outcome.refreshed {
+                    state.auto_record.on_follow_refreshed(follow);
+                }
+                state.auto_record.tick();
+                std::thread::sleep(Duration::from_secs(15));
             }
-            let changed = state.follows.refresh_due(util::now_ms());
-            if changed > 0 {
-                let _ = app.emit("follows://changed", ());
-            }
-            std::thread::sleep(Duration::from_secs(15));
         });
 }
 
@@ -417,6 +482,51 @@ mod tests {
         assert!(!interval_due(60, now - 59_000, now));
         assert!(interval_due(60, now - 60_000, now));
         assert!(interval_due(1800, now - 1_800_000, now));
+    }
+
+    #[test]
+    fn set_auto_record_requires_interval_and_disables_when_interval_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let library = Arc::new(
+            crate::library::Library::new(&tmp.path().join("lib.db"), tmp.path().join("thumbs"))
+                .unwrap(),
+        );
+        let plugins = crate::plugins::manager::PluginManager::new(
+            crate::config::AppPaths::new(tmp.path().join("data"), tmp.path().join("out")),
+            false,
+        )
+        .unwrap();
+        let service = FollowService::new(plugins, library.clone(), tmp.path().join("covers"));
+        let follow = crate::library::Follow {
+            id: "f1".into(),
+            url: "https://example.com/a".into(),
+            title: "A".into(),
+            author: None,
+            avatar_url: None,
+            cover_path: None,
+            cover_updated_ms: 0,
+            cover_checked_ms: 0,
+            plugin_id: None,
+            plugin_name: None,
+            status: "unknown".into(),
+            last_error: None,
+            refresh_interval_seconds: 0,
+            auto_record: false,
+            auto_record_suppressed: false,
+            last_checked_ms: 0,
+            last_checked_at: None,
+            added_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            cover_url: None,
+        };
+        library.follow_insert(&follow).unwrap();
+        assert!(service.set_auto_record("f1", true).is_err());
+
+        service.set_interval("f1", 60).unwrap();
+        assert!(service.set_auto_record("f1", true).unwrap().auto_record);
+        let disabled = service.set_interval("f1", 0).unwrap();
+        assert!(!disabled.auto_record);
+        assert_eq!(disabled.refresh_interval_seconds, 0);
     }
 
     #[test]

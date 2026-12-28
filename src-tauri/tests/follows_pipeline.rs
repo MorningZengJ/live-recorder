@@ -212,7 +212,11 @@ fn follows_pipeline_with_mock_plugin() {
     due.last_checked_ms = old_ms;
     library.follow_update_status(&due).unwrap();
     let changed = follows.refresh_due(util::now_ms());
-    assert!(changed >= 1, "due status refresh should report a change");
+    assert!(
+        changed.changed >= 1,
+        "due status refresh should report a change"
+    );
+    assert!(changed.refreshed.iter().any(|f| f.id == offline.follow.id));
     let checked = library.follow_get(&offline.follow.id).unwrap().unwrap();
     assert!(checked.last_checked_ms > old_ms);
 
@@ -221,14 +225,14 @@ fn follows_pipeline_with_mock_plugin() {
     let mut disabled = library.follow_get(&offline.follow.id).unwrap().unwrap();
     disabled.last_checked_ms = old_ms;
     library.follow_update_status(&disabled).unwrap();
-    assert_eq!(follows.refresh_due(util::now_ms()), 0);
+    assert_eq!(follows.refresh_due(util::now_ms()).changed, 0);
 
     // 5. Cover-only refresh when the cached cover is older than 24h.
     library
         .follow_set_cover_checked(&added.follow.id, util::now_ms() - COVER_TTL_MS - 5_000)
         .unwrap();
     let changed = follows.refresh_due(util::now_ms());
-    assert!(changed >= 1, "stale cover should be refreshed");
+    assert!(changed.changed >= 1, "stale cover should be refreshed");
     let after_cover = library.follow_get(&added.follow.id).unwrap().unwrap();
     assert!(after_cover.cover_checked_ms > old_ms);
     assert!(cover.is_file());

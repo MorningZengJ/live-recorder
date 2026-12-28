@@ -28,6 +28,7 @@
   },
   "notes": {
     "liveSource": "预览直接来自正在写入的录制分片，关闭此页不影响录制",
+    "waiting": "直播流已结束，正在等待复播；复播后会继续写入同一个视频",
     "finalizing": "正在合成，完成后自动切换为成片"
   },
   "actions": {
@@ -48,6 +49,7 @@
     "runsValue_other": "{{count}} 段",
     "encodingSpeed": "编码速度 {{speed}}",
     "receiving": "正在接收直播数据",
+    "waiting": "等待直播复播",
     "plugin": "插件",
     "started": "开始时间",
     "reconnects": "重连次数",
@@ -58,7 +60,7 @@
   },
   "processNote": {
     "title": "录制运行在后端进程中",
-    "description": "关闭窗口会隐藏到系统托盘，录制、预览服务与合成都不会中断。若应用异常退出，已写入的分片仍可在录制页恢复。"
+    "description": "关闭窗口会隐藏到系统托盘，录制、预览服务与合成都不会中断。若应用异常退出，下次启动会自动合成遗留的分片；合成失败时可在录制页手动恢复。"
   },
   "player": {
     "errors": {

@@ -65,7 +65,15 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
 
   const sessions = bootstrap.sessions;
   const activeSessions = useMemo(
-    () => sessions.filter((s) => s.status === "starting" || s.status === "recording" || s.status === "reconnecting" || s.status === "finalizing"),
+    () =>
+      sessions.filter(
+        (s) =>
+          s.status === "starting" ||
+          s.status === "recording" ||
+          s.status === "reconnecting" ||
+          s.status === "waiting" ||
+          s.status === "finalizing",
+      ),
     [sessions],
   );
   const recentSessions = useMemo(
@@ -754,7 +762,9 @@ function SessionCard({
 
   return (
     <div className="panel relative overflow-hidden p-5">
-      {(session.status === "recording" || session.status === "reconnecting") && (
+      {(session.status === "recording" ||
+        session.status === "reconnecting" ||
+        session.status === "waiting") && (
         <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-rec-500/70 to-transparent" />
       )}
       <div className="flex items-start justify-between gap-3">
@@ -762,7 +772,7 @@ function SessionCard({
           <div className="flex flex-wrap items-center gap-2">
             <SessionStatusBadge status={session.status} />
             {session.reconnectAttempt > 0 && session.status === "reconnecting" && (
-              <span className="font-mono text-[10.5px] text-warn-400/80">{session.reconnectAttempt}/3</span>
+              <span className="font-mono text-[10.5px] text-warn-400/80">{session.reconnectAttempt}</span>
             )}
           </div>
           <h3 className="mt-2 truncate font-display text-[16px] font-semibold tracking-tight text-paper">
@@ -812,9 +822,11 @@ function SessionCard({
               ? t("session.pulling")
               : session.status === "reconnecting"
                 ? session.error ?? t("session.reconnecting")
-                : session.previewUrl
-                  ? t("session.preview")
-                  : t("session.recording")}
+                : session.status === "waiting"
+                  ? session.error ?? t("session.waiting")
+                  : session.previewUrl
+                    ? t("session.preview")
+                    : t("session.recording")}
           </span>
           {session.previewUrl && (
             <button

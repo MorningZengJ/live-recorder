@@ -315,7 +315,7 @@ export default function App() {
   }
 
   const activeCount = bootstrap.sessions.filter((s) =>
-    ["starting", "recording", "reconnecting", "finalizing"].includes(s.status),
+    ["starting", "recording", "reconnecting", "waiting", "finalizing"].includes(s.status),
   ).length;
 
   let content: React.ReactNode;

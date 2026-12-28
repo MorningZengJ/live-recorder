@@ -1,4 +1,4 @@
-import { Check, Loader2, Radio, RefreshCw, TriangleAlert, WifiOff } from "lucide-react";
+import { Check, Clock3, Loader2, Radio, RefreshCw, TriangleAlert, WifiOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SessionStatus } from "../lib/types";
 import { cx } from "../lib/format";
@@ -9,6 +9,7 @@ export function SessionStatusBadge({ status, className }: { status: SessionStatu
     starting: { icon: <Loader2 size={11} className="animate-spin" />, cls: "border-white/10 bg-white/[0.05] text-paper/65" },
     recording: { icon: <span className="live-dot" />, cls: "border-rec-500/30 bg-rec-500/[0.1] text-rec-400" },
     reconnecting: { icon: <RefreshCw size={11} className="animate-spin" />, cls: "border-warn-400/30 bg-warn-400/[0.09] text-warn-400" },
+    waiting: { icon: <Clock3 size={11} />, cls: "border-warn-400/30 bg-warn-400/[0.09] text-warn-400" },
     finalizing: { icon: <Loader2 size={11} className="animate-spin" />, cls: "border-info-400/30 bg-info-400/[0.09] text-info-400" },
     completed: { icon: <Check size={11} />, cls: "border-ok-500/30 bg-ok-500/[0.1] text-ok-400" },
     interrupted: { icon: <WifiOff size={11} />, cls: "border-warn-400/30 bg-warn-400/[0.09] text-warn-400" },

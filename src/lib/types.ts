@@ -19,6 +19,7 @@ export interface Settings {
   folderByStreamer: boolean;
   maxConcurrent: number;
   autoReconnect: boolean;
+  resumeWaitSeconds: number;
   closeToTray: boolean;
   autostart: boolean;
   notifications: boolean;
@@ -104,10 +105,13 @@ export type SessionStatus =
   | "starting"
   | "recording"
   | "reconnecting"
+  | "waiting"
   | "finalizing"
   | "completed"
   | "interrupted"
   | "failed";
+
+export type StopReason = "user" | "shutdown" | "natural" | "timeout";
 
 export interface SessionView {
   id: string;
@@ -135,6 +139,9 @@ export interface SessionView {
   error?: string | null;
   errorDetails?: string | null;
   endedAt?: string | null;
+  followId?: string | null;
+  autoStarted: boolean;
+  stopReason?: StopReason | null;
 }
 
 export interface RecoveryItem {
@@ -229,6 +236,8 @@ export interface FollowItem {
   status: FollowStatus;
   lastError?: string | null;
   refreshIntervalSeconds: number;
+  autoRecord: boolean;
+  autoRecordSuppressed: boolean;
   lastCheckedAt?: string | null;
   addedAt: string;
   updatedAt: string;

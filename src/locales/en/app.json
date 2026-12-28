@@ -4,7 +4,7 @@
   "retry": "Retry",
   "quit": {
     "title": "Stop recording and quit?",
-    "message": "There are <strong>{{count}}</strong> active recording tasks. Quitting stops the recordings, flushes all segments, and tries to finalize the video, which can take a while.<br/><br/>Do not force-kill the process while finalizing, otherwise the unfinished recording will need to be recovered on the next launch.",
+    "message": "There are <strong>{{count}}</strong> active recording tasks. Quitting stops the recordings, flushes all segments, and tries to finalize the video, which can take a while.<br/><br/>Do not force-kill the process while finalizing, otherwise unfinished recordings will be finalized automatically on the next launch.",
     "confirm": "Stop and quit",
     "stopping": "Stopping…",
     "cancel": "Keep recording"

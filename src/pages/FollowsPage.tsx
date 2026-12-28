@@ -22,6 +22,7 @@ import {
   ConfirmDialog,
   EmptyState,
   PageHeader,
+  Toggle,
 } from "../components/ui";
 
 interface FollowsPageProps {
@@ -97,6 +98,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [startingId, setStartingId] = useState<string | null>(null);
   const [intervalBusyId, setIntervalBusyId] = useState<string | null>(null);
+  const [autoBusyId, setAutoBusyId] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FollowItem | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -200,6 +202,25 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
       notify("error", normalizeError(e).message);
     } finally {
       setIntervalBusyId(null);
+    }
+  };
+
+  const setAutoRecordFor = async (follow: FollowItem, enabled: boolean) => {
+    setAutoBusyId(follow.id);
+    try {
+      await api.followSetAutoRecord(follow.id, enabled);
+      notify(
+        "success",
+        enabled
+          ? t("toasts.autoRecordOn", { title: follow.title })
+          : t("toasts.autoRecordOff", { title: follow.title }),
+      );
+      onRefresh();
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+      onRefresh();
+    } finally {
+      setAutoBusyId(null);
     }
   };
 
@@ -356,8 +377,10 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                   starting={startingId === follow.id}
                   recordBusy={startingId !== null}
                   intervalBusy={intervalBusyId === follow.id}
+                  autoBusy={autoBusyId === follow.id}
                   onRefresh={refreshFollow}
                   onSetInterval={setIntervalFor}
+                  onSetAutoRecord={setAutoRecordFor}
                   onRemove={setRemoveTarget}
                   onRecord={startRecording}
                   notify={notify}
@@ -389,8 +412,10 @@ function FollowCard({
   starting,
   recordBusy,
   intervalBusy,
+  autoBusy,
   onRefresh,
   onSetInterval,
+  onSetAutoRecord,
   onRemove,
   onRecord,
   notify,
@@ -401,8 +426,10 @@ function FollowCard({
   starting: boolean;
   recordBusy: boolean;
   intervalBusy: boolean;
+  autoBusy: boolean;
   onRefresh: (follow: FollowItem) => void;
   onSetInterval: (follow: FollowItem, seconds: number) => void;
+  onSetAutoRecord: (follow: FollowItem, enabled: boolean) => void;
   onRemove: (follow: FollowItem) => void;
   onRecord: (follow: FollowItem) => void;
   notify: (kind: "success" | "error" | "info", message: string) => void;
@@ -530,6 +557,32 @@ function FollowCard({
             {follow.lastError}
           </div>
         )}
+
+        <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11.5px] font-medium text-paper/85">
+                {t("card.autoRecord")}
+              </div>
+              <div className="mt-0.5 text-[10.5px] leading-snug text-muted">
+                {follow.refreshIntervalSeconds <= 0 && !follow.autoRecord
+                  ? t("card.autoRecordNeedsInterval")
+                  : t("card.autoRecordHint")}
+              </div>
+            </div>
+            <Toggle
+              checked={follow.autoRecord}
+              disabled={intervalBusy || autoBusy || (!follow.autoRecord && follow.refreshIntervalSeconds <= 0)}
+              onChange={(next) => onSetAutoRecord(follow, next)}
+              label={t("card.autoRecordAria", { title: follow.title })}
+            />
+          </div>
+          {follow.autoRecord && follow.autoRecordSuppressed && (
+            <div className="mt-2 rounded-lg border border-warn-400/20 bg-warn-400/[0.06] px-2.5 py-1.5 text-[10.5px] leading-snug text-warn-400">
+              {t("card.autoRecordSuppressed")}
+            </div>
+          )}
+        </div>
 
         <div className="mt-3 rounded-xl border border-white/[0.055] bg-black/15 p-3">
           <div className="flex items-center justify-between gap-2">

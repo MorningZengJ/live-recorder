@@ -52,6 +52,7 @@ pub fn run() {
             app.manage(state.clone());
             wire_callbacks(&handle, &state);
             setup_tray(&handle)?;
+            state.recorder.start_orphan_recovery();
             crate::follows::spawn_scheduler(handle.clone(), state.clone());
             let warm_state = state.clone();
             let _ = std::thread::Builder::new()
@@ -120,6 +121,7 @@ pub fn run() {
             commands::follow_refresh,
             commands::follow_remove,
             commands::follow_set_interval,
+            commands::follow_set_auto_record,
             commands::quit_app,
             commands::save_settings,
             commands::set_language,

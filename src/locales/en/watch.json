@@ -28,6 +28,7 @@
   },
   "notes": {
     "liveSource": "The preview comes directly from the segments being recorded. Closing this page won't affect the recording.",
+    "waiting": "The stream ended. Waiting for it to resume so it can be merged into the same video.",
     "finalizing": "Finalizing. The finished video will open automatically when ready."
   },
   "actions": {
@@ -49,6 +50,7 @@
     "runsValue_other": "{{count}} runs",
     "encodingSpeed": "Encoding speed {{speed}}",
     "receiving": "Receiving live data",
+    "waiting": "Waiting for the stream to resume",
     "plugin": "Plugin",
     "started": "Started",
     "reconnects": "Reconnect attempts",
@@ -59,7 +61,7 @@
   },
   "processNote": {
     "title": "Recording runs in the backend process",
-    "description": "Closing the window hides the app to the system tray; recording, the preview service, and finalizing all keep running. If the app exits unexpectedly, written segments can still be recovered from the Record page."
+    "description": "Closing the window hides the app to the system tray; recording, the preview service, and finalizing all keep running. If the app exits unexpectedly, leftover segments are finalized automatically on next launch; if that fails, they can still be recovered from the Record page."
   },
   "player": {
     "errors": {

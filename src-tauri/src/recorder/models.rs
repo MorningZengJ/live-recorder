@@ -6,6 +6,7 @@ pub enum SessionStatus {
     Starting,
     Recording,
     Reconnecting,
+    Waiting,
     Finalizing,
     Completed,
     Interrupted,
@@ -19,11 +20,15 @@ impl SessionStatus {
             SessionStatus::Starting
                 | SessionStatus::Recording
                 | SessionStatus::Reconnecting
+                | SessionStatus::Waiting
                 | SessionStatus::Finalizing
         )
     }
+    /// True while the session actually holds a capture slot (an ffmpeg process is being
+    /// started or is running). Waiting/reconnecting sessions release the slot so other
+    /// recordings can use it while they wait for the stream to resume.
     pub fn is_recording(&self) -> bool {
-        matches!(self, SessionStatus::Recording | SessionStatus::Reconnecting)
+        matches!(self, SessionStatus::Recording)
     }
     pub fn is_terminal(&self) -> bool {
         matches!(
@@ -31,6 +36,16 @@ impl SessionStatus {
             SessionStatus::Completed | SessionStatus::Interrupted | SessionStatus::Failed
         )
     }
+}
+
+/// Why a recording session entered finalization.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    User,
+    Shutdown,
+    Natural,
+    Timeout,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -81,6 +96,14 @@ pub struct SessionFile {
     pub segment_seconds: u32,
     #[serde(default)]
     pub elapsed_ms: i64,
+    /// Follow item that started this session, when it originated from the watchlist.
+    #[serde(default)]
+    pub follow_id: Option<String>,
+    /// True when the session was started by the automatic record-on-live scheduler.
+    #[serde(default)]
+    pub auto_started: bool,
+    #[serde(default)]
+    pub stop_reason: Option<StopReason>,
 }
 
 fn default_template() -> String {
@@ -118,6 +141,9 @@ pub struct SessionView {
     pub error: Option<String>,
     pub error_details: Option<String>,
     pub ended_at: Option<String>,
+    pub follow_id: Option<String>,
+    pub auto_started: bool,
+    pub stop_reason: Option<StopReason>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

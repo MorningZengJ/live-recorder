@@ -3,17 +3,22 @@
 
 use live_recorder_lib::config::{AppPaths, Settings};
 use live_recorder_lib::ffmpeg::manager::{hidden_command, probe_version, FfmpegManager};
+use live_recorder_lib::follows::FollowService;
 use live_recorder_lib::library::Library;
 use live_recorder_lib::media::MediaServer;
 use live_recorder_lib::plugins::manager::PluginManager;
+use live_recorder_lib::recorder::auto_record::AutoRecordService;
 use live_recorder_lib::recorder::manager::RecorderManager;
-use live_recorder_lib::recorder::models::SessionStatus;
+use live_recorder_lib::recorder::models::{
+    RunRecord, SessionFile, SessionStatus, SessionView, StopReason,
+};
 use parking_lot::RwLock;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct StaticHlsServer {
@@ -131,7 +136,7 @@ fn write_test_plugin(dir: &Path) {
             "version": "1.0.0",
             "apiVersion": 1,
             "entry": "dist/index.js",
-            "match": ["http://127.0.0.1/*"],
+            "match": ["http://127.0.0.1*/*"],
             "permissions": { "network": ["127.0.0.1"] }
         }"#,
     )
@@ -151,6 +156,227 @@ fn write_test_plugin(dir: &Path) {
         };"#,
     )
     .unwrap();
+}
+
+struct HlsStageState {
+    current: Option<usize>,
+    end_requested: bool,
+    next: Option<usize>,
+}
+
+/// Serves HLS stages as a live playlist (without ENDLIST) until `end_current` is called;
+/// that response carries ENDLIST and the server advances to `next` (or 404 when `None`).
+/// Segment URLs carry the stage index so in-flight requests stay isolated.
+struct ControllableHlsServer {
+    port: u16,
+    state: Arc<Mutex<HlsStageState>>,
+    segment_requests: Arc<AtomicUsize>,
+}
+
+impl ControllableHlsServer {
+    fn start(dirs: Vec<PathBuf>) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = Arc::new(Mutex::new(HlsStageState {
+            current: Some(0),
+            end_requested: false,
+            next: None,
+        }));
+        let segment_requests = Arc::new(AtomicUsize::new(0));
+        let shared_state = state.clone();
+        let shared_segments = segment_requests.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut stream) = conn else { continue };
+                let mut buffer = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buffer) else {
+                    continue;
+                };
+                let req = String::from_utf8_lossy(&buffer[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let path = path.split('?').next().unwrap_or("/");
+                let (bytes, content_type) = if path == "/live.m3u8" {
+                    let selected = {
+                        let mut st = shared_state.lock().unwrap();
+                        match st.current {
+                            Some(idx) => {
+                                let serve_end = st.end_requested;
+                                if serve_end {
+                                    st.current = st.next.take();
+                                    st.end_requested = false;
+                                }
+                                Some((idx, serve_end))
+                            }
+                            None => None,
+                        }
+                    };
+                    match selected
+                        .and_then(|(idx, serve_end)| dirs.get(idx).map(|dir| (idx, dir, serve_end)))
+                    {
+                        Some((idx, dir, serve_end)) => {
+                            let playlist =
+                                fs::read_to_string(dir.join("live.m3u8")).unwrap_or_default();
+                            let mut body = playlist.replace("seg_", &format!("s{idx}/seg_"));
+                            if !serve_end {
+                                body = body
+                                    .lines()
+                                    .filter(|line| {
+                                        !line.trim().eq_ignore_ascii_case("#EXT-X-ENDLIST")
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                body.push('\n');
+                            }
+                            (body.into_bytes(), "application/vnd.apple.mpegurl")
+                        }
+                        None => (Vec::new(), ""),
+                    }
+                } else if let Some(rest) = path.strip_prefix("/s") {
+                    let mut parts = rest.splitn(2, '/');
+                    let idx = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let file = parts.next().unwrap_or("");
+                    match idx.and_then(|i| dirs.get(i).map(|d| (i, d))) {
+                        Some((i, dir)) if path.starts_with(&format!("/s{i}/")) => {
+                            let file_path = dir.join(file);
+                            if file_path.is_file() {
+                                shared_segments.fetch_add(1, Ordering::SeqCst);
+                                (fs::read(&file_path).unwrap_or_default(), "video/mp2t")
+                            } else {
+                                (Vec::new(), "")
+                            }
+                        }
+                        _ => (Vec::new(), ""),
+                    }
+                } else {
+                    (Vec::new(), "")
+                };
+                if content_type.is_empty() {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = stream.write_all(&bytes);
+            }
+        });
+        Self {
+            port,
+            state,
+            segment_requests,
+        }
+    }
+
+    fn end_current(&self, next: Option<usize>) {
+        let mut st = self.state.lock().unwrap();
+        st.end_requested = true;
+        st.next = next;
+    }
+}
+
+fn setup_recorder(
+    tmp: &tempfile::TempDir,
+    mut settings: Settings,
+) -> (
+    Arc<RecorderManager>,
+    Arc<Library>,
+    AppPaths,
+    Arc<PluginManager>,
+) {
+    let data_dir = tmp.path().join("appdata");
+    let output_dir = tmp.path().join("recordings");
+    let paths = AppPaths::new(data_dir, output_dir.clone());
+    paths.ensure_dirs().unwrap();
+    settings.output_dir = output_dir.to_string_lossy().to_string();
+    let settings = Arc::new(RwLock::new(settings));
+    let ffmpeg_manager = Arc::new(FfmpegManager::new(paths.clone(), None, None));
+    let library =
+        Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).expect("library"));
+    let media = MediaServer::start(library.clone()).expect("media server");
+    let plugins = PluginManager::new(paths.clone(), false).expect("plugin manager");
+    let plugin_source = tmp.path().join("test-plugin");
+    write_test_plugin(&plugin_source);
+    let staged = plugins
+        .inspect_local_folder(&plugin_source)
+        .expect("stage plugin");
+    let approved = staged.network_permissions.clone();
+    plugins
+        .activate_staged(&staged.staging_id, approved)
+        .expect("activate plugin");
+    let recorder = RecorderManager::new(
+        paths.clone(),
+        settings,
+        plugins.clone(),
+        ffmpeg_manager,
+        library.clone(),
+        media,
+    );
+    (recorder, library, paths, plugins)
+}
+
+fn wait_session<F: Fn(&SessionView) -> bool>(
+    recorder: &Arc<RecorderManager>,
+    session_id: &str,
+    timeout: Duration,
+    predicate: F,
+) -> SessionView {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let sessions = recorder.sessions_snapshot();
+        let view = sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned()
+            .expect("session present");
+        if predicate(&view) {
+            return view;
+        }
+        if Instant::now() > deadline {
+            panic!(
+                "recording did not reach expected state in time: status={:?} runs={} error={:?} details={:?}",
+                view.status, view.runs, view.error, view.error_details
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_terminal(
+    recorder: &Arc<RecorderManager>,
+    session_id: &str,
+    timeout: Duration,
+) -> SessionView {
+    wait_session(recorder, session_id, timeout, |view| {
+        view.status.is_terminal()
+    })
+}
+
+fn require_ffmpeg() -> Option<(PathBuf, PathBuf)> {
+    let ffmpeg = which::which(if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    })
+    .ok()?;
+    let ffprobe = which::which(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    })
+    .ok()?;
+    if probe_version(&ffmpeg).is_none() || probe_version(&ffprobe).is_none() {
+        eprintln!("SKIP: ffmpeg/ffprobe not usable");
+        return None;
+    }
+    Some((ffmpeg, ffprobe))
 }
 
 #[test]
@@ -194,6 +420,7 @@ fn records_live_hls_and_saves_mp4() {
         output_dir: output_dir.to_string_lossy().to_string(),
         filename_template: "it-{title}".to_string(),
         auto_reconnect: true,
+        resume_wait_seconds: 0,
         max_concurrent: 3,
         ..Settings::default()
     };
@@ -280,6 +507,297 @@ fn records_live_hls_and_saves_mp4() {
 
     // Stop the worker threads cleanly; all sessions are terminal at this point.
     assert_eq!(recorder.active_count(), 0);
+}
+
+#[test]
+fn merges_resumed_runs_into_one_recording() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let first_dir = tmp.path().join("hls-first");
+    let second_dir = tmp.path().join("hls-second");
+    generate_hls(&ffmpeg, &first_dir);
+    generate_hls(&ffmpeg, &second_dir);
+    let server = ControllableHlsServer::start(vec![first_dir, second_dir]);
+    let stream_url = format!("http://127.0.0.1:{}/live.m3u8", server.port);
+    let (recorder, library, _paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "merge-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 5,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let started = recorder
+        .start_recording(&stream_url, "dev.test.integration", Some("source"))
+        .expect("start recording");
+    // Let the first run consume some segments from stage 0, then end it and advance to stage 1.
+    wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording && server.segment_requests.load(Ordering::SeqCst) > 0
+    });
+    server.end_current(Some(1));
+    wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording && v.runs >= 2
+    });
+    // End the resumed run; the next resolve gets a 404 and times out into finalization.
+    server.end_current(None);
+    let final_view = wait_terminal(&recorder, &started.id, Duration::from_secs(60));
+    assert_eq!(
+        final_view.status,
+        SessionStatus::Completed,
+        "recording failed: {:?} / {:?}",
+        final_view.error,
+        final_view.error_details
+    );
+    assert!(
+        final_view.runs >= 2,
+        "resumed stream should append a second run to the same session"
+    );
+    let recordings = library.list(None).unwrap();
+    assert_eq!(recordings.len(), 1, "expected one merged recording");
+    assert!(
+        recordings[0].duration_ms > 10_000,
+        "merged duration should cover both runs: {}",
+        recordings[0].duration_ms
+    );
+    assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn finalizes_automatically_when_stream_does_not_resume() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-only");
+    generate_hls(&ffmpeg, &media_dir);
+    let server = ControllableHlsServer::start(vec![media_dir]);
+    let stream_url = format!("http://127.0.0.1:{}/live.m3u8", server.port);
+    let (recorder, library, _paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "timeout-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 1,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let started = recorder
+        .start_recording(&stream_url, "dev.test.integration", Some("source"))
+        .expect("start recording");
+    wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording && server.segment_requests.load(Ordering::SeqCst) > 0
+    });
+    server.end_current(None);
+    let final_view = wait_terminal(&recorder, &started.id, Duration::from_secs(60));
+    assert_eq!(
+        final_view.status,
+        SessionStatus::Completed,
+        "recording failed: {:?} / {:?}",
+        final_view.error,
+        final_view.error_details
+    );
+    assert!(final_view.runs >= 1);
+    assert_eq!(library.list(None).unwrap().len(), 1);
+    assert!(
+        recorder.list_recoveries().is_empty(),
+        "timed-out sessions must not be left for manual recovery"
+    );
+}
+
+#[test]
+fn finalizes_orphaned_work_directory_on_startup() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-orphan");
+    generate_hls(&ffmpeg, &media_dir);
+    let (recorder, library, paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "orphan-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 0,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let session_id = "orphan-session";
+    let work_dir = paths.data_dir.join("work").join(session_id);
+    let run_dir = work_dir.join("runs").join("0001");
+    fs::create_dir_all(&run_dir).unwrap();
+    for entry in fs::read_dir(&media_dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            fs::copy(entry.path(), run_dir.join(entry.file_name())).unwrap();
+        }
+    }
+    let now = live_recorder_lib::util::now_iso();
+    let session = SessionFile {
+        id: session_id.to_string(),
+        url: "http://127.0.0.1/live.m3u8".to_string(),
+        title: "Orphan Live".to_string(),
+        author: Some("Test Runner".to_string()),
+        plugin_id: "dev.test.integration".to_string(),
+        plugin_name: "Integration Test".to_string(),
+        plugin_version: "1.0.0".to_string(),
+        quality_id: "source".to_string(),
+        quality_label: "Source".to_string(),
+        started_at: now.clone(),
+        started_at_ms: 0,
+        output_dir: paths.default_output_dir.to_string_lossy().to_string(),
+        filename_template: "orphan-{title}".to_string(),
+        status: SessionStatus::Interrupted,
+        error: Some("simulated crash".to_string()),
+        error_details: None,
+        recording_id: None,
+        ended_at: Some(now.clone()),
+        runs: vec![RunRecord {
+            index: 1,
+            started_at: now.clone(),
+            ended_at: Some(now),
+            exit_code: Some(0),
+            reason: Some("ended".to_string()),
+        }],
+        segment_seconds: 2,
+        elapsed_ms: 0,
+        follow_id: None,
+        auto_started: false,
+        stop_reason: None,
+    };
+    fs::write(
+        work_dir.join("session.json"),
+        serde_json::to_string_pretty(&session).unwrap(),
+    )
+    .unwrap();
+
+    recorder.start_orphan_recovery();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let recordings = library.list(None).unwrap();
+        if recordings.len() == 1 {
+            assert_eq!(recordings[0].title, "Orphan Live");
+            assert!(Path::new(&recordings[0].output_path).is_file());
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!(
+                "orphan recording was not finalized; recoveries: {:?}",
+                recorder.list_recoveries()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        !work_dir.exists(),
+        "orphan work directory should be removed"
+    );
+    assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn auto_record_starts_on_live_and_suppresses_after_manual_stop() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-auto");
+    generate_hls(&ffmpeg, &media_dir);
+    let server = ControllableHlsServer::start(vec![media_dir]);
+    let stream_url = format!("http://127.0.0.1:{}/live.m3u8", server.port);
+    let (recorder, library, paths, plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "auto-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 0,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let follows = Arc::new(FollowService::new(
+        plugins,
+        library.clone(),
+        paths.covers_dir.clone(),
+    ));
+    let added = follows.add(&stream_url).expect("add live follow");
+    assert_eq!(
+        added.follow.status, "live",
+        "resolve failed: {:?} / {:?}",
+        added.follow.last_error, added.warning
+    );
+    let auto = AutoRecordService::new(follows.clone(), library.clone(), recorder.clone());
+    let auto_for_finish = auto.clone();
+    recorder.set_callbacks(
+        Arc::new(|| {}),
+        Arc::new(|_| {}),
+        Arc::new(move |view| {
+            auto_for_finish.on_session_finished(&view);
+        }),
+    );
+
+    let armed = follows
+        .set_auto_record(&added.follow.id, true)
+        .expect("arm auto-record");
+    auto.on_follow_refreshed(&armed);
+    let session = recorder
+        .sessions_snapshot()
+        .into_iter()
+        .find(|s| s.follow_id.as_deref() == Some(added.follow.id.as_str()))
+        .expect("auto-record should start a session for a live follow");
+    assert!(session.auto_started);
+    wait_session(&recorder, &session.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording
+    });
+
+    // Turning the switch off does not stop the active recording.
+    let off = follows.set_auto_record(&added.follow.id, false).unwrap();
+    assert!(!off.auto_record);
+    auto.on_follow_disabled(&added.follow.id);
+    assert!(recorder
+        .sessions_snapshot()
+        .iter()
+        .any(|s| s.id == session.id && s.status.is_active()));
+
+    // Re-enabling while that session is active must not create a duplicate.
+    let on = follows.set_auto_record(&added.follow.id, true).unwrap();
+    auto.on_follow_refreshed(&on);
+    let matching: Vec<_> = recorder
+        .sessions_snapshot()
+        .into_iter()
+        .filter(|s| s.follow_id.as_deref() == Some(added.follow.id.as_str()))
+        .collect();
+    assert_eq!(matching.len(), 1);
+
+    // Manually stopping suppresses auto-record for the rest of this broadcast.
+    recorder.stop_recording(&session.id).unwrap();
+    let final_view = wait_terminal(&recorder, &session.id, Duration::from_secs(60));
+    assert!(final_view.status.is_terminal());
+    assert_eq!(final_view.stop_reason, Some(StopReason::User));
+    assert!(
+        library
+            .follow_get(&added.follow.id)
+            .unwrap()
+            .unwrap()
+            .auto_record_suppressed
+    );
+
+    // Seeing the streamer offline re-arms the next broadcast.
+    let mut offline = library.follow_get(&added.follow.id).unwrap().unwrap();
+    offline.status = "offline".to_string();
+    auto.on_follow_refreshed(&offline);
+    assert!(
+        !library
+            .follow_get(&added.follow.id)
+            .unwrap()
+            .unwrap()
+            .auto_record_suppressed
+    );
 }
 
 #[test]

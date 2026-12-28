@@ -235,8 +235,11 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
   const settings: Settings = {
     outputDir: "C:/lr-e2e-temp/output",
     filenameTemplate: "{date}-{time}-{title}",
+    folderByPlugin: true,
+    folderByStreamer: true,
     maxConcurrent: 3,
     autoReconnect: true,
+    resumeWaitSeconds: 120,
     closeToTray: true,
     autostart: false,
     notifications: true,
@@ -370,6 +373,38 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               state.bootstrap.settings.language = preference;
               state.bootstrap.resolvedLanguage = resolved;
               return { preference, resolved };
+            }
+            case "follow_set_auto_record": {
+              const follow = state.bootstrap.follows.find(
+                (f: { id: string }) => f.id === String(args.id),
+              );
+              if (!follow) throw new Error("follow not found");
+              follow.autoRecord = Boolean(args.enabled);
+              follow.autoRecordSuppressed = false;
+              return clone(follow);
+            }
+            case "follow_set_interval": {
+              const follow = state.bootstrap.follows.find(
+                (f: { id: string }) => f.id === String(args.id),
+              );
+              if (!follow) throw new Error("follow not found");
+              follow.refreshIntervalSeconds = Number(args.intervalSeconds);
+              if (follow.refreshIntervalSeconds === 0) {
+                follow.autoRecord = false;
+                follow.autoRecordSuppressed = false;
+              }
+              return clone(follow);
+            }
+            case "follow_refresh": {
+              const follow = state.bootstrap.follows.find(
+                (f: { id: string }) => f.id === String(args.id),
+              );
+              if (!follow) throw new Error("follow not found");
+              return { follow: clone(follow), created: false, warning: null };
+            }
+            case "save_settings": {
+              state.bootstrap.settings = clone(args.settings);
+              return clone(args.settings);
             }
             case "editor_probe_source": {
               const id = String(args.id);

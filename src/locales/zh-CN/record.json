@@ -47,7 +47,7 @@
   },
   "recoveries": {
     "title": "待恢复的录制",
-    "note": "分片仍保留在本地，不会自动删除",
+    "note": "结束或中断的录制会自动合成；仅合成失败的分片保留在这里，可继续录制、手动保存或丢弃",
     "statusInterrupted": "录制中断",
     "statusUnfinished": "未完成",
     "runs_other": "{{count}} 段"
@@ -94,6 +94,7 @@
     "starting": "启动中",
     "pulling": "正在拉取直播流，等待首个分片…",
     "reconnecting": "连接中断，正在尝试重新解析并重连…",
+    "waiting": "直播已结束，正在等待复播；复播后会继续写入同一个视频…",
     "preview": "直播分片持续写入，可随时打开预览观看",
     "recording": "录制进行中",
     "finalizingNote": "正在无损合成视频，请稍候。此时分片仍在本地保留。",

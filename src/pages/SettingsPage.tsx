@@ -418,6 +418,31 @@ export function SettingsPage({
               checked={draft.autoReconnect}
               onChange={(v) => set("autoReconnect", v)}
             />
+            <Field
+              label={t("recording.resumeWait.label")}
+              hint={t("recording.resumeWait.hint")}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={120}
+                  step={1}
+                  value={Math.round(draft.resumeWaitSeconds / 60)}
+                  disabled={!draft.autoReconnect}
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    const minutes = Number.isFinite(value)
+                      ? Math.max(0, Math.min(120, Math.round(value)))
+                      : 0;
+                    set("resumeWaitSeconds", minutes * 60);
+                  }}
+                  className="input-base h-10 w-28 font-mono text-[12px] disabled:opacity-45"
+                  aria-label={t("recording.resumeWait.label")}
+                />
+                <span className="text-[12px] text-muted">{t("recording.resumeWait.unit")}</span>
+              </div>
+            </Field>
           </div>
         </SettingsCard>
 

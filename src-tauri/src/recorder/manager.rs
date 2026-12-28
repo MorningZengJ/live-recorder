@@ -10,13 +10,15 @@ use crate::recorder::ffmpeg::build_hls_command;
 use crate::recorder::finalize::{finalize_session, FinalizeMeta};
 use crate::recorder::hls_rewrite::MouflonInputWorker;
 use crate::recorder::models::{
-    RecoveryAction, RecoveryItem, RunRecord, SessionFile, SessionStatus, SessionView,
+    RecoveryAction, RecoveryItem, RunRecord, SessionFile, SessionStatus, SessionView, StopReason,
 };
-use crate::recorder::playlist::{segment_count, total_duration_ms, PreviewState};
+use crate::recorder::playlist::{
+    parse_ffmpeg_playlist, segment_count, total_duration_ms, PreviewState,
+};
 use crate::recorder::process_guard::ProcessGuard;
 use crate::util;
 use parking_lot::{Mutex, RwLock};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -30,9 +32,9 @@ pub type SimpleCallback = Arc<dyn Fn() + Send + Sync>;
 pub type TickCallback = Arc<dyn Fn(SessionView) + Send + Sync>;
 pub type FinishedCallback = Arc<dyn Fn(SessionView) + Send + Sync>;
 
-const MAX_AUTO_RETRIES: u32 = 3;
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const WORK_DIR_NAME: &str = "work";
+const MAX_WAIT_BACKOFF: Duration = Duration::from_secs(30);
 
 struct ProgressStats {
     position_ms: i64,
@@ -43,6 +45,7 @@ struct ProgressStats {
 
 struct SessionControl {
     stop: AtomicBool,
+    stop_reason: Mutex<Option<StopReason>>,
     stdin: Mutex<Option<ChildStdin>>,
     stderr_tail: Mutex<VecDeque<String>>,
 }
@@ -51,14 +54,25 @@ impl SessionControl {
     fn new() -> Self {
         Self {
             stop: AtomicBool::new(false),
+            stop_reason: Mutex::new(None),
             stdin: Mutex::new(None),
             stderr_tail: Mutex::new(VecDeque::with_capacity(48)),
         }
     }
 
-    fn request_stop(&self) {
+    fn request_stop(&self, reason: StopReason) {
+        {
+            let mut slot = self.stop_reason.lock();
+            if slot.is_none() {
+                *slot = Some(reason);
+            }
+        }
         self.stop.store(true, Ordering::SeqCst);
         self.send_quit();
+    }
+
+    fn requested_reason(&self) -> Option<StopReason> {
+        self.stop_reason.lock().clone()
     }
 
     fn send_quit(&self) {
@@ -106,6 +120,7 @@ pub struct RecorderManager {
     library: Arc<Library>,
     media: Arc<MediaServer>,
     sessions: RwLock<Vec<Arc<SessionShared>>>,
+    orphan_finalizing: Mutex<HashSet<String>>,
     on_change: RwLock<Option<SimpleCallback>>,
     on_tick: RwLock<Option<TickCallback>>,
     on_finished: RwLock<Option<FinishedCallback>>,
@@ -129,6 +144,7 @@ impl RecorderManager {
             library,
             media,
             sessions: RwLock::new(Vec::new()),
+            orphan_finalizing: Mutex::new(HashSet::new()),
             on_change: RwLock::new(None),
             on_tick: RwLock::new(None),
             on_finished: RwLock::new(None),
@@ -191,15 +207,54 @@ impl RecorderManager {
             .cloned()
     }
 
+    /// Sessions currently holding a capture slot. Waiting/reconnecting sessions have released
+    /// their slot and must re-acquire one before starting another capture run.
     fn active_recording_count(&self) -> usize {
         self.sessions
             .read()
             .iter()
             .filter(|s| {
-                s.view.read().status.is_recording()
-                    || s.view.read().status == SessionStatus::Starting
+                matches!(
+                    s.view.read().status,
+                    SessionStatus::Starting | SessionStatus::Recording
+                )
             })
             .count()
+    }
+
+    /// Atomically reserve a capture slot for a session that is resuming from a wait state.
+    /// The caller must follow up with a `Recording` transition or release the slot on failure.
+    fn try_acquire_slot(&self, shared: &Arc<SessionShared>) -> bool {
+        let sessions = self.sessions.write();
+        let max = self.settings.read().max_concurrent;
+        let occupied = sessions
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.view.read().status,
+                    SessionStatus::Starting | SessionStatus::Recording
+                )
+            })
+            .count();
+        if occupied >= max {
+            return false;
+        }
+        shared.view.write().status = SessionStatus::Starting;
+        true
+    }
+
+    fn active_session_view_for_follow(&self, follow_id: &str, url: &str) -> Option<SessionView> {
+        self.sessions.read().iter().find_map(|s| {
+            let view = s.view.read();
+            (view.status.is_active()
+                && (view.follow_id.as_deref() == Some(follow_id) || view.url == url))
+                .then(|| view.clone())
+        })
+    }
+
+    pub fn has_active_session_for_follow(&self, follow_id: &str, url: &str) -> bool {
+        self.active_session_view_for_follow(follow_id, url)
+            .is_some()
     }
 
     pub fn active_count(&self) -> usize {
@@ -220,11 +275,47 @@ impl RecorderManager {
         plugin_id: &str,
         quality_id: Option<&str>,
     ) -> AppResult<SessionView> {
+        self.start_recording_with_origin(url, plugin_id, quality_id, None, false)
+    }
+
+    pub fn start_follow_recording(
+        self: &Arc<Self>,
+        follow_id: &str,
+        url: &str,
+        plugin_id: Option<&str>,
+        auto_started: bool,
+    ) -> AppResult<SessionView> {
+        if let Some(existing) = self.active_session_view_for_follow(follow_id, url) {
+            return Ok(existing);
+        }
+        let plugin_id = match plugin_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => id.to_string(),
+            None => self.plugins.resolve(url)?.plugin.manifest.id.clone(),
+        };
+        self.start_recording_with_origin(url, &plugin_id, None, Some(follow_id), auto_started)
+    }
+
+    pub fn start_recording_with_origin(
+        self: &Arc<Self>,
+        url: &str,
+        plugin_id: &str,
+        quality_id: Option<&str>,
+        follow_id: Option<&str>,
+        auto_started: bool,
+    ) -> AppResult<SessionView> {
         let url = url.trim();
         if url.is_empty() {
             return Err(AppError::invalid_input(
                 t!("recorder.url_required").to_string(),
             ));
+        }
+        // Avoid starting a duplicate session for a URL that is already being recorded,
+        // including an automatic follow recording.
+        if let Some(existing) = self.sessions.read().iter().find_map(|s| {
+            let view = s.view.read();
+            (view.status.is_active() && view.url == url).then(|| view.clone())
+        }) {
+            return Ok(existing);
         }
         let tools = self.ffmpeg.tools()?;
         let settings = self.settings.read().clone();
@@ -299,6 +390,9 @@ impl RecorderManager {
             runs: Vec::new(),
             segment_seconds: settings.segment_seconds,
             elapsed_ms: 0,
+            follow_id: follow_id.map(str::to_string),
+            auto_started,
+            stop_reason: None,
         };
         persist_session(&work_dir, &session)?;
         let view = SessionView {
@@ -327,6 +421,9 @@ impl RecorderManager {
             error: None,
             error_details: None,
             ended_at: None,
+            follow_id: session.follow_id.clone(),
+            auto_started,
+            stop_reason: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
@@ -383,27 +480,35 @@ impl RecorderManager {
         if status == SessionStatus::Finalizing {
             return Ok(());
         }
-        shared.control.request_stop();
+        shared.control.request_stop(StopReason::User);
         Ok(())
     }
 
-    pub fn stop_all(&self) {
+    fn stop_all_with_reason(&self, reason: StopReason) {
         for shared in self.sessions.read().iter() {
             let status = shared.view.read().status.clone();
             if status.is_active() && status != SessionStatus::Finalizing {
-                shared.control.request_stop();
+                shared.control.request_stop(reason.clone());
             }
         }
+    }
+
+    pub fn stop_all(&self) {
+        self.stop_all_with_reason(StopReason::User);
     }
 
     pub fn request_stop_all(&self) {
         self.stop_all();
     }
 
+    pub fn stop_all_for_shutdown(&self) {
+        self.stop_all_with_reason(StopReason::Shutdown);
+    }
+
     pub fn wait_all_idle(&self, timeout: Duration) -> bool {
         let start = Instant::now();
         loop {
-            if self.active_count() == 0 {
+            if self.active_count() == 0 && self.orphan_finalizing.lock().is_empty() {
                 return true;
             }
             if start.elapsed() >= timeout {
@@ -464,6 +569,9 @@ impl RecorderManager {
             if active_ids.contains(&session.id) || session.status == SessionStatus::Completed {
                 continue;
             }
+            if self.orphan_finalizing.lock().contains(&session.id) {
+                continue;
+            }
             let state = build_preview_state_for_session(&session.id, &work_dir, &session);
             let segs = segment_count(&state);
             if segs == 0 {
@@ -516,6 +624,12 @@ impl RecorderManager {
                 t!("recorder.recovery_not_found").to_string(),
             ));
         };
+        if self.orphan_finalizing.lock().contains(id) {
+            return Err(AppError::new(
+                "TASK_ACTIVE",
+                t!("recorder.task_active").to_string(),
+            ));
+        }
         if let Some(shared) = self.find_session(id) {
             if shared.view.read().status.is_active() {
                 return Err(AppError::new(
@@ -616,6 +730,7 @@ impl RecorderManager {
         session.error_details = None;
         session.ended_at = None;
         session.recording_id = None;
+        session.stop_reason = None;
         persist_session(&work_dir, &session)?;
         let view = SessionView {
             id: session.id.clone(),
@@ -643,6 +758,9 @@ impl RecorderManager {
             error: None,
             error_details: None,
             ended_at: None,
+            follow_id: session.follow_id.clone(),
+            auto_started: session.auto_started,
+            stop_reason: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
@@ -678,6 +796,102 @@ impl RecorderManager {
                 )
             })?;
         Ok(())
+    }
+
+    /// Finalize recordings left behind by a crash or abnormal exit, in the background.
+    /// Sessions are hidden from the recovery list while being processed; failures stay
+    /// recoverable through the existing recovery actions.
+    pub fn start_orphan_recovery(self: &Arc<Self>) {
+        let tools = match self.ffmpeg.tools() {
+            Ok(tools) => tools,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e.message,
+                    "skipping automatic finalization of leftover recordings: ffmpeg unavailable"
+                );
+                return;
+            }
+        };
+        let active_ids: HashSet<String> = self
+            .sessions
+            .read()
+            .iter()
+            .filter(|s| s.view.read().status.is_active())
+            .map(|s| s.view.read().id.clone())
+            .collect();
+        let mut candidates: Vec<(SessionFile, PathBuf)> = Vec::new();
+        let Ok(entries) = fs::read_dir(self.work_root()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let work_dir = entry.path();
+            if !work_dir.is_dir() {
+                continue;
+            }
+            let Some(session) = Self::read_session_file(&work_dir) else {
+                continue;
+            };
+            if active_ids.contains(&session.id) || session.status == SessionStatus::Completed {
+                continue;
+            }
+            let preview = build_preview_state_for_session(&session.id, &work_dir, &session);
+            if segment_count(&preview) == 0 {
+                let _ = fs::remove_dir_all(&work_dir);
+                continue;
+            }
+            candidates.push((session, work_dir));
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        {
+            let mut pending = self.orphan_finalizing.lock();
+            for (session, _) in &candidates {
+                pending.insert(session.id.clone());
+            }
+        }
+        self.emit_change();
+        let manager = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("recover-orphans".into())
+            .spawn(move || {
+                for (mut session, work_dir) in candidates {
+                    let id = session.id.clone();
+                    match commit_finalized(&manager, &mut session, &tools) {
+                        Ok(recording) => {
+                            let _ = fs::remove_dir_all(&work_dir);
+                            let view = completed_view_from_session(
+                                &session,
+                                &recording,
+                                &manager.media,
+                                util::now_iso(),
+                            );
+                            manager.emit_change();
+                            manager.emit_finished(view);
+                        }
+                        Err(e) => {
+                            session.status = SessionStatus::Interrupted;
+                            session.error = Some(
+                                t!("recorder.finalize_failed", error = e.message.clone())
+                                    .to_string(),
+                            );
+                            session.error_details = e.details.clone();
+                            let _ = persist_session(&work_dir, &session);
+                            tracing::warn!(
+                                recording_id = %id,
+                                error = %e.message,
+                                "automatic finalization of leftover recording failed"
+                            );
+                        }
+                    }
+                    manager.orphan_finalizing.lock().remove(&id);
+                }
+                manager.emit_change();
+            });
+        if spawned.is_err() {
+            self.orphan_finalizing.lock().clear();
+            self.emit_change();
+        }
     }
 }
 
@@ -738,11 +952,13 @@ fn sleep_interruptible(control: &SessionControl, duration: Duration) -> bool {
     !control.stop.load(Ordering::SeqCst)
 }
 
-fn backoff(attempt: u32) -> Duration {
+fn wait_backoff(attempt: u32) -> Duration {
     match attempt {
-        1 => Duration::from_secs(2),
+        0 | 1 => Duration::from_secs(2),
         2 => Duration::from_secs(5),
-        _ => Duration::from_secs(8),
+        3 => Duration::from_secs(10),
+        4 => Duration::from_secs(20),
+        _ => MAX_WAIT_BACKOFF,
     }
 }
 
@@ -846,6 +1062,153 @@ fn prepare_mouflon_pair(quality: &StreamQuality) -> AppResult<Option<SegmentDecr
     }
 }
 
+enum WaitOutcome {
+    Resume(ResolvedStream, StreamQuality),
+    Finalize(StopReason),
+}
+
+/// Wait for a finished/interrupted stream to resume, appending another run to the same
+/// session when it does. Gives up at the configured deadline and lets the caller finalize.
+#[allow(clippy::too_many_arguments)]
+fn wait_for_resume(
+    manager: &Arc<RecorderManager>,
+    shared: &Arc<SessionShared>,
+    session: &mut SessionFile,
+    plugin: &Arc<LoadedPlugin>,
+    work_dir: &Path,
+    base_elapsed_ms: i64,
+    started_instant: Instant,
+    after_natural_end: bool,
+    initial_error: Option<(String, Option<String>)>,
+    failures: &mut u32,
+    deadline: &mut Option<Instant>,
+) -> WaitOutcome {
+    let settings = manager.settings.read().clone();
+    if !settings.auto_reconnect || settings.resume_wait_seconds == 0 {
+        return WaitOutcome::Finalize(if after_natural_end {
+            StopReason::Natural
+        } else {
+            StopReason::Timeout
+        });
+    }
+    let deadline_at = *deadline.get_or_insert_with(|| {
+        Instant::now() + Duration::from_secs(u64::from(settings.resume_wait_seconds))
+    });
+    let wait_status = if after_natural_end {
+        SessionStatus::Waiting
+    } else {
+        SessionStatus::Reconnecting
+    };
+    let (mut last_message, mut last_details) = initial_error.unwrap_or_else(|| {
+        if after_natural_end {
+            (t!("recorder.waiting_resume").to_string(), None)
+        } else {
+            (t!("recorder.reconnecting").to_string(), None)
+        }
+    });
+    {
+        let mut view = shared.view.write();
+        view.status = wait_status.clone();
+        view.reconnect_attempt = *failures;
+        view.error = Some(last_message.clone());
+        view.error_details = last_details.clone();
+        view.speed = None;
+        view.bitrate_kbps = None;
+        view.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+    }
+    session.status = wait_status.clone();
+    session.error = Some(last_message.clone());
+    session.error_details = last_details.clone();
+    session.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+    let _ = persist_session(work_dir, session);
+    manager.emit_change();
+
+    loop {
+        if shared.control.stop.load(Ordering::SeqCst) {
+            return WaitOutcome::Finalize(
+                shared
+                    .control
+                    .requested_reason()
+                    .unwrap_or(StopReason::User),
+            );
+        }
+        if Instant::now() >= deadline_at {
+            return WaitOutcome::Finalize(StopReason::Timeout);
+        }
+        let outcome = manager
+            .plugins
+            .resolve_with_plugin(plugin, &session.url)
+            .and_then(|s| {
+                let q = pick_quality(&s, Some(&session.quality_id), true)?;
+                Ok((s, q))
+            });
+        match outcome {
+            Ok((stream, quality)) => {
+                if manager.try_acquire_slot(shared) {
+                    session.quality_id = quality.id.clone();
+                    session.quality_label = quality.label.clone();
+                    session.error = None;
+                    session.error_details = None;
+                    *failures = 0;
+                    {
+                        let mut view = shared.view.write();
+                        view.quality_id = quality.id.clone();
+                        view.quality_label = quality.label.clone();
+                        view.error = None;
+                        view.error_details = None;
+                        view.reconnect_attempt = 0;
+                    }
+                    return WaitOutcome::Resume(stream, quality);
+                }
+                last_message = t!("recorder.waiting_slot_unavailable").to_string();
+                last_details = None;
+            }
+            Err(e) => {
+                *failures += 1;
+                last_message = if after_natural_end {
+                    t!("recorder.waiting_resolve_failed", error = e.message.clone()).to_string()
+                } else {
+                    t!(
+                        "recorder.reconnecting_resolve_failed",
+                        error = e.message.clone()
+                    )
+                    .to_string()
+                };
+                last_details = e.details.clone();
+            }
+        }
+        let remaining = deadline_at.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return WaitOutcome::Finalize(StopReason::Timeout);
+        }
+        let delay = wait_backoff(*failures).min(remaining);
+        {
+            let mut view = shared.view.write();
+            view.status = wait_status.clone();
+            view.reconnect_attempt = *failures;
+            view.error = Some(last_message.clone());
+            view.error_details = last_details.clone();
+            view.speed = None;
+            view.bitrate_kbps = None;
+            view.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+        }
+        session.status = wait_status.clone();
+        session.error = Some(last_message.clone());
+        session.error_details = last_details.clone();
+        session.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+        let _ = persist_session(work_dir, session);
+        manager.emit_change();
+        if !sleep_interruptible(&shared.control, delay) {
+            return WaitOutcome::Finalize(
+                shared
+                    .control
+                    .requested_reason()
+                    .unwrap_or(StopReason::User),
+            );
+        }
+    }
+}
+
 fn run_session(
     manager: Arc<RecorderManager>,
     shared: Arc<SessionShared>,
@@ -859,124 +1222,66 @@ fn run_session(
     let runs_root = work_dir.join("runs");
     let started_instant = Instant::now();
     let base_elapsed_ms = session.elapsed_ms;
-    let auto_reconnect = manager.settings.read().auto_reconnect;
     let mut failures: u32 = 0;
     let mut first = initial;
+    let mut after_natural_end = false;
+    let mut pending_error: Option<(String, Option<String>)> = None;
+    let mut wait_deadline: Option<Instant> = None;
     let _ = first_status;
 
-    enum LoopEnd {
-        Stopped,
-        NaturalEnd,
-    }
-
-    let end: LoopEnd = 'outer: loop {
+    let final_reason: StopReason = 'outer: loop {
         if shared.control.stop.load(Ordering::SeqCst) {
-            break LoopEnd::Stopped;
+            break shared
+                .control
+                .requested_reason()
+                .unwrap_or(StopReason::User);
         }
-        let ctx_elapsed = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
         let (stream, quality) = match first.take() {
             Some(pair) => pair,
-            None => {
-                // Resolve with fallback (used for reconnect and for resuming a recovered session).
-                {
-                    let mut view = shared.view.write();
-                    view.status = SessionStatus::Reconnecting;
-                    view.reconnect_attempt = failures;
-                    view.elapsed_ms = ctx_elapsed;
-                }
-                session.status = SessionStatus::Reconnecting;
-                let _ = persist_session(&work_dir, &session);
-                manager.emit_change();
-                match manager
-                    .plugins
-                    .resolve_with_plugin(&plugin, &session.url)
-                    .and_then(|s| {
-                        Ok((
-                            s.clone(),
-                            pick_quality(&s, Some(&session.quality_id), true)?,
-                        ))
-                    }) {
-                    Ok((s, q)) => {
-                        session.quality_id = q.id.clone();
-                        session.quality_label = q.label.clone();
-                        session.error = None;
-                        session.error_details = None;
-                        {
-                            let mut view = shared.view.write();
-                            view.quality_id = q.id.clone();
-                            view.quality_label = q.label.clone();
-                            view.error = None;
-                            view.error_details = None;
-                        }
-                        (s, q)
-                    }
-                    Err(e) => {
-                        if shared.control.stop.load(Ordering::SeqCst) {
-                            break LoopEnd::Stopped;
-                        }
-                        failures += 1;
-                        let message =
-                            t!("recorder.resolve_failed", error = e.message.clone()).to_string();
-                        let details = e.details.clone();
-                        if !auto_reconnect || failures > MAX_AUTO_RETRIES {
-                            mark_interrupted(
-                                &manager,
-                                &shared,
-                                &mut session,
-                                &tools,
-                                &work_dir,
-                                message,
-                                details,
-                                base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
-                            );
-                            return;
-                        }
-                        {
-                            let mut view = shared.view.write();
-                            view.reconnect_attempt = failures;
-                            view.error = Some(
-                                t!(
-                                    "recorder.reconnecting_resolve_failed",
-                                    seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
-                                    attempt = failures.to_string(),
-                                    max = MAX_AUTO_RETRIES.to_string()
-                                )
-                                .to_string(),
-                            );
-                            view.error_details = details.clone();
-                        }
-                        session.error = Some(message);
-                        session.error_details = details;
-                        let _ = persist_session(&work_dir, &session);
-                        manager.emit_change();
-                        if !sleep_interruptible(&shared.control, backoff(failures)) {
-                            break LoopEnd::Stopped;
-                        }
-                        continue 'outer;
-                    }
-                }
-            }
+            None => match wait_for_resume(
+                &manager,
+                &shared,
+                &mut session,
+                &plugin,
+                &work_dir,
+                base_elapsed_ms,
+                started_instant,
+                after_natural_end,
+                pending_error.take(),
+                &mut failures,
+                &mut wait_deadline,
+            ) {
+                WaitOutcome::Resume(stream, quality) => (stream, quality),
+                WaitOutcome::Finalize(reason) => break reason,
+            },
         };
         let _ = &stream; // metadata already stored on the session
         if shared.control.stop.load(Ordering::SeqCst) {
-            break LoopEnd::Stopped;
+            break shared
+                .control
+                .requested_reason()
+                .unwrap_or(StopReason::User);
         }
 
         // Start a new capture run.
         let run_index = session.runs.iter().map(|r| r.index).max().unwrap_or(0) + 1;
         let run_dir = runs_root.join(format!("{run_index:04}"));
         if let Err(e) = fs::create_dir_all(&run_dir) {
-            mark_interrupted(
+            failures += 1;
+            after_natural_end = false;
+            pending_error = Some((
+                t!("recorder.create_run_dir_failed", error = e.to_string()).to_string(),
+                None,
+            ));
+            release_slot_to_reconnecting(
                 &manager,
                 &shared,
                 &mut session,
-                &tools,
                 &work_dir,
-                t!("recorder.create_run_dir_failed", error = e.to_string()).to_string(),
-                None,
-                base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
+                &mut failures,
+                pending_error.clone(),
             );
-            return;
+            continue 'outer;
         }
         if let Some(ps) = shared.preview_state.lock().clone() {
             ps.add_run(run_dir.clone());
@@ -1033,46 +1338,20 @@ fn run_session(
                 run.ended_at = Some(now);
                 run.reason = Some("input_failed".into());
             }
-            let message =
-                t!("recorder.prepare_input_failed", error = e.message.clone()).to_string();
             failures += 1;
-            let should_retry = auto_reconnect && failures <= MAX_AUTO_RETRIES;
-            if !should_retry {
-                mark_interrupted(
-                    &manager,
-                    &shared,
-                    &mut session,
-                    &tools,
-                    &work_dir,
-                    message,
-                    e.details.clone(),
-                    base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
-                );
-                return;
-            }
-            {
-                let mut view = shared.view.write();
-                view.status = SessionStatus::Reconnecting;
-                view.reconnect_attempt = failures;
-                view.error = Some(
-                    t!(
-                        "recorder.reconnecting_input_failed",
-                        seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
-                        attempt = failures.to_string(),
-                        max = MAX_AUTO_RETRIES.to_string()
-                    )
-                    .to_string(),
-                );
-                view.error_details = Some(message.clone());
-            }
-            session.status = SessionStatus::Reconnecting;
-            session.error = Some(message);
-            session.error_details = e.details;
-            let _ = persist_session(&work_dir, &session);
-            manager.emit_change();
-            if !sleep_interruptible(&shared.control, backoff(failures)) {
-                break LoopEnd::Stopped;
-            }
+            after_natural_end = false;
+            pending_error = Some((
+                t!("recorder.prepare_input_failed", error = e.message.clone()).to_string(),
+                e.details.clone(),
+            ));
+            release_slot_to_reconnecting(
+                &manager,
+                &shared,
+                &mut session,
+                &work_dir,
+                &mut failures,
+                pending_error.clone(),
+            );
             continue 'outer;
         }
 
@@ -1092,41 +1371,25 @@ fn run_session(
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let message = t!("recorder.ffmpeg_spawn_failed", error = e.to_string()).to_string();
+                let now = util::now_iso();
+                if let Some(run) = session.runs.last_mut() {
+                    run.ended_at = Some(now);
+                    run.reason = Some("spawn_failed".into());
+                }
                 failures += 1;
-                let should_retry = auto_reconnect && failures <= MAX_AUTO_RETRIES;
-                if !should_retry {
-                    mark_interrupted(
-                        &manager,
-                        &shared,
-                        &mut session,
-                        &tools,
-                        &work_dir,
-                        message,
-                        None,
-                        base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
-                    );
-                    return;
-                }
-                {
-                    let mut view = shared.view.write();
-                    view.status = SessionStatus::Reconnecting;
-                    view.error = Some(
-                        t!(
-                            "recorder.reconnecting_ffmpeg_spawn_failed",
-                            attempt = failures.to_string(),
-                            max = MAX_AUTO_RETRIES.to_string()
-                        )
-                        .to_string(),
-                    );
-                    view.error_details = Some(message);
-                }
-                session.status = SessionStatus::Reconnecting;
-                let _ = persist_session(&work_dir, &session);
-                manager.emit_change();
-                if !sleep_interruptible(&shared.control, backoff(failures)) {
-                    break LoopEnd::Stopped;
-                }
+                after_natural_end = false;
+                pending_error = Some((
+                    t!("recorder.ffmpeg_spawn_failed", error = e.to_string()).to_string(),
+                    None,
+                ));
+                release_slot_to_reconnecting(
+                    &manager,
+                    &shared,
+                    &mut session,
+                    &work_dir,
+                    &mut failures,
+                    pending_error.clone(),
+                );
                 continue 'outer;
             }
         };
@@ -1216,9 +1479,10 @@ fn run_session(
         let now_iso = util::now_iso();
         let code = status.and_then(|s| s.code());
         let stop_requested = shared.control.stop.load(Ordering::SeqCst);
+        let run_succeeded = status.map(|s| s.success()).unwrap_or(false);
         let reason = if stop_requested {
             "stopped"
-        } else if status.map(|s| s.success()).unwrap_or(false) {
+        } else if run_succeeded {
             "ended"
         } else if killed_by_watchdog {
             "stalled"
@@ -1233,13 +1497,27 @@ fn run_session(
         session.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
         let _ = persist_session(&work_dir, &session);
 
+        // Only a run that actually captured media earns a fresh resume-wait window.
+        // Repeated immediate failures keep counting against the original deadline.
+        let captured_segments = parse_ffmpeg_playlist(&run_dir.join("live.m3u8"))
+            .segments
+            .iter()
+            .any(|(name, _)| run_dir.join(name).is_file());
+        if captured_segments {
+            wait_deadline = None;
+        }
         if stop_requested {
-            break LoopEnd::Stopped;
+            break shared
+                .control
+                .requested_reason()
+                .unwrap_or(StopReason::User);
         }
-        if status.map(|s| s.success()).unwrap_or(false) {
-            break LoopEnd::NaturalEnd;
+        if run_succeeded {
+            failures = 0;
+            after_natural_end = true;
+            pending_error = Some((t!("recorder.waiting_resume").to_string(), None));
+            continue 'outer;
         }
-        // Failure: decide between reconnect and interruption.
         if run_started.elapsed() > Duration::from_secs(30) {
             failures = 0;
         }
@@ -1255,61 +1533,56 @@ fn run_session(
             }
         }
         let message = summarize_ffmpeg_error(&tail, code, killed_by_watchdog);
-        if !auto_reconnect || failures > MAX_AUTO_RETRIES {
-            mark_interrupted(
-                &manager,
-                &shared,
-                &mut session,
-                &tools,
-                &work_dir,
-                message,
-                if tail.trim().is_empty() {
-                    None
-                } else {
-                    Some(tail)
-                },
-                base_elapsed_ms + started_instant.elapsed().as_millis() as i64,
-            );
-            return;
-        }
-        {
-            let mut view = shared.view.write();
-            view.status = SessionStatus::Reconnecting;
-            view.reconnect_attempt = failures;
-            view.error = Some(
-                t!(
-                    "recorder.reconnecting_connection_lost",
-                    seconds = format!("{:.0}", backoff(failures).as_secs_f32()),
-                    attempt = failures.to_string(),
-                    max = MAX_AUTO_RETRIES.to_string()
-                )
-                .to_string(),
-            );
-            view.error_details = if tail.trim().is_empty() {
+        after_natural_end = false;
+        pending_error = Some((
+            message,
+            if tail.trim().is_empty() {
                 None
             } else {
-                Some(tail.clone())
-            };
-        }
-        session.status = SessionStatus::Reconnecting;
-        session.error = Some(message);
-        session.error_details = if tail.trim().is_empty() {
-            None
-        } else {
-            Some(tail)
-        };
-        let _ = persist_session(&work_dir, &session);
-        manager.emit_change();
-        if !sleep_interruptible(&shared.control, backoff(failures)) {
-            break LoopEnd::Stopped;
-        }
+                Some(tail)
+            },
+        ));
     };
 
     let elapsed = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
-    finish_and_finalize(&manager, &shared, &mut session, &tools, &work_dir, elapsed);
-    let _ = end;
+    finish_and_finalize(
+        &manager,
+        &shared,
+        &mut session,
+        &tools,
+        &work_dir,
+        elapsed,
+        final_reason,
+    );
 }
 
+/// Release the capture slot after a failed attempt and expose the reconnect state while
+/// the outer loop re-enters `wait_for_resume`.
+fn release_slot_to_reconnecting(
+    manager: &Arc<RecorderManager>,
+    shared: &Arc<SessionShared>,
+    session: &mut SessionFile,
+    work_dir: &Path,
+    failures: &mut u32,
+    pending_error: Option<(String, Option<String>)>,
+) {
+    let (message, details) =
+        pending_error.unwrap_or_else(|| (t!("recorder.reconnecting").to_string(), None));
+    {
+        let mut view = shared.view.write();
+        view.status = SessionStatus::Reconnecting;
+        view.reconnect_attempt = *failures;
+        view.error = Some(message.clone());
+        view.error_details = details.clone();
+        view.speed = None;
+        view.bitrate_kbps = None;
+    }
+    session.status = SessionStatus::Reconnecting;
+    session.error = Some(message);
+    session.error_details = details;
+    let _ = persist_session(work_dir, session);
+    manager.emit_change();
+}
 fn refresh_progress_view(
     shared: &Arc<SessionShared>,
     work_dir: &Path,
@@ -1328,7 +1601,7 @@ fn refresh_progress_view(
     view.bitrate_kbps = stats.bitrate_kbps;
 }
 
-/// Turn streaming and finalize the session. Used when the user stops or the live stream ends cleanly.
+/// Stop streaming and finalize the session, combining all captured runs into one file.
 fn finish_and_finalize(
     manager: &Arc<RecorderManager>,
     shared: &Arc<SessionShared>,
@@ -1336,8 +1609,10 @@ fn finish_and_finalize(
     tools: &FfmpegTools,
     work_dir: &Path,
     final_elapsed_ms: i64,
+    reason: StopReason,
 ) {
     session.elapsed_ms = final_elapsed_ms;
+    session.stop_reason = Some(reason.clone());
     if let Some(ps) = shared.preview_state.lock().clone() {
         ps.set_ended();
     }
@@ -1349,6 +1624,7 @@ fn finish_and_finalize(
         view.bitrate_kbps = None;
         view.error = None;
         view.error_details = None;
+        view.stop_reason = Some(reason);
     }
     session.status = SessionStatus::Finalizing;
     session.error = None;
@@ -1425,54 +1701,6 @@ fn finish_and_finalize(
             manager.emit_finished(shared.view.read().clone());
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn mark_interrupted(
-    manager: &Arc<RecorderManager>,
-    shared: &Arc<SessionShared>,
-    session: &mut SessionFile,
-    tools: &FfmpegTools,
-    work_dir: &Path,
-    message: String,
-    details: Option<String>,
-    final_elapsed_ms: i64,
-) {
-    let _ = tools;
-    session.status = SessionStatus::Interrupted;
-    session.error = Some(message.clone());
-    session.error_details = details.clone();
-    session.ended_at = Some(util::now_iso());
-    session.elapsed_ms = final_elapsed_ms;
-    let _ = persist_session(work_dir, session);
-    let preview_token = shared
-        .preview_state
-        .lock()
-        .as_ref()
-        .map(|p| p.token.clone());
-    if let Some(ps) = shared.preview_state.lock().clone() {
-        ps.set_ended();
-    }
-    {
-        let mut view = shared.view.write();
-        view.status = SessionStatus::Interrupted;
-        view.error = Some(message);
-        view.error_details = details;
-        view.ended_at = Some(util::now_iso());
-        view.elapsed_ms = final_elapsed_ms;
-        view.size_bytes = util::dir_size(&work_dir.join("runs"));
-        view.speed = None;
-        view.bitrate_kbps = None;
-        view.preview_url = None;
-    }
-    if let Some(token) = preview_token {
-        manager.media.unregister_preview(&token);
-    }
-    if util::dir_size(&work_dir.join("runs")) == 0 {
-        let _ = fs::remove_dir_all(work_dir);
-    }
-    manager.emit_change();
-    manager.emit_finished(shared.view.read().clone());
 }
 
 fn summarize_ffmpeg_error(tail: &str, code: Option<i32>, killed_by_watchdog: bool) -> String {
@@ -1603,5 +1831,8 @@ fn completed_view_from_session(
         error: None,
         error_details: None,
         ended_at: Some(ended_at),
+        follow_id: session.follow_id.clone(),
+        auto_started: session.auto_started,
+        stop_reason: session.stop_reason.clone(),
     }
 }

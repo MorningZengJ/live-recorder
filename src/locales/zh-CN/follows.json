@@ -1,7 +1,7 @@
 {
   "header": {
     "title": "关注",
-    "description": "保存在本机的关注频道。封面缓存在本地（24 小时刷新），开播状态按每项设置的间隔在后台刷新；在录制页解析链接后可添加到关注。"
+    "description": "保存在本机的关注频道。封面缓存在本地（24 小时刷新），开播状态按每项设置的间隔在后台刷新，可按主播开启「开播就录制」；在录制页解析链接后可添加到关注。"
   },
   "counts": {
     "follows_other": "{{count}} 个关注",
@@ -54,11 +54,18 @@
     "neverChecked": "尚未检查",
     "refresh": "刷新",
     "record": "开始录制",
-    "unfollowAria": "取消关注"
+    "unfollowAria": "取消关注",
+    "autoRecord": "开播就录制",
+    "autoRecordHint": "按该关注项的刷新间隔检查开播；检测到直播后自动开始录制，同场中断或短暂下播后复播会自动合并。",
+    "autoRecordNeedsInterval": "请先选择刷新间隔，再开启开播就录制。",
+    "autoRecordSuppressed": "本轮已手动停止自动录制；主播下播后自动恢复。",
+    "autoRecordAria": "「{{title}}」开播就录制"
   },
   "toasts": {
     "refreshed": "已刷新「{{title}}」",
     "recordingStarted": "已开始录制「{{title}}」",
+    "autoRecordOn": "已开启「{{title}}」的开播就录制",
+    "autoRecordOff": "已关闭「{{title}}」的开播就录制",
     "intervalSet": {
       "minutes_other": "已设置每 {{count}} 分钟刷新",
       "hours_other": "已设置每 {{count}} 小时刷新",

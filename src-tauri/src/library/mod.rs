@@ -51,6 +51,11 @@ pub struct Follow {
     pub status: String,
     pub last_error: Option<String>,
     pub refresh_interval_seconds: i64,
+    /// Record automatically whenever the streamer goes live.
+    pub auto_record: bool,
+    /// Set when the user manually stopped an automatic recording during the current live
+    /// stream. Cleared once the streamer is observed offline or auto-record is re-enabled.
+    pub auto_record_suppressed: bool,
     #[serde(skip_serializing)]
     pub last_checked_ms: i64,
     pub last_checked_at: Option<String>,
@@ -61,7 +66,7 @@ pub struct Follow {
     pub cover_url: Option<String>,
 }
 
-const FOLLOW_COLUMNS: &str = "id, url, title, author, avatar_url, cover_path, cover_updated_ms, cover_checked_ms, plugin_id, plugin_name, status, last_error, refresh_interval_seconds, last_checked_ms, last_checked_at, added_at, updated_at";
+const FOLLOW_COLUMNS: &str = "id, url, title, author, avatar_url, cover_path, cover_updated_ms, cover_checked_ms, plugin_id, plugin_name, status, last_error, refresh_interval_seconds, last_checked_ms, last_checked_at, added_at, updated_at, auto_record, auto_record_suppressed";
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -118,7 +123,9 @@ impl Library {
                 last_checked_ms INTEGER NOT NULL DEFAULT 0,
                 last_checked_at TEXT,
                 added_at TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL DEFAULT ''
+                updated_at TEXT NOT NULL DEFAULT '',
+                auto_record INTEGER NOT NULL DEFAULT 0,
+                auto_record_suppressed INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_follows_last_checked ON follows(last_checked_ms);
             "#,
@@ -126,6 +133,18 @@ impl Library {
         .map_err(|e| {
             AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
         })?;
+        ensure_column(
+            &conn,
+            "follows",
+            "auto_record",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column(
+            &conn,
+            "follows",
+            "auto_record_suppressed",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
         Ok(Self {
             conn: Mutex::new(conn),
             thumbnails_dir,
@@ -324,8 +343,8 @@ impl Library {
             r#"INSERT OR IGNORE INTO follows
                (id, url, title, author, avatar_url, cover_path, cover_updated_ms, cover_checked_ms,
                 plugin_id, plugin_name, status, last_error, refresh_interval_seconds, last_checked_ms,
-                last_checked_at, added_at, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"#,
+                last_checked_at, added_at, updated_at, auto_record, auto_record_suppressed)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"#,
             params![
                 follow.id,
                 follow.url,
@@ -344,6 +363,8 @@ impl Library {
                 follow.last_checked_at,
                 follow.added_at,
                 follow.updated_at,
+                follow.auto_record,
+                follow.auto_record_suppressed,
             ],
         )
         .map_err(|e| {
@@ -439,6 +460,52 @@ impl Library {
         Ok(())
     }
 
+    pub fn follow_set_auto_record(
+        &self,
+        id: &str,
+        enabled: bool,
+        updated_at: &str,
+    ) -> AppResult<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE follows SET auto_record = ?2, auto_record_suppressed = 0, updated_at = ?3 WHERE id = ?1",
+            params![id, enabled, updated_at],
+        )
+        .map_err(|e| {
+            AppError::internal(
+                t!(
+                    "library.follow_auto_record_update_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn follow_set_auto_suppressed(
+        &self,
+        id: &str,
+        suppressed: bool,
+        updated_at: &str,
+    ) -> AppResult<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE follows SET auto_record_suppressed = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, suppressed, updated_at],
+        )
+        .map_err(|e| {
+            AppError::internal(
+                t!(
+                    "library.follow_auto_record_update_failed",
+                    error = e.to_string()
+                )
+                .to_string(),
+            )
+        })?;
+        Ok(())
+    }
+
     pub fn follow_delete(&self, id: &str) -> AppResult<Option<Follow>> {
         let existing = self.follow_get(id)?;
         let conn = self.conn.lock();
@@ -495,8 +562,33 @@ fn row_to_follow(row: &Row<'_>) -> rusqlite::Result<Follow> {
         last_checked_at: row.get(14)?,
         added_at: row.get(15)?,
         updated_at: row.get(16)?,
+        auto_record: row.get(17)?,
+        auto_record_suppressed: row.get(18)?,
         cover_url: None,
     })
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> AppResult<()> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    drop(stmt);
+    if !exists {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+            .map_err(|e| {
+                AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+            })?;
+    }
+    Ok(())
 }
 
 /// Create a JPEG thumbnail from a finished video, ignoring audio-only files.
@@ -587,6 +679,8 @@ mod tests {
             status: "unknown".into(),
             last_error: None,
             refresh_interval_seconds: 1800,
+            auto_record: false,
+            auto_record_suppressed: false,
             last_checked_ms: 0,
             last_checked_at: None,
             added_at: "2026-01-01T00:00:00.000Z".into(),
@@ -639,10 +733,75 @@ mod tests {
         assert_eq!(with_cover.cover_path.as_deref(), Some("C:/tmp/f1.webp"));
         assert_eq!(with_cover.cover_updated_ms, 2000);
         assert_eq!(with_cover.refresh_interval_seconds, 300);
+        assert!(!with_cover.auto_record);
+
+        lib.follow_set_auto_record("f1", true, "2026-01-01T00:00:04.000Z")
+            .unwrap();
+        let auto = lib.follow_get("f1").unwrap().unwrap();
+        assert!(auto.auto_record);
+        assert!(!auto.auto_record_suppressed);
+        lib.follow_set_auto_suppressed("f1", true, "2026-01-01T00:00:05.000Z")
+            .unwrap();
+        assert!(
+            lib.follow_get("f1")
+                .unwrap()
+                .unwrap()
+                .auto_record_suppressed
+        );
+        lib.follow_set_auto_record("f1", true, "2026-01-01T00:00:06.000Z")
+            .unwrap();
+        assert!(
+            !lib.follow_get("f1")
+                .unwrap()
+                .unwrap()
+                .auto_record_suppressed
+        );
 
         let removed = lib.follow_delete("f1").unwrap().unwrap();
         assert_eq!(removed.id, "f1");
         assert!(lib.follow_get("f1").unwrap().is_none());
         assert!(lib.follow_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn migrates_legacy_follows_table_with_auto_record_columns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("legacy.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE follows (
+                    id TEXT PRIMARY KEY,
+                    url TEXT NOT NULL UNIQUE,
+                    title TEXT NOT NULL DEFAULT '',
+                    author TEXT,
+                    avatar_url TEXT,
+                    cover_path TEXT,
+                    cover_updated_ms INTEGER NOT NULL DEFAULT 0,
+                    cover_checked_ms INTEGER NOT NULL DEFAULT 0,
+                    plugin_id TEXT,
+                    plugin_name TEXT,
+                    status TEXT NOT NULL DEFAULT 'unknown',
+                    last_error TEXT,
+                    refresh_interval_seconds INTEGER NOT NULL DEFAULT 1800,
+                    last_checked_ms INTEGER NOT NULL DEFAULT 0,
+                    last_checked_at TEXT,
+                    added_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT ''
+                );
+                INSERT INTO follows (id, url, title) VALUES ('old', 'https://example.com/old', 'Old');
+                "#,
+            )
+            .unwrap();
+        }
+        let lib = Library::new(&db_path, tmp.path().join("thumbs")).unwrap();
+        let follow = lib.follow_get("old").unwrap().unwrap();
+        assert_eq!(follow.title, "Old");
+        assert!(!follow.auto_record);
+        assert!(!follow.auto_record_suppressed);
+        lib.follow_set_auto_record("old", true, "2026-01-01T00:00:00.000Z")
+            .unwrap();
+        assert!(lib.follow_get("old").unwrap().unwrap().auto_record);
     }
 }

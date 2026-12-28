@@ -158,7 +158,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
               {isLive && (
                 <span className="inline-flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-1.5 text-[11.5px] text-paper/65">
                   <span className="live-dot" />
-                  {t("notes.liveSource")}
+                  {session.status === "waiting" ? t("notes.waiting") : t("notes.liveSource")}
                 </span>
               )}
               {finalizing && (
@@ -223,9 +223,11 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
               <div className="mt-3 flex items-center justify-between rounded-xl border border-rec-500/15 bg-rec-500/[0.05] px-3.5 py-3">
                 <div className="inline-flex items-center gap-2 text-[12px] text-paper/75">
                   <span className="live-dot" />
-                  {session.speed
-                    ? t("info.encodingSpeed", { speed: session.speed })
-                    : t("info.receiving")}
+                  {session.status === "waiting"
+                    ? t("info.waiting")
+                    : session.speed
+                      ? t("info.encodingSpeed", { speed: session.speed })
+                      : t("info.receiving")}
                 </div>
                 {session.bitrateKbps ? (
                   <span className="font-mono text-[11px] text-muted">{Math.round(session.bitrateKbps)} kbps</span>
@@ -236,7 +238,7 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
               <InfoRow label={t("info.plugin")} value={`${session.pluginName} · v${session.pluginVersion}`} />
               <InfoRow label={t("info.started")} value={formatDateTime(session.startedAt)} />
               {session.reconnectAttempt > 0 && (
-                <InfoRow label={t("info.reconnects")} value={`${session.reconnectAttempt} / 3`} accent="warn" />
+                <InfoRow label={t("info.reconnects")} value={`${session.reconnectAttempt}`} accent="warn" />
               )}
               <InfoRow label={t("info.sourceUrl")} value={session.url} mono truncate />
             </div>

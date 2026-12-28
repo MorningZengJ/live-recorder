@@ -77,6 +77,8 @@ export const api = {
   followRemove: (id: string) => invoke<void>("follow_remove", { id }),
   followSetInterval: (id: string, intervalSeconds: number) =>
     invoke<FollowItem>("follow_set_interval", { id, intervalSeconds }),
+  followSetAutoRecord: (id: string, enabled: boolean) =>
+    invoke<FollowItem>("follow_set_auto_record", { id, enabled }),
   followStartRecording: (id: string) => invoke<SessionView>("follow_start_recording", { id }),
   quitApp: () => invoke<void>("quit_app"),
 
