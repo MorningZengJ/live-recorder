@@ -12,6 +12,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { EditorPage } from "./pages/EditorPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { Button, ConfirmDialog, ToastStack, type ToastItem } from "./components/ui";
+import appIcon from "../src-tauri/icons/128x128@2x.png";
 
 export default function App() {
   const { t, i18n } = useTranslation(["app", "common"]);
@@ -276,16 +277,13 @@ export default function App() {
   if (!bootstrap) {
     return (
       <div className="app-backdrop flex h-screen flex-col items-center justify-center gap-5 px-6">
-        <div className="relative grid h-14 w-14 place-items-center rounded-2xl border border-rec-500/25 bg-rec-500/[0.08]">
-          {loadError ? (
+        {loadError ? (
+          <div className="relative grid h-14 w-14 place-items-center rounded-2xl border border-rec-500/25 bg-rec-500/[0.08]">
             <AlertTriangle size={23} className="text-rec-400" />
-          ) : (
-            <>
-              <span className="absolute h-9 w-9 rounded-full border border-rec-500/30" />
-              <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-rec-500" />
-            </>
-          )}
-        </div>
+          </div>
+        ) : (
+          <img src={appIcon} alt="" draggable={false} className="h-14 w-14 select-none" />
+        )}
         {loadError ? (
           <div className="max-w-md text-center">
             <div className="font-display text-lg font-semibold text-paper">{t("app:initFailed")}</div>

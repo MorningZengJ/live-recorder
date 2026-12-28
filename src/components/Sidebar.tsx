@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Bootstrap, PageKey } from "../lib/types";
 import { cx } from "../lib/format";
+import appIcon from "../../src-tauri/icons/128x128@2x.png";
 
 type NavLabelKey = "nav.record" | "nav.follows" | "nav.library" | "nav.settings";
 type NavHintKey = "nav.recordHint" | "nav.followsHint" | "nav.libraryHint" | "nav.settingsHint";
@@ -43,10 +44,7 @@ export function Sidebar({
   return (
     <aside className="relative z-20 flex h-full w-[232px] shrink-0 flex-col border-r border-white/[0.065] bg-ink-900/70">
       <div className="flex items-center gap-3 px-5 pb-5 pt-5">
-        <div className="relative grid h-9 w-9 place-items-center rounded-xl border border-rec-500/25 bg-rec-500/[0.08]">
-          <span className="absolute h-[22px] w-[22px] rounded-full border border-rec-500/40" />
-          <span className="h-2.5 w-2.5 rounded-full bg-rec-500 shadow-[0_0_12px_rgba(255,75,62,0.55)]" />
-        </div>
+        <img src={appIcon} alt="" draggable={false} className="h-9 w-9 shrink-0 select-none" />
         <div className="min-w-0">
           <div className="font-display text-[13px] font-bold uppercase leading-none tracking-[0.14em] text-paper">
             Live Recorder
