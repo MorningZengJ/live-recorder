@@ -104,7 +104,9 @@ export const api = {
   storeSearch: (query: string, page = 1, force = false) =>
     invoke<StoreSearchResult>("store_search", { query, page, force }),
   storeInspect: (repo: string) => invoke<StagedPluginInfo>("store_inspect", { repo }),
-  storeCheckUpdates: () => invoke<StoreUpdate[]>("store_check_updates"),
+  storeIcons: (repos: string[]) => invoke<Record<string, string>>("store_icons", { repos }),
+  storeCheckUpdates: (force = true) => invoke<StoreUpdate[]>("store_check_updates", { force }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   setGithubToken: (token: string | null) => invoke<boolean>("set_github_token", { token }),
 
   ffmpegCheckUpdate: () => invoke<FfmpegUpdateInfo>("ffmpeg_check_update"),

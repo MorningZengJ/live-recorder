@@ -112,6 +112,12 @@ commands:
   open_with_system_failed_error:
     en: "Could not open with the system player: %{error}"
     zh-CN: "无法用系统播放器打开: %{error}"
+  invalid_external_url:
+    en: "Only http and https links can be opened"
+    zh-CN: "只能打开 http 或 https 链接"
+  open_external_failed:
+    en: "Could not open the link in the system browser"
+    zh-CN: "无法在系统浏览器中打开链接"
   source_missing:
     en: "The media item does not exist or was removed from the library"
     zh-CN: "素材不存在或已从资料库删除"

@@ -3,7 +3,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import type { Bootstrap, MediaInfo, Recording, Settings } from "../../src/lib/types";
+import type {
+  Bootstrap,
+  MediaInfo,
+  Recording,
+  Settings,
+  StoreSearchResult,
+  StoreUpdate,
+} from "../../src/lib/types";
 
 /**
  * Shared browser-E2E harness.
@@ -277,15 +284,23 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
   };
 }
 
+export interface MockStoreOptions {
+  search?: StoreSearchResult;
+  icons?: Record<string, string>;
+  updates?: StoreUpdate[];
+}
+
 export interface MockAppOptions {
   bootstrap: Bootstrap;
   /** Per-recording probe results returned by `editor_probe_source`. */
   mediaInfo?: Record<string, MediaInfo>;
+  /** Mocked plugin store data; omitted commands fall back to empty results. */
+  store?: MockStoreOptions;
 }
 
 export async function setupMockApp(page: Page, options: MockAppOptions) {
   await page.addInitScript(
-    ({ bootstrap: initialBootstrap, mediaInfo }) => {
+    ({ bootstrap: initialBootstrap, mediaInfo, store }) => {
       const w = window as any;
       const state = {
         bootstrap: JSON.parse(JSON.stringify(initialBootstrap)),
@@ -297,6 +312,10 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         trimRequests: [] as any[],
         exportRequests: [] as any[],
         cancelledJobs: [] as string[],
+        storeSearchCalls: [] as any[],
+        storeIconCalls: [] as string[][],
+        storeCheckUpdateCalls: [] as boolean[],
+        openedUrls: [] as string[],
       };
       w.__E2E_STATE__ = state;
 
@@ -433,6 +452,40 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
             case "editor_cancel_job":
               state.cancelledJobs.push(String(args.id));
               return null;
+            case "store_cached_search":
+              return null;
+            case "store_search":
+              state.storeSearchCalls.push(clone(args));
+              return store?.search
+                ? clone(store.search)
+                : {
+                    privateItems: [],
+                    privateTotal: 0,
+                    items: [],
+                    total: 0,
+                    page: 1,
+                    pageSize: 20,
+                    totalPages: 0,
+                    hasMore: false,
+                    downloadsRanked: false,
+                    limited: false,
+                  };
+            case "store_icons": {
+              const repos = Array.isArray(args.repos) ? args.repos.map(String) : [];
+              state.storeIconCalls.push(repos);
+              const icons: Record<string, string> = clone(store?.icons ?? {});
+              const found: Record<string, string> = {};
+              for (const repo of repos) {
+                if (repo in icons) found[repo] = icons[repo];
+              }
+              return found;
+            }
+            case "store_check_updates":
+              state.storeCheckUpdateCalls.push(Boolean(args.force));
+              return clone(store?.updates ?? []);
+            case "open_external_url":
+              state.openedUrls.push(String(args.url));
+              return null;
             case "plugin:event|listen": {
               const event = String(args.event);
               const eventId = nextEventId++;
@@ -459,7 +512,7 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         unregisterListener() {},
       };
     },
-    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {} },
+    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {}, store: options.store ?? null },
   );
   page.on("pageerror", (error) => {
     throw error;

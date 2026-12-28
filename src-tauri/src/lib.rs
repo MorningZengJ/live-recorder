@@ -54,6 +54,7 @@ pub fn run() {
             setup_tray(&handle)?;
             state.recorder.start_orphan_recovery();
             crate::follows::spawn_scheduler(handle.clone(), state.clone());
+            state::spawn_store_update_scheduler(handle.clone(), state.clone());
             let warm_state = state.clone();
             let _ = std::thread::Builder::new()
                 .name("store-cache-warmup".into())
@@ -138,7 +139,9 @@ pub fn run() {
             commands::store_search,
             commands::store_inspect,
             commands::store_check_updates,
+            commands::store_icons,
             commands::set_github_token,
+            commands::open_external_url,
             commands::ffmpeg_check_update,
             commands::ffmpeg_download_update,
             commands::ffmpeg_set_custom_path,

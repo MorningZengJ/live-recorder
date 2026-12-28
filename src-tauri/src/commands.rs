@@ -12,6 +12,7 @@ use crate::state::{request_quit, AppState};
 use crate::store::github::{StoreSearchResult, StoreUpdate};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -402,6 +403,44 @@ pub async fn follow_set_auto_record(
     Ok(follow)
 }
 
+fn open_target_with_system(target: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let operation: Vec<u16> = "open\0".encode_utf16().collect();
+        let target_wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target_wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (result as isize) <= 32 {
+            return Err("ShellExecute failed".to_string());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn open_with_system(path: &Path) -> AppResult<()> {
     if !path.exists() {
         return Err(AppError::new(
@@ -409,63 +448,34 @@ fn open_with_system(path: &Path) -> AppResult<()> {
             t!("commands.file_missing").to_string(),
         ));
     }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let operation: Vec<u16> = "open\0".encode_utf16().collect();
-        let file: Vec<u16> = path
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                operation.as_ptr(),
-                file.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
+    open_target_with_system(&path.to_string_lossy()).map_err(|e| {
+        AppError::internal(
+            t!(
+                "commands.open_with_system_failed_error",
+                error = e.to_string()
             )
-        };
-        if (result as isize) <= 32 {
-            return Err(AppError::internal(
-                t!("commands.open_with_system_failed").to_string(),
-            ));
-        }
+            .to_string(),
+        )
+    })
+}
+
+/// Only http(s) URLs are allowed to be handed to the system browser.
+fn validate_external_url(input: &str) -> AppResult<String> {
+    let parsed = url::Url::parse(input.trim())
+        .map_err(|_| AppError::invalid_input(t!("commands.invalid_external_url").to_string()))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(AppError::invalid_input(
+            t!("commands.invalid_external_url").to_string(),
+        ));
     }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| {
-                AppError::internal(
-                    t!(
-                        "commands.open_with_system_failed_error",
-                        error = e.to_string()
-                    )
-                    .to_string(),
-                )
-            })?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| {
-                AppError::internal(
-                    t!(
-                        "commands.open_with_system_failed_error",
-                        error = e.to_string()
-                    )
-                    .to_string(),
-                )
-            })?;
-    }
-    Ok(())
+    Ok(parsed.to_string())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> AppResult<()> {
+    let target = validate_external_url(&url)?;
+    open_target_with_system(&target)
+        .map_err(|_| AppError::internal(t!("commands.open_external_failed").to_string()))
 }
 
 fn reveal_in_file_manager(path: &Path) -> AppResult<()> {
@@ -797,27 +807,48 @@ pub async fn store_inspect(
     run_blocking(move || state.store.inspect_repo(&state.plugins, &repo)).await
 }
 
+pub(crate) type InstalledStorePlugin = (String, String, Option<String>, Option<String>);
+
+/// Installed store plugins as (plugin_id, repo, current release tag, installed version).
+pub(crate) fn installed_store_plugins(state: &AppState) -> Vec<InstalledStorePlugin> {
+    let views = state.plugins.list_views();
+    views
+        .iter()
+        .filter(|v| v.loaded && v.source.kind == "store")
+        .filter_map(|v| {
+            let repo = v.source.repo.clone()?;
+            Some((
+                v.id.clone(),
+                repo,
+                v.source.release_tag.clone(),
+                Some(v.version.clone()),
+            ))
+        })
+        .collect()
+}
+
 #[tauri::command]
-pub async fn store_check_updates(state: State<'_, Arc<AppState>>) -> AppResult<Vec<StoreUpdate>> {
+pub async fn store_check_updates(
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> AppResult<Vec<StoreUpdate>> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let views = state.plugins.list_views();
-        let installed: Vec<(String, String, Option<String>, Option<String>)> = views
-            .iter()
-            .filter(|v| v.loaded && v.source.kind == "store")
-            .filter_map(|v| {
-                let repo = v.source.repo.clone()?;
-                Some((
-                    v.id.clone(),
-                    repo,
-                    v.source.release_tag.clone(),
-                    Some(v.version.clone()),
-                ))
-            })
-            .collect();
-        Ok(state.store.check_updates(&state.plugins, &installed))
+        let installed = installed_store_plugins(&state);
+        Ok(state
+            .store
+            .check_updates_cached(&installed, force.unwrap_or(true)))
     })
     .await
+}
+
+#[tauri::command]
+pub async fn store_icons(
+    state: State<'_, Arc<AppState>>,
+    repos: Vec<String>,
+) -> AppResult<HashMap<String, String>> {
+    let state = state.inner().clone();
+    run_blocking(move || Ok(state.store.icons_for(&repos))).await
 }
 
 #[tauri::command]
@@ -1011,4 +1042,23 @@ pub async fn pick_ffmpeg_file(app: AppHandle) -> AppResult<Option<String>> {
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_urls_only_allow_http_and_https() {
+        assert_eq!(
+            validate_external_url(" https://github.com/acme/demo/releases/tag/v1.0.0 ").unwrap(),
+            "https://github.com/acme/demo/releases/tag/v1.0.0"
+        );
+        assert!(validate_external_url("http://example.com/path").is_ok());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_url("mailto:user@example.com").is_err());
+        assert!(validate_external_url("not a url").is_err());
+        assert!(validate_external_url("").is_err());
+    }
 }

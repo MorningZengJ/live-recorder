@@ -152,12 +152,23 @@
       "updatedAt": "Updated {{time}}",
       "updateCheckFailed": "Update check failed",
       "update": "Update",
-      "install": "Install"
+      "install": "Install",
+      "releaseNotes": "Update notes"
     },
     "pagination": {
       "summary": "Page {{page}} of {{total}} · {{size}} per page",
       "previous": "Previous",
       "next": "Next"
+    },
+    "releaseNotes": {
+      "title": "{{name}} update notes",
+      "fromTo": "From {{from}} to {{to}}",
+      "latestOnly": "Latest version {{tag}}",
+      "truncated": "Only the most recent {{count}} releases are shown.",
+      "empty": "This release has no notes.",
+      "openOnGithub": "View on GitHub",
+      "viewRelease": "GitHub release",
+      "publishedAt": "Published {{time}}"
     }
   },
   "install": {

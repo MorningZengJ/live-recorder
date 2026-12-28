@@ -1,9 +1,11 @@
 use crate::error::{AppError, AppResult};
 use crate::plugins::manager::PluginManager;
+use crate::plugins::manifest::{icon_bytes_to_data_url, MANIFEST_FILE, MAX_ICON_BYTES};
 use crate::plugins::models::StagedPluginInfo;
 use crate::store::cache::{CacheKey, StoreCache};
+use crate::store::icons::StoreIconCache;
 use crate::util;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use reqwest::StatusCode;
@@ -11,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub const PLUGIN_TOPIC: &str = "live-recorder-plugin";
@@ -19,9 +22,18 @@ pub const RELEASE_ASSET_NAME: &str = "live-recorder-plugin.zip";
 const KEYRING_SERVICE: &str = "live-recorder";
 const KEYRING_USER: &str = "github-token";
 const MAX_ASSET_BYTES: u64 = 40 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const SEARCH_PAGE_SIZE: u32 = 20;
 const MAX_SEARCH_CANDIDATES: usize = 100;
 const GRAPHQL_BATCH_SIZE: usize = 20;
+const DEFAULT_API_BASE: &str = "https://api.github.com";
+const DEFAULT_RAW_BASE: &str = "https://raw.githubusercontent.com";
+const RELEASE_PAGE_SIZE: u32 = 30;
+const MAX_NOTE_BODY_CHARS: usize = 100_000;
+const ICON_FETCH_CONCURRENCY: usize = 6;
+const MAX_ICON_REPOS_PER_REQUEST: usize = 120;
+/// Background update checks reuse a snapshot for this long before querying GitHub again.
+pub const UPDATE_CHECK_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +62,17 @@ pub struct StoreListing {
     pub latest_tag: Option<String>,
 }
 
+/// Release notes for one release, used to build the cross-version update notes view.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreReleaseNote {
+    pub tag: String,
+    pub name: Option<String>,
+    pub body: Option<String>,
+    pub html_url: Option<String>,
+    pub published_at: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreUpdate {
@@ -59,6 +82,12 @@ pub struct StoreUpdate {
     pub latest_tag: Option<String>,
     pub update_available: bool,
     pub error: Option<String>,
+    /// Releases strictly newer than the installed version, newest first.
+    #[serde(default)]
+    pub releases: Vec<StoreReleaseNote>,
+    /// True when more releases exist between the installed version and the oldest note shown.
+    #[serde(default)]
+    pub notes_truncated: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -152,6 +181,12 @@ struct ApiRelease {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<ApiAsset>,
     #[serde(default)]
     html_url: Option<String>,
@@ -232,10 +267,28 @@ struct GraphqlAsset {
     download_count: u64,
 }
 
+#[derive(Clone, Debug)]
+struct UpdateSnapshot {
+    checked_at_ms: i64,
+    signature: UpdateSignature,
+    updates: Vec<StoreUpdate>,
+}
+
+/// Identifies the inputs of an update check: the auth scope and the installed store plugins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UpdateSignature {
+    auth_scope: String,
+    installed: Vec<(String, Option<String>)>,
+}
+
 pub struct StoreService {
     api_base: String,
+    raw_base: String,
     token: RwLock<Option<String>>,
     cache: StoreCache,
+    icons: StoreIconCache,
+    update_snapshot: RwLock<Option<UpdateSnapshot>>,
+    update_lock: Mutex<()>,
 }
 
 fn build_client() -> AppResult<Client> {
@@ -267,15 +320,30 @@ fn build_no_redirect_client() -> AppResult<Client> {
 impl StoreService {
     pub fn new(cache_path: PathBuf) -> AppResult<Self> {
         let api_base = std::env::var("LIVE_RECORDER_GITHUB_API")
-            .unwrap_or_else(|_| "https://api.github.com".to_string())
+            .unwrap_or_else(|_| DEFAULT_API_BASE.to_string())
+            .trim_end_matches('/')
+            .to_string();
+        let raw_base = std::env::var("LIVE_RECORDER_GITHUB_RAW")
+            .unwrap_or_else(|_| {
+                if api_base == DEFAULT_API_BASE {
+                    DEFAULT_RAW_BASE.to_string()
+                } else {
+                    api_base.clone()
+                }
+            })
             .trim_end_matches('/')
             .to_string();
         let token = github_token_for_api().filter(|t| !t.trim().is_empty());
-        let cache = StoreCache::new(Some(cache_path), &auth_scope_for(token.as_deref()));
+        let cache = StoreCache::new(Some(cache_path.clone()), &auth_scope_for(token.as_deref()));
+        let icons = StoreIconCache::new(Some(cache_path.with_file_name("store-icons.json")));
         Ok(Self {
             api_base,
+            raw_base,
             token: RwLock::new(token),
             cache,
+            icons,
+            update_snapshot: RwLock::new(None),
+            update_lock: Mutex::new(()),
         })
     }
 
@@ -283,10 +351,15 @@ impl StoreService {
     pub fn with_api(api_base: &str, token: Option<&str>) -> Self {
         let token = token.map(|s| s.to_string());
         let cache = StoreCache::new(None, &auth_scope_for(token.as_deref()));
+        let api_base = api_base.trim_end_matches('/').to_string();
         Self {
-            api_base: api_base.trim_end_matches('/').to_string(),
+            raw_base: api_base.clone(),
+            api_base,
             token: RwLock::new(token),
             cache,
+            icons: StoreIconCache::new(None),
+            update_snapshot: RwLock::new(None),
+            update_lock: Mutex::new(()),
         }
     }
 
@@ -311,6 +384,7 @@ impl StoreService {
             let mut current = self.token.write();
             *current = cleaned;
             self.cache.clear();
+            *self.update_snapshot.write() = None;
         }
         Ok(())
     }
@@ -337,6 +411,14 @@ impl StoreService {
     }
 
     fn api_get(&self, path_or_url: &str) -> AppResult<reqwest::blocking::Response> {
+        self.api_get_with_accept(path_or_url, "application/vnd.github+json")
+    }
+
+    fn api_get_with_accept(
+        &self,
+        path_or_url: &str,
+        accept: &str,
+    ) -> AppResult<reqwest::blocking::Response> {
         let url = if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
             path_or_url.to_string()
         } else {
@@ -345,7 +427,7 @@ impl StoreService {
         let client = build_client()?;
         let mut req = client
             .get(&url)
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(token) = self.token.read().as_ref() {
             req = req.header("Authorization", format!("Bearer {token}"));
@@ -647,23 +729,8 @@ impl StoreService {
             )
         })?;
         let asset = release.assets.iter().find(|a| a.name == RELEASE_ASSET_NAME);
-        let asset_url = asset
-            .map(|a| a.browser_download_url.trim().to_string())
-            .filter(|u| !u.is_empty());
-        let asset_api_url = asset.and_then(|a| {
-            a.url
-                .clone()
-                .map(|u| u.trim().to_string())
-                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                .or_else(|| {
-                    a.id.map(|id| {
-                        format!(
-                            "{}/repos/{repo}/releases/assets/{id}",
-                            self.api_base.trim_end_matches('/')
-                        )
-                    })
-                })
-        });
+        let (asset_url, asset_api_url, asset_size) =
+            release_asset_urls(asset, &repo, &self.api_base);
         Ok(ReleaseInfo {
             tag: release.tag_name,
             name: release.name,
@@ -671,8 +738,74 @@ impl StoreService {
             published_at: release.published_at,
             asset_url,
             asset_api_url,
-            asset_size: asset.map(|a| a.size).unwrap_or(0),
+            asset_size,
         })
+    }
+
+    /// Lists the newest releases of a repository (drafts and prereleases included; callers
+    /// filter them). One request per repository powers both update detection and release notes.
+    fn release_list(&self, repo: &str) -> AppResult<Vec<ApiRelease>> {
+        let repo = normalize_repo(repo)?;
+        let resp = match self.api_get(&format!(
+            "/repos/{repo}/releases?per_page={RELEASE_PAGE_SIZE}"
+        )) {
+            Ok(resp) => resp,
+            Err(err) if err.code == "GITHUB_NOT_FOUND" => {
+                if self.repo_listing(&repo).is_ok() {
+                    return Err(AppError::new(
+                        "STORE_NO_RELEASE",
+                        t!("store.no_release", repo = repo, asset = RELEASE_ASSET_NAME).to_string(),
+                    ));
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
+        resp.json().map_err(|e| {
+            AppError::new(
+                "GITHUB_API",
+                t!("store.release_parse_failed", error = e).to_string(),
+            )
+        })
+    }
+
+    /// Fetches the plugin manifest from a repository's default branch and returns the icon path
+    /// declared in its `icon` field. Reads through the contents API when a token is configured
+    /// (so private repositories work) and through raw.githubusercontent.com otherwise (so public
+    /// icons do not consume API rate limit).
+    fn fetch_store_icon(&self, client: &Client, repo: &str, token: Option<&str>) -> Option<String> {
+        if token.is_some() {
+            let resp = self
+                .api_get_with_accept(
+                    &format!("/repos/{repo}/contents/{MANIFEST_FILE}"),
+                    "application/vnd.github.raw+json",
+                )
+                .ok()?;
+            let manifest = read_capped(resp, MAX_MANIFEST_BYTES).ok()?;
+            let icon_path = parse_icon_path(&manifest)?;
+            let encoded = encode_relative_path(&icon_path)?;
+            let resp = self
+                .api_get_with_accept(
+                    &format!("/repos/{repo}/contents/{encoded}"),
+                    "application/vnd.github.raw+json",
+                )
+                .ok()?;
+            let bytes = read_capped(resp, MAX_ICON_BYTES as u64).ok()?;
+            return icon_bytes_to_data_url(&bytes, Path::new(&icon_path));
+        }
+        let manifest = fetch_raw_bytes(
+            client,
+            &format!("{}/{repo}/HEAD/{MANIFEST_FILE}", self.raw_base),
+            MAX_MANIFEST_BYTES,
+        )?;
+        let icon_path = parse_icon_path(&manifest)?;
+        let encoded = encode_relative_path(&icon_path)?;
+        let bytes = fetch_raw_bytes(
+            client,
+            &format!("{}/{repo}/HEAD/{encoded}", self.raw_base),
+            MAX_ICON_BYTES as u64,
+        )?;
+        icon_bytes_to_data_url(&bytes, Path::new(&icon_path))
     }
 
     /// Download a release asset through the GitHub API asset endpoint. This path works for
@@ -821,24 +954,57 @@ impl StoreService {
 
     pub fn check_updates(
         &self,
-        _manager: &PluginManager,
         installed: &[(String, String, Option<String>, Option<String>)],
     ) -> Vec<StoreUpdate> {
         // installed tuples: (plugin_id, repo, current_tag, installed_version)
-        let mut updates = Vec::new();
+        let mut updates = Vec::with_capacity(installed.len());
         for (plugin_id, repo, current_tag, _installed_version) in installed {
-            match self.latest_release(repo) {
-                Ok(release) => {
-                    let has_asset = release.asset_url.is_some() || release.asset_api_url.is_some();
+            match self.release_list(repo) {
+                Ok(releases) => {
+                    let eligible: Vec<&ApiRelease> = releases
+                        .iter()
+                        .filter(|release| !release.draft && !release.prerelease)
+                        .collect();
+                    let Some(latest) = eligible.first() else {
+                        updates.push(StoreUpdate {
+                            repo: repo.clone(),
+                            plugin_id: plugin_id.clone(),
+                            current_tag: current_tag.clone(),
+                            latest_tag: None,
+                            update_available: false,
+                            error: Some(
+                                t!(
+                                    "store.no_release",
+                                    repo = repo.as_str(),
+                                    asset = RELEASE_ASSET_NAME
+                                )
+                                .to_string(),
+                            ),
+                            releases: Vec::new(),
+                            notes_truncated: false,
+                        });
+                        continue;
+                    };
+                    let has_asset = latest
+                        .assets
+                        .iter()
+                        .any(|asset| asset.name == RELEASE_ASSET_NAME);
                     let update_available =
-                        has_asset && current_tag.as_deref() != Some(release.tag.as_str());
+                        has_asset && current_tag.as_deref() != Some(latest.tag_name.as_str());
+                    let (releases, notes_truncated) = if update_available {
+                        collect_release_notes(&eligible, current_tag.as_deref())
+                    } else {
+                        (Vec::new(), false)
+                    };
                     updates.push(StoreUpdate {
                         repo: repo.clone(),
                         plugin_id: plugin_id.clone(),
                         current_tag: current_tag.clone(),
-                        latest_tag: Some(release.tag),
+                        latest_tag: Some(latest.tag_name.clone()),
                         update_available,
                         error: None,
+                        releases,
+                        notes_truncated,
                     });
                 }
                 Err(e) => updates.push(StoreUpdate {
@@ -848,10 +1014,157 @@ impl StoreService {
                     latest_tag: None,
                     update_available: false,
                     error: Some(e.message),
+                    releases: Vec::new(),
+                    notes_truncated: false,
                 }),
             }
         }
         updates
+    }
+
+    fn update_signature(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+    ) -> UpdateSignature {
+        let mut entries: Vec<(String, Option<String>)> = installed
+            .iter()
+            .map(|(_, repo, current_tag, _)| (repo.clone(), current_tag.clone()))
+            .collect();
+        entries.sort();
+        entries.dedup();
+        UpdateSignature {
+            auth_scope: self.auth_scope(),
+            installed: entries,
+        }
+    }
+
+    /// Returns the last update check results without querying GitHub.
+    pub fn cached_updates(&self) -> Vec<StoreUpdate> {
+        self.update_snapshot
+            .read()
+            .as_ref()
+            .map(|snapshot| snapshot.updates.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns update results from the in-memory snapshot when it is still fresh for the current
+    /// installed set and token; otherwise queries GitHub and replaces the snapshot.
+    pub fn check_updates_cached(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+        force: bool,
+    ) -> Vec<StoreUpdate> {
+        let _guard = self.update_lock.lock();
+        let now = util::now_ms();
+        let signature = self.update_signature(installed);
+        if !force && self.snapshot_fresh(&signature, now) {
+            return self.cached_updates();
+        }
+        self.refresh_updates(installed, signature, now)
+    }
+
+    /// Refreshes the update snapshot only when it is stale for the current installed set and
+    /// token. Returns `Some` only when a network check actually ran.
+    pub fn check_updates_due(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+    ) -> Option<Vec<StoreUpdate>> {
+        let _guard = self.update_lock.lock();
+        let now = util::now_ms();
+        let signature = self.update_signature(installed);
+        if self.snapshot_fresh(&signature, now) {
+            return None;
+        }
+        Some(self.refresh_updates(installed, signature, now))
+    }
+
+    fn snapshot_fresh(&self, signature: &UpdateSignature, now_ms: i64) -> bool {
+        self.update_snapshot
+            .read()
+            .as_ref()
+            .is_some_and(|snapshot| {
+                snapshot.signature == *signature
+                    && now_ms.saturating_sub(snapshot.checked_at_ms) < UPDATE_CHECK_INTERVAL_MS
+            })
+    }
+
+    fn refresh_updates(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+        signature: UpdateSignature,
+        now_ms: i64,
+    ) -> Vec<StoreUpdate> {
+        let updates = self.check_updates(installed);
+        *self.update_snapshot.write() = Some(UpdateSnapshot {
+            checked_at_ms: now_ms,
+            signature,
+            updates: updates.clone(),
+        });
+        updates
+    }
+
+    /// Resolves plugin icons for store listings from the repository manifest on the default
+    /// branch. Results are cached (including repositories without an icon) and fetched with
+    /// bounded concurrency; per-repository failures are ignored.
+    pub fn icons_for(&self, repos: &[String]) -> HashMap<String, String> {
+        let now = util::now_ms();
+        let mut unique: Vec<String> = Vec::new();
+        for raw in repos {
+            if let Ok(repo) = normalize_repo(raw) {
+                if !unique.contains(&repo) {
+                    unique.push(repo);
+                }
+            }
+        }
+        unique.truncate(MAX_ICON_REPOS_PER_REQUEST);
+
+        let mut icons = HashMap::new();
+        let mut missing = Vec::new();
+        for repo in &unique {
+            match self.icons.lookup_fresh(repo, now) {
+                Some(Some(data_url)) => {
+                    icons.insert(repo.clone(), data_url);
+                }
+                Some(None) => {}
+                None => missing.push(repo.clone()),
+            }
+        }
+        if missing.is_empty() {
+            return icons;
+        }
+
+        let token = self.token.read().clone();
+        let fetched = self.fetch_icons(&missing, token.as_deref());
+        self.icons.put_many(&fetched, now);
+        for (repo, value) in fetched {
+            if let Some(data_url) = value {
+                icons.insert(repo, data_url);
+            }
+        }
+        icons
+    }
+
+    fn fetch_icons(&self, repos: &[String], token: Option<&str>) -> Vec<(String, Option<String>)> {
+        let Ok(client) = build_client() else {
+            return repos.iter().map(|repo| (repo.clone(), None)).collect();
+        };
+        let workers = ICON_FETCH_CONCURRENCY.min(repos.len()).max(1);
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<(String, Option<String>)>> =
+            Mutex::new(Vec::with_capacity(repos.len()));
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let idx = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(repo) = repos.get(idx) else {
+                        break;
+                    };
+                    let value = self.fetch_store_icon(&client, repo, token);
+                    results.lock().push((repo.clone(), value));
+                });
+            }
+        });
+        results.into_inner()
     }
 }
 
@@ -866,6 +1179,158 @@ fn auth_scope_for(token: Option<&str>) -> String {
             format!("token:{}", hex::encode(&digest[..16]))
         }
     }
+}
+
+fn release_asset_urls(
+    asset: Option<&ApiAsset>,
+    repo: &str,
+    api_base: &str,
+) -> (Option<String>, Option<String>, u64) {
+    let asset_url = asset
+        .map(|a| a.browser_download_url.trim().to_string())
+        .filter(|u| !u.is_empty());
+    let asset_api_url = asset.and_then(|a| {
+        a.url
+            .clone()
+            .map(|u| u.trim().to_string())
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .or_else(|| {
+                a.id.map(|id| {
+                    format!(
+                        "{}/repos/{repo}/releases/assets/{id}",
+                        api_base.trim_end_matches('/')
+                    )
+                })
+            })
+    });
+    (asset_url, asset_api_url, asset.map(|a| a.size).unwrap_or(0))
+}
+
+fn release_note(release: &ApiRelease) -> StoreReleaseNote {
+    StoreReleaseNote {
+        tag: release.tag_name.clone(),
+        name: release.name.clone(),
+        body: release
+            .body
+            .as_ref()
+            .map(|body| truncate_chars(body, MAX_NOTE_BODY_CHARS)),
+        html_url: release.html_url.clone(),
+        published_at: release.published_at.clone(),
+    }
+}
+
+/// Collects release notes for every release newer than `current_tag`, newest first.
+fn collect_release_notes(
+    releases: &[&ApiRelease],
+    current_tag: Option<&str>,
+) -> (Vec<StoreReleaseNote>, bool) {
+    let Some(current_tag) = current_tag else {
+        return (
+            releases
+                .first()
+                .map(|release| vec![release_note(release)])
+                .unwrap_or_default(),
+            false,
+        );
+    };
+    let mut notes = Vec::new();
+    let mut found = false;
+    for release in releases {
+        if release.tag_name == current_tag {
+            found = true;
+            break;
+        }
+        notes.push(release_note(release));
+    }
+    let truncated = !found && releases.len() >= RELEASE_PAGE_SIZE as usize;
+    (notes, truncated)
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    if value.chars().count() <= max_chars {
+        return value.to_string();
+    }
+    let mut out: String = value.chars().take(max_chars).collect();
+    out.push_str("\n\n…");
+    out
+}
+
+#[derive(Deserialize)]
+struct StoreIconManifest {
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+fn parse_icon_path(manifest_bytes: &[u8]) -> Option<String> {
+    let manifest: StoreIconManifest = serde_json::from_slice(manifest_bytes).ok()?;
+    let icon = manifest.icon?.trim().to_string();
+    if icon.is_empty()
+        || icon.len() > 256
+        || icon.contains('\\')
+        || icon.contains('?')
+        || icon.contains('#')
+        || icon.starts_with('/')
+    {
+        return None;
+    }
+    let safe = util::safe_join(Path::new("plugin-root"), &icon)?;
+    let ext = safe
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())?;
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "svg" | "webp") {
+        return None;
+    }
+    Some(icon)
+}
+
+fn encode_relative_path(path: &str) -> Option<String> {
+    let mut segments = Vec::new();
+    for segment in path.split('/') {
+        if segment.is_empty() {
+            return None;
+        }
+        segments.push(urlencode(segment));
+    }
+    if segments.is_empty() {
+        None
+    } else {
+        Some(segments.join("/"))
+    }
+}
+
+fn fetch_raw_bytes(client: &Client, url: &str, max_bytes: u64) -> Option<Vec<u8>> {
+    let resp = client.get(url).send().ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    read_capped(resp, max_bytes).ok()
+}
+
+fn read_capped(mut resp: reqwest::blocking::Response, max_bytes: u64) -> AppResult<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes {
+            return Err(AppError::new(
+                "STORE_ASSET_TOO_LARGE",
+                t!("store.asset_too_large").to_string(),
+            ));
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut limited = (&mut resp).take(max_bytes + 1);
+    limited.read_to_end(&mut bytes).map_err(|e| {
+        AppError::new(
+            "STORE_DOWNLOAD",
+            t!("store.read_package_failed", error = e).to_string(),
+        )
+    })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(AppError::new(
+            "STORE_ASSET_TOO_LARGE",
+            t!("store.asset_too_large").to_string(),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn sort_listings(items: &mut [StoreListing], by_downloads: bool) {
@@ -890,30 +1355,8 @@ fn graphql_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn read_limited_asset(mut resp: reqwest::blocking::Response) -> AppResult<Vec<u8>> {
-    if let Some(len) = resp.content_length() {
-        if len > MAX_ASSET_BYTES {
-            return Err(AppError::new(
-                "STORE_ASSET_TOO_LARGE",
-                t!("store.asset_too_large").to_string(),
-            ));
-        }
-    }
-    let mut bytes = Vec::new();
-    let mut limited = (&mut resp).take(MAX_ASSET_BYTES + 1);
-    limited.read_to_end(&mut bytes).map_err(|e| {
-        AppError::new(
-            "STORE_DOWNLOAD",
-            t!("store.read_package_failed", error = e).to_string(),
-        )
-    })?;
-    if bytes.len() as u64 > MAX_ASSET_BYTES {
-        return Err(AppError::new(
-            "STORE_ASSET_TOO_LARGE",
-            t!("store.asset_too_large").to_string(),
-        ));
-    }
-    Ok(bytes)
+fn read_limited_asset(resp: reqwest::blocking::Response) -> AppResult<Vec<u8>> {
+    read_capped(resp, MAX_ASSET_BYTES)
 }
 
 fn asset_download_error(status: StatusCode, used_token: bool) -> AppError {
@@ -1721,5 +2164,311 @@ mod tests {
             urlencode("topic:live-recorder-plugin \"中文\""),
             "topic%3Alive-recorder-plugin%20%22%E4%B8%AD%E6%96%87%22"
         );
+    }
+
+    fn release_json(tag: &str, asset: bool, body: &str) -> serde_json::Value {
+        json!({
+            "tag_name": tag,
+            "name": tag.trim_start_matches('v'),
+            "body": body,
+            "html_url": format!("https://github.com/acme/demo/releases/tag/{tag}"),
+            "published_at": "2026-01-01T00:00:00Z",
+            "assets": if asset {
+                json!([{ "name": RELEASE_ASSET_NAME, "size": 10, "browser_download_url": "https://example.com/plugin.zip" }])
+            } else {
+                json!([])
+            }
+        })
+    }
+
+    #[test]
+    fn icons_for_reads_manifest_icon_from_raw_without_token_and_caches() {
+        use base64::Engine as _;
+        let png = vec![137u8, 80, 78, 71];
+        let png_for_handler = png.clone();
+        let server = MockServer::start(2, move |_port, req| match req.path.as_str() {
+            "/acme/demo/HEAD/live-recorder-plugin.json" => {
+                MockResponse::json(200, json!({ "icon": "icon.png" }).to_string())
+            }
+            "/acme/demo/HEAD/icon.png" => MockResponse::bytes(200, &png_for_handler),
+            _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+        let icons = service.icons_for(&["acme/demo".into(), "not a repo".into()]);
+        let expected = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png)
+        );
+        assert_eq!(icons.get("acme/demo"), Some(&expected));
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].path, "/acme/demo/HEAD/live-recorder-plugin.json");
+        assert_eq!(reqs[1].path, "/acme/demo/HEAD/icon.png");
+        assert!(reqs
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization")));
+
+        // The positive result is cached: no more requests.
+        let again = service.icons_for(&["acme/demo".into()]);
+        assert_eq!(again.len(), 1);
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn icons_for_uses_contents_api_with_token_and_skips_invalid_or_missing_icons() {
+        use base64::Engine as _;
+        let svg = b"<svg></svg>".to_vec();
+        let svg_for_handler = svg.clone();
+        let server = MockServer::start(4, move |_port, req| {
+            let authorized =
+                req.headers.get("authorization").map(String::as_str) == Some("Bearer secret-token");
+            let raw_accept = req.headers.get("accept").map(String::as_str)
+                == Some("application/vnd.github.raw+json");
+            match req.path.as_str() {
+                "/repos/acme/private/contents/live-recorder-plugin.json" => {
+                    if authorized && raw_accept {
+                        MockResponse::json(200, json!({ "icon": "assets/logo.svg" }).to_string())
+                    } else {
+                        MockResponse::json(403, r#"{"message":"Forbidden"}"#.into())
+                    }
+                }
+                "/repos/acme/private/contents/assets/logo.svg" => {
+                    if authorized && raw_accept {
+                        MockResponse::bytes(200, &svg_for_handler)
+                    } else {
+                        MockResponse::json(403, r#"{"message":"Forbidden"}"#.into())
+                    }
+                }
+                "/repos/acme/none/contents/live-recorder-plugin.json" => {
+                    MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
+                }
+                "/repos/acme/bad/contents/live-recorder-plugin.json" => {
+                    MockResponse::json(200, json!({ "icon": "../evil.png" }).to_string())
+                }
+                _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
+            }
+        });
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let expected = format!(
+            "data:image/svg+xml;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&svg)
+        );
+        let private = service.icons_for(&["acme/private".into()]);
+        assert_eq!(private.get("acme/private"), Some(&expected));
+        assert!(service.icons_for(&["acme/none".into()]).is_empty());
+        assert!(service.icons_for(&["acme/bad".into()]).is_empty());
+
+        // Missing and invalid icons are cached too: no further HTTP requests.
+        let cached =
+            service.icons_for(&["acme/none".into(), "acme/bad".into(), "acme/private".into()]);
+        assert_eq!(cached.len(), 1);
+        let reqs = server.requests();
+        assert_eq!(reqs.len(), 4);
+        assert!(reqs.iter().all(|r| {
+            r.headers.get("authorization").map(String::as_str) == Some("Bearer secret-token")
+        }));
+        assert!(reqs.iter().all(|r| {
+            r.headers.get("accept").map(String::as_str) == Some("application/vnd.github.raw+json")
+        }));
+    }
+
+    #[test]
+    fn validates_manifest_icon_paths() {
+        let manifest = |icon: &str| json!({ "icon": icon }).to_string().into_bytes();
+        assert_eq!(
+            parse_icon_path(&manifest("icon.png")).as_deref(),
+            Some("icon.png")
+        );
+        assert_eq!(
+            parse_icon_path(&manifest("assets/logo.SVG")).as_deref(),
+            Some("assets/logo.SVG")
+        );
+        assert!(parse_icon_path(&manifest("")).is_none());
+        assert!(parse_icon_path(&manifest("../evil.png")).is_none());
+        assert!(parse_icon_path(&manifest("assets/../icon.png")).is_none());
+        assert!(parse_icon_path(&manifest("/etc/icon.png")).is_none());
+        assert!(parse_icon_path(&manifest("C:\\icon.png")).is_none());
+        assert!(parse_icon_path(&manifest("icon.png?raw=1")).is_none());
+        assert!(parse_icon_path(&manifest("icon.exe")).is_none());
+        assert!(parse_icon_path(b"not json").is_none());
+        assert_eq!(
+            encode_relative_path("assets/logo.svg").as_deref(),
+            Some("assets/logo.svg")
+        );
+        assert_eq!(
+            encode_relative_path("图标 1.png").as_deref(),
+            Some("%E5%9B%BE%E6%A0%87%201.png")
+        );
+    }
+
+    #[test]
+    fn check_updates_collects_release_notes_between_current_and_latest() {
+        let releases = vec![
+            json!({ "tag_name": "v1.4.0-beta", "prerelease": true, "body": "beta", "assets": [] }),
+            release_json("v1.3.0", true, "## Changes\n* fix A"),
+            release_json("v1.2.0", true, "notes 1.2"),
+            json!({
+                "tag_name": "v1.1.0",
+                "draft": true,
+                "body": "draft",
+                "assets": [{ "name": RELEASE_ASSET_NAME }]
+            }),
+            release_json("v1.0.0", true, "old"),
+            release_json("v0.9.0", true, "older"),
+        ];
+        let server = MockServer::start(1, move |_port, req| {
+            assert_eq!(req.path, "/repos/acme/demo/releases?per_page=30");
+            MockResponse::json(200, serde_json::Value::Array(releases.clone()).to_string())
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+        let installed = vec![(
+            "com.demo".to_string(),
+            "acme/demo".to_string(),
+            Some("v1.0.0".to_string()),
+            Some("1.0.0".to_string()),
+        )];
+        let updates = service.check_updates(&installed);
+        assert_eq!(updates.len(), 1);
+        let update = &updates[0];
+        assert!(update.error.is_none());
+        assert!(update.update_available);
+        assert_eq!(update.latest_tag.as_deref(), Some("v1.3.0"));
+        assert_eq!(
+            update
+                .releases
+                .iter()
+                .map(|release| release.tag.as_str())
+                .collect::<Vec<_>>(),
+            vec!["v1.3.0", "v1.2.0"]
+        );
+        assert_eq!(
+            update.releases[0].body.as_deref(),
+            Some("## Changes\n* fix A")
+        );
+        assert!(!update.notes_truncated);
+    }
+
+    #[test]
+    fn check_updates_handles_missing_current_tag_truncation_and_empty_releases() {
+        let many: Vec<serde_json::Value> = (1..=30)
+            .rev()
+            .map(|idx| release_json(&format!("v{idx}.0.0"), true, &format!("notes {idx}")))
+            .collect();
+        let three = vec![
+            release_json("v3.0.0", true, "notes 3"),
+            release_json("v2.0.0", true, "notes 2"),
+            release_json("v1.0.0", true, "notes 1"),
+        ];
+        let server = MockServer::start(4, move |_port, req| match req.path.as_str() {
+            "/repos/acme/many/releases?per_page=30" => {
+                MockResponse::json(200, serde_json::Value::Array(many.clone()).to_string())
+            }
+            "/repos/acme/few/releases?per_page=30" => {
+                MockResponse::json(200, serde_json::Value::Array(three.clone()).to_string())
+            }
+            "/repos/acme/none/releases?per_page=30" => {
+                MockResponse::json(200, serde_json::Value::Array(three.clone()).to_string())
+            }
+            "/repos/acme/empty/releases?per_page=30" => MockResponse::json(200, "[]".into()),
+            _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+
+        let many = service.check_updates(&[(
+            "com.many".into(),
+            "acme/many".into(),
+            Some("v0.1.0".into()),
+            Some("0.1.0".into()),
+        )]);
+        assert!(many[0].update_available);
+        assert_eq!(many[0].releases.len(), 30);
+        assert!(many[0].notes_truncated);
+
+        let few = service.check_updates(&[(
+            "com.few".into(),
+            "acme/few".into(),
+            Some("v0.5.0".into()),
+            Some("0.5.0".into()),
+        )]);
+        assert_eq!(few[0].releases.len(), 3);
+        assert!(!few[0].notes_truncated);
+
+        let none = service.check_updates(&[(
+            "com.none".into(),
+            "acme/none".into(),
+            None,
+            Some("1.0.0".into()),
+        )]);
+        assert_eq!(
+            none[0]
+                .releases
+                .iter()
+                .map(|release| release.tag.as_str())
+                .collect::<Vec<_>>(),
+            vec!["v3.0.0"]
+        );
+        assert!(!none[0].notes_truncated);
+
+        let empty = service.check_updates(&[(
+            "com.empty".into(),
+            "acme/empty".into(),
+            Some("v1.0.0".into()),
+            Some("1.0.0".into()),
+        )]);
+        assert!(!empty[0].update_available);
+        assert!(empty[0]
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("no published release")));
+        assert!(empty[0].releases.is_empty());
+    }
+
+    #[test]
+    fn update_snapshot_is_reused_until_forced_or_installed_set_changes() {
+        let server = MockServer::start(4, |_port, req| {
+            if req.path == "/repos/acme/demo/releases?per_page=30" {
+                MockResponse::json(
+                    200,
+                    json!([release_json("v1.2.0", true, "new")]).to_string(),
+                )
+            } else {
+                MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
+            }
+        });
+        let service = StoreService::with_api(&server.base_url(), None);
+        let installed = vec![(
+            "com.demo".to_string(),
+            "acme/demo".to_string(),
+            Some("v1.0.0".to_string()),
+            Some("1.0.0".to_string()),
+        )];
+
+        let first = service.check_updates_cached(&installed, false);
+        assert!(first[0].update_available);
+        assert_eq!(server.requests().len(), 1);
+
+        let cached = service.check_updates_cached(&installed, false);
+        assert_eq!(cached[0].latest_tag.as_deref(), Some("v1.2.0"));
+        assert_eq!(server.requests().len(), 1);
+
+        let forced = service.check_updates_cached(&installed, true);
+        assert!(forced[0].update_available);
+        assert_eq!(server.requests().len(), 2);
+
+        let changed = vec![(
+            "com.demo".to_string(),
+            "acme/demo".to_string(),
+            Some("v1.2.0".to_string()),
+            Some("1.2.0".to_string()),
+        )];
+        let refreshed = service.check_updates_cached(&changed, false);
+        assert!(!refreshed[0].update_available);
+        assert!(refreshed[0].releases.is_empty());
+        assert_eq!(server.requests().len(), 3);
+
+        assert!(service.check_updates_due(&changed).is_none());
+        assert_eq!(server.requests().len(), 3);
+        assert!(service.check_updates_due(&installed).is_some());
+        assert_eq!(server.requests().len(), 4);
     }
 }

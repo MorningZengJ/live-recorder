@@ -317,6 +317,14 @@ export interface StoreSearchResult {
   limited: boolean;
 }
 
+export interface StoreReleaseNote {
+  tag: string;
+  name?: string | null;
+  body?: string | null;
+  htmlUrl?: string | null;
+  publishedAt?: string | null;
+}
+
 export interface StoreUpdate {
   repo: string;
   pluginId: string;
@@ -324,6 +332,9 @@ export interface StoreUpdate {
   latestTag?: string | null;
   updateAvailable: boolean;
   error?: string | null;
+  /** Releases newer than the installed version, newest first. */
+  releases: StoreReleaseNote[];
+  notesTruncated: boolean;
 }
 
 export type RecoveryAction = "continue" | "finalize" | "discard";

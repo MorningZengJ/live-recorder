@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Trans, useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -11,6 +12,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   FolderInput,
   Globe,
   KeyRound,
@@ -47,6 +49,7 @@ import {
   Toggle,
 } from "../components/ui";
 import { InstallConfirmModal } from "../components/InstallConfirmModal";
+import { ReleaseNotesModal } from "../components/ReleaseNotesModal";
 
 type Tab = "installed" | "store" | "local";
 
@@ -733,6 +736,8 @@ function StoreTab({
   const [installError, setInstallError] = useState<AppErrorShape | null>(null);
   const [lastInspectRepo, setLastInspectRepo] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, StoreUpdate>>({});
+  const [icons, setIcons] = useState<Record<string, string>>({});
+  const [notesTarget, setNotesTarget] = useState<{ item: StoreListing; update: StoreUpdate } | null>(null);
   const [checking, setChecking] = useState(false);
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -741,6 +746,7 @@ function StoreTab({
   const [tokenOpen, setTokenOpen] = useState(!bootstrap.githubTokenSet);
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
   const requestSeq = useRef(0);
+  const requestedIcons = useRef<Set<string>>(new Set());
 
   const openTokenConfig = () => {
     setTokenOpen(true);
@@ -767,6 +773,69 @@ function StoreTab({
     setPage(1);
     setTotalPages(0);
   }, []);
+
+  const applyUpdates = useCallback((list: StoreUpdate[]) => {
+    const map: Record<string, StoreUpdate> = {};
+    for (const update of list) map[update.repo] = update;
+    setUpdates(map);
+  }, []);
+
+  const installedKey = useMemo(
+    () =>
+      bootstrap.plugins
+        .filter((plugin) => plugin.source.kind === "store" && plugin.source.repo)
+        .map((plugin) => `${plugin.source.repo}@${plugin.source.releaseTag ?? plugin.version}`)
+        .sort()
+        .join("|"),
+    [bootstrap.plugins],
+  );
+
+  const visibleRepos = useMemo(
+    () => Array.from(new Set([...privateItems, ...items].map((item) => item.repo))),
+    [privateItems, items],
+  );
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen<StoreUpdate[]>("store://updates", (event) => {
+      if (!disposed) applyUpdates(event.payload);
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn()).catch(() => undefined);
+    };
+  }, [applyUpdates]);
+
+  useEffect(() => {
+    // Hydrate update state from the backend snapshot (kept fresh by the periodic scheduler);
+    // this only talks to GitHub when the snapshot is missing or stale.
+    let cancelled = false;
+    api
+      .storeCheckUpdates(false)
+      .then((result) => {
+        if (!cancelled) applyUpdates(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [applyUpdates, installedKey]);
+
+  useEffect(() => {
+    const missing = visibleRepos.filter(
+      (repo) => !(repo in icons) && !requestedIcons.current.has(repo),
+    );
+    if (missing.length === 0) return;
+    for (const repo of missing) requestedIcons.current.add(repo);
+    api
+      .storeIcons(missing)
+      .then((result) => {
+        setIcons((prev) => ({ ...prev, ...result }));
+      })
+      .catch(() => {
+        for (const repo of missing) requestedIcons.current.delete(repo);
+      });
+  }, [visibleRepos, icons]);
 
   const load = useCallback(
     async (q: string, nextPage: number, options?: { force?: boolean }) => {
@@ -818,6 +887,7 @@ function StoreTab({
       const hasToken = await api.setGithubToken(clear ? null : token.trim() || null);
       setTokenSaved(hasToken);
       setToken("");
+      requestedIcons.current.clear();
       notify("success", hasToken ? t("toasts.tokenSaved") : t("toasts.tokenCleared"));
       onRefresh();
       // The token changes which private repositories GitHub returns and enables
@@ -826,6 +896,11 @@ function StoreTab({
       setError(null);
       setLoading(true);
       await load(submittedQuery, 1, { force: true });
+      // The token changes which repositories are accessible; refresh update state as well.
+      void api
+        .storeCheckUpdates(false)
+        .then(applyUpdates)
+        .catch(() => undefined);
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
@@ -854,10 +929,8 @@ function StoreTab({
   const checkUpdates = async () => {
     setChecking(true);
     try {
-      const result = await api.storeCheckUpdates();
-      const map: Record<string, StoreUpdate> = {};
-      for (const u of result) map[u.repo] = u;
-      setUpdates(map);
+      const result = await api.storeCheckUpdates(true);
+      applyUpdates(result);
       const count = result.filter((u) => u.updateAvailable).length;
       const failures = result.filter((u) => u.error);
       if (count > 0) notify("success", t("toasts.updatesAvailable", { count }));
@@ -1130,11 +1203,13 @@ function StoreTab({
                   <StoreCard
                     key={item.repo}
                     item={item}
+                    icon={icons[item.repo]}
                     update={updates[item.repo]}
                     installed={installedRepos.has(item.repo)}
                     inspecting={inspecting === item.repo}
                     disabled={inspecting !== null}
                     onInspect={inspect}
+                    onShowNotes={(update) => setNotesTarget({ item, update })}
                   />
                 ))}
               </div>
@@ -1189,11 +1264,13 @@ function StoreTab({
                     <StoreCard
                       key={item.repo}
                       item={item}
+                      icon={icons[item.repo]}
                       update={updates[item.repo]}
                       installed={installedRepos.has(item.repo)}
                       inspecting={inspecting === item.repo}
                       disabled={inspecting !== null}
                       onInspect={inspect}
+                      onShowNotes={(update) => setNotesTarget({ item, update })}
                     />
                   ))}
                 </div>
@@ -1209,35 +1286,50 @@ function StoreTab({
           </section>
         </>
       )}
+
+      {notesTarget && (
+        <ReleaseNotesModal
+          name={notesTarget.item.name}
+          repo={notesTarget.item.repo}
+          update={notesTarget.update}
+          onClose={() => setNotesTarget(null)}
+          notify={notify}
+        />
+      )}
     </div>
   );
 }
 
 function StoreCard({
   item,
+  icon,
   update,
   installed,
   inspecting,
   disabled,
   onInspect,
+  onShowNotes,
 }: {
   item: StoreListing;
+  icon?: string;
   update?: StoreUpdate;
   installed: boolean;
   inspecting: boolean;
   disabled: boolean;
   onInspect: (repo: string) => void;
+  onShowNotes: (update: StoreUpdate) => void;
 }) {
   const { t } = useTranslation(["plugins", "common"]);
   const hasUpdate = update?.updateAvailable ?? false;
   const isInstalled = installed || item.installed;
+  const hasReleaseNotes = hasUpdate && (update?.releases.length ?? 0) > 0;
 
   return (
     <div className="panel flex flex-col p-4 transition-colors hover:border-white/[0.12]">
       <div className="flex items-start gap-3.5">
         <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.04]">
-          {item.avatarUrl ? (
-            <img src={item.avatarUrl} alt="" className="h-full w-full object-cover" />
+          {icon ? (
+            <img src={icon} alt="" className="h-full w-full object-cover" />
           ) : (
             <Package size={19} className="text-paper/45" />
           )}
@@ -1283,6 +1375,16 @@ function StoreCard({
         <div className="flex items-center gap-1.5">
           {isInstalled && item.installedVersion && (
             <span className="font-mono text-[10.5px] text-muted">v{item.installedVersion}</span>
+          )}
+          {hasReleaseNotes && update && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onShowNotes(update)}
+              icon={<FileText size={12} />}
+            >
+              {t("store.card.releaseNotes")}
+            </Button>
           )}
           <Button
             size="sm"

@@ -21,6 +21,20 @@
 - 后台刷新失败时，已有缓存会继续展示且不弹出错误；只有完全没有缓存可用时才显示错误面板。错误面板的重试、Token 变更会强制立即刷新。
 - 缓存条目按当前 Token 派生出的不可逆范围标识隔离，不写入原始 Token；更换或清除 Token 会删除缓存文件，并阻止在途的旧 Token 请求把结果写回。
 
+## 插件图标
+
+- 商店卡片展示插件自己的图标，而不是 GitHub 作者头像。
+- 图标取自仓库默认分支根目录 `live-recorder-plugin.json` 的 `icon` 字段所指向的图片（须为相对路径，支持 png / jpg / jpeg / svg / webp，单张不超过 1 MB）。
+- 未配置 Token 时通过 `raw.githubusercontent.com` 读取（不占用 GitHub API 配额）；配置 Token 时通过 GitHub Contents API 读取，因此私有仓库也能显示图标。
+- 图标按仓库缓存在数据目录的 `store-icons.json`（24 小时有效，包含“无图标”的负缓存）。取不到或格式不支持时卡片显示默认占位图标，不会回退到作者头像。
+
+## 定期检查更新与更新说明
+
+- 后台调度线程在应用启动时检查一次已安装商店插件的更新，之后每 6 小时检查一次（应用在托盘运行期间同样生效）；检查结果保存在内存快照中，已安装插件集合或 Token 变化时会重新检查，并通过 `store://updates` 事件推送到商店页面。
+- 每次检查对每个已安装插件请求一次 `/repos/{owner}/{repo}/releases?per_page=30`，取最新的非 draft / 非 prerelease Release 判断是否可更新，同时收集从当前已安装 tag 之后到最新版本的所有 Release 说明（最多 30 个版本；当前 tag 不在本页范围内时标记 `notesTruncated`，当前 tag 缺失时只返回最新一条）。
+- 可更新时商店卡片在「更新」按钮旁显示「更新说明」链接，点击弹窗按版本（新版本在前）用 Markdown 渲染 Release 说明正文；说明中的链接与「在 GitHub 上查看」通过系统浏览器打开（仅允许 `http` / `https`）。
+- 打开商店页时先用快照填充更新状态（不阻塞列表、不弹提示）；手动点击「检查更新」会强制刷新并保留结果提示。
+
 ## 安装与更新
 
 - 读取仓库最新 Release（`/releases/latest`），查找资产名 `live-recorder-plugin.zip`。

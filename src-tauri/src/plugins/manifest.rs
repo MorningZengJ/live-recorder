@@ -354,6 +354,15 @@ pub fn icon_to_data_url(path: &Path) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
+    icon_bytes_to_data_url(&bytes, path)
+}
+
+/// Encode already-fetched icon bytes as a data URL. The MIME type is derived from
+/// `path`'s extension; unsupported extensions and oversized payloads return `None`.
+pub fn icon_bytes_to_data_url(bytes: &[u8], path: &Path) -> Option<String> {
+    if bytes.len() > MAX_ICON_BYTES {
+        return None;
+    }
     let mime = match path
         .extension()
         .and_then(|e| e.to_str())

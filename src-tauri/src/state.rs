@@ -95,6 +95,23 @@ impl AppState {
     }
 }
 
+/// Background scheduler: checks installed store plugins for updates at startup and then every
+/// `UPDATE_CHECK_INTERVAL_MS`. Emits `store://updates` only when a fresh network check ran.
+pub fn spawn_store_update_scheduler(app: AppHandle, state: Arc<AppState>) {
+    let _ = std::thread::Builder::new()
+        .name("store-update-scheduler".into())
+        .spawn(move || loop {
+            if state.quitting.load(Ordering::SeqCst) {
+                break;
+            }
+            let installed = crate::commands::installed_store_plugins(&state);
+            if let Some(updates) = state.store.check_updates_due(&installed) {
+                let _ = app.emit("store://updates", updates);
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        });
+}
+
 pub fn wire_callbacks(app: &AppHandle, state: &Arc<AppState>) {
     let handle_plugins = app.clone();
     state.plugins.set_on_change(Arc::new(move || {
