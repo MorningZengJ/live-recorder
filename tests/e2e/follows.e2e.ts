@@ -44,10 +44,10 @@ test("关注：主播级开播就录制开关与复播等待设置", async ({ pa
   await expect(autoToggle).toHaveAttribute("aria-checked", "false");
 
   await page.locator("nav button").filter({ hasText: "设置" }).click();
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "录制" }).click();
   const waitInput = page.getByLabel("复播等待时间");
   await expect(waitInput).toHaveValue("2");
   await waitInput.fill("5");
-  await page.getByRole("button", { name: "保存更改" }).first().click();
   await expect
     .poll(() =>
       page.evaluate(() => (window as any).__E2E_STATE__.bootstrap.settings.resumeWaitSeconds),

@@ -688,26 +688,31 @@ pub fn run_match(plugin: &LoadedPlugin, url: &str) -> Result<bool, PluginRuntime
     })
 }
 
-pub fn run_resolve(plugin: &LoadedPlugin, url: &str) -> Result<ResolveOutput, PluginRuntimeError> {
+pub fn run_resolve(
+    plugin: &LoadedPlugin,
+    url: &str,
+    proxy: &crate::net::ProxyConfig,
+) -> Result<ResolveOutput, PluginRuntimeError> {
     let runtime =
         Runtime::new().map_err(|e| PluginRuntimeError::new("PLUGIN_RUNTIME", e.to_string()))?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     runtime.set_max_stack_size(STACK_LIMIT);
     let approved_network = plugin.approved_network.clone();
-    let client = crate::net::with_proxy(
-        Client::builder()
-            .cookie_store(true)
-            .redirect(redirect_policy(approved_network.clone()))
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15)),
-    )
-    .build()
-    .map_err(|e| {
-        PluginRuntimeError::new(
-            "PLUGIN_RUNTIME",
-            t!("plugins.runtime.http_client_failed", error = e).to_string(),
-        )
-    })?;
+    let builder = Client::builder()
+        .cookie_store(true)
+        .redirect(redirect_policy(approved_network.clone()))
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15));
+    let client = proxy
+        .apply_blocking(builder)
+        .map_err(|error| PluginRuntimeError::new("PLUGIN_RUNTIME", error.message))?
+        .build()
+        .map_err(|e| {
+            PluginRuntimeError::new(
+                "PLUGIN_RUNTIME",
+                t!("plugins.runtime.http_client_failed", error = e).to_string(),
+            )
+        })?;
     let state = Arc::new(BridgeState {
         approved_network,
         plugin_id: plugin.manifest.id.clone(),
@@ -933,7 +938,7 @@ mod tests {
             };"#,
             &["cdn.example.com"],
         );
-        let output = run_resolve(&plugin, "https://example.com/live").unwrap();
+        let output = run_resolve(&plugin, "https://example.com/live", &crate::net::ProxyConfig::Direct).unwrap();
         assert_eq!(output.value["title"], "Demo");
         assert_eq!(
             output.value["qualities"][0]["url"],
@@ -959,7 +964,7 @@ mod tests {
             };"#,
             &["cdn.example.com"],
         );
-        let output = run_resolve(&plugin, "https://example.com/live").unwrap();
+        let output = run_resolve(&plugin, "https://example.com/live", &crate::net::ProxyConfig::Direct).unwrap();
         assert_eq!(output.value["title"], "Async Demo");
     }
 
@@ -971,7 +976,7 @@ mod tests {
             };"#,
             &[],
         );
-        let err = run_resolve(&plugin, "https://example.com/live").unwrap_err();
+        let err = run_resolve(&plugin, "https://example.com/live", &crate::net::ProxyConfig::Direct).unwrap_err();
         assert_eq!(err.code, "NOT_LIVE");
         assert!(err.message.contains("未开播"));
     }
@@ -987,7 +992,7 @@ mod tests {
             };"#,
             &["cdn.example.com"],
         );
-        let err = run_resolve(&plugin, "https://example.com/live").unwrap_err();
+        let err = run_resolve(&plugin, "https://example.com/live", &crate::net::ProxyConfig::Direct).unwrap_err();
         assert_eq!(err.code, "PLUGIN_PERMISSION");
         assert!(err.message.contains("evil.example.org"));
     }
@@ -1004,7 +1009,7 @@ mod tests {
             };"#,
             &["cdn.example.com"],
         );
-        let err = run_resolve(&plugin, "https://example.com/live").unwrap_err();
+        let err = run_resolve(&plugin, "https://example.com/live", &crate::net::ProxyConfig::Direct).unwrap_err();
         assert_eq!(err.code, "PLUGIN_PERMISSION");
     }
 
@@ -1034,7 +1039,7 @@ mod tests {
             };"#,
             &["cdn.example.com"],
         );
-        let output = run_resolve(&plugin, "https://example.com/watch?name=abc&x=1").unwrap();
+        let output = run_resolve(&plugin, "https://example.com/watch?name=abc&x=1", &crate::net::ProxyConfig::Direct).unwrap();
         assert_eq!(output.value["title"], "https://example.com/watch");
         assert_eq!(output.value["author"], "abc:1");
     }

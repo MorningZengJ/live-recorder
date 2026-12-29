@@ -716,7 +716,7 @@ function RecordingSidebar({
 
   return (
     <aside className="min-w-0 self-start xl:sticky xl:top-0">
-      <div className="panel flex max-h-[calc(100vh-56px)] flex-col overflow-hidden">
+      <div className="panel flex max-h-[calc(100vh-56px-var(--titlebar-height))] flex-col overflow-hidden">
         <div className="border-b border-white/[0.06] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="text-[12px] font-semibold text-paper">{t("sidebar.allRecordings")}</div>

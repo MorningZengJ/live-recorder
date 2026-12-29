@@ -6,6 +6,7 @@ use live_recorder_lib::config::{AppPaths, Settings};
 use live_recorder_lib::ffmpeg::manager::{hidden_command, probe_version, FfmpegManager};
 use live_recorder_lib::library::Library;
 use live_recorder_lib::media::MediaServer;
+use live_recorder_lib::net::NetworkConfig;
 use live_recorder_lib::plugins::manager::PluginManager;
 use live_recorder_lib::recorder::finalize::probe_media;
 use live_recorder_lib::recorder::manager::RecorderManager;
@@ -271,7 +272,7 @@ fn setup(
     let library =
         Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).expect("library"));
     let media = MediaServer::start(library.clone()).expect("media server");
-    let plugins = PluginManager::new(paths.clone(), false).expect("plugin manager");
+    let plugins = PluginManager::new(paths.clone(), false, NetworkConfig::direct()).expect("plugin manager");
     let plugin_source = tmp.path().join("test-plugin");
     let keystream_hex = with_key.then(|| hex::encode(Sha256::digest(b"test-pdkey-123")));
     write_test_plugin(&plugin_source, keystream_hex.as_deref());
@@ -289,6 +290,7 @@ fn setup(
         ffmpeg_manager,
         library.clone(),
         media,
+        NetworkConfig::direct(),
     );
     (recorder, library)
 }

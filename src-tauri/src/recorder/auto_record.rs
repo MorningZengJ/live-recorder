@@ -211,19 +211,27 @@ mod tests {
         paths.ensure_dirs().unwrap();
         let library = Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).unwrap());
         let media = MediaServer::start(library.clone()).unwrap();
-        let plugins = PluginManager::new(paths.clone(), false).unwrap();
+        let plugins = PluginManager::new(paths.clone(), false, crate::net::NetworkConfig::direct()).unwrap();
         let follows = Arc::new(FollowService::new(
             plugins.clone(),
             library.clone(),
             paths.covers_dir.clone(),
+            crate::net::NetworkConfig::direct(),
         ));
         let settings = Arc::new(parking_lot::RwLock::new(crate::config::Settings {
             output_dir: paths.default_output_dir.to_string_lossy().to_string(),
             ..crate::config::Settings::default()
         }));
         let ffmpeg = Arc::new(FfmpegManager::new(paths.clone(), None, None));
-        let recorder =
-            RecorderManager::new(paths, settings, plugins, ffmpeg, library.clone(), media);
+        let recorder = RecorderManager::new(
+            paths,
+            settings,
+            plugins,
+            ffmpeg,
+            library.clone(),
+            media,
+            crate::net::NetworkConfig::direct(),
+        );
         let auto = AutoRecordService::new(follows, library.clone(), recorder);
         (library, auto)
     }
@@ -312,6 +320,7 @@ mod tests {
             follow_id: Some("f1".into()),
             auto_started: true,
             stop_reason: Some(StopReason::User),
+            finalize_progress: None,
         };
         assert!(auto.on_session_finished(&view));
         assert!(

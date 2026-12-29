@@ -2,7 +2,41 @@ use crate::error::{AppError, AppResult};
 use chrono::{Local, Utc};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Rate limiter for progress events: emits on the first call, whenever `interval` elapsed since
+/// the last emitted event, or when `force` is set (phase change / terminal value).
+pub struct EmitThrottle {
+    last: Option<Instant>,
+    interval: Duration,
+}
+
+impl EmitThrottle {
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            last: None,
+            interval,
+        }
+    }
+
+    pub fn ready(&mut self, force: bool) -> bool {
+        let now = Instant::now();
+        let due = match self.last {
+            None => true,
+            Some(last) => force || now.duration_since(last) >= self.interval,
+        };
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+impl Default for EmitThrottle {
+    fn default() -> Self {
+        Self::new(Duration::from_millis(250))
+    }
+}
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -188,5 +222,16 @@ mod tests {
         assert!(safe_join(root, "../evil.js").is_none());
         assert!(safe_join(root, "C:/Windows/win.ini").is_none());
         assert!(safe_join(root, "dist/index.js").is_some());
+    }
+
+    #[test]
+    fn emit_throttle_allows_first_forced_and_due_events() {
+        let mut throttle = EmitThrottle::new(Duration::from_millis(200));
+        assert!(throttle.ready(false));
+        assert!(!throttle.ready(false));
+        assert!(throttle.ready(true));
+        assert!(!throttle.ready(false));
+        std::thread::sleep(Duration::from_millis(220));
+        assert!(throttle.ready(false));
     }
 }

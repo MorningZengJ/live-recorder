@@ -1,6 +1,7 @@
 use crate::error::{AppError, AppResult};
+use crate::net::ProxySettings;
 use crate::util;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -77,7 +78,8 @@ pub struct Settings {
     pub ffmpeg_custom_path: Option<String>,
     pub active_managed_ffmpeg: Option<String>,
     pub segment_seconds: u32,
-    pub proxy: String,
+    #[serde(default, deserialize_with = "deserialize_proxy_settings")]
+    pub proxy: ProxySettings,
     pub language: String,
     pub auto_install_updates: bool,
 }
@@ -99,9 +101,25 @@ impl Default for Settings {
             ffmpeg_custom_path: None,
             active_managed_ffmpeg: None,
             segment_seconds: 4,
-            proxy: String::new(),
+            proxy: ProxySettings::default(),
             language: crate::i18n::PREFERENCE_SYSTEM.to_string(),
             auto_install_updates: false,
+        }
+    }
+}
+
+/// Legacy settings files stored `proxy` as a plain string. The old value is intentionally
+/// not migrated, but it must not invalidate the rest of the settings file.
+fn deserialize_proxy_settings<'de, D>(deserializer: D) -> Result<ProxySettings, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match serde_json::from_value::<ProxySettings>(value) {
+        Ok(settings) => Ok(settings),
+        Err(_) => {
+            tracing::warn!("ignoring legacy or invalid proxy settings");
+            Ok(ProxySettings::default())
         }
     }
 }
@@ -120,25 +138,13 @@ impl Settings {
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
         self.segment_seconds = self.segment_seconds.clamp(2, 10);
         self.resume_wait_seconds = self.resume_wait_seconds.min(7200);
+        self.ffmpeg_custom_path = self
+            .ffmpeg_custom_path
+            .take()
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty());
         self.language = crate::i18n::normalize_preference(&self.language).to_string();
-        self.proxy = self.proxy.trim().trim_end_matches('/').to_string();
-        if !self.proxy.is_empty() {
-            if !self.proxy.starts_with("http://") && !self.proxy.starts_with("https://") {
-                return Err(AppError::invalid_input(
-                    t!("settings_validation.proxy_url_required").to_string(),
-                ));
-            }
-            let Ok(parsed) = url::Url::parse(&self.proxy) else {
-                return Err(AppError::invalid_input(
-                    t!("settings_validation.proxy_url_invalid").to_string(),
-                ));
-            };
-            if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-                return Err(AppError::invalid_input(
-                    t!("settings_validation.proxy_url_invalid").to_string(),
-                ));
-            }
-        }
+        self.proxy.validate_and_normalize()?;
         Ok(())
     }
 }
@@ -148,7 +154,10 @@ pub fn load_settings(paths: &AppPaths) -> Settings {
     if settings.output_dir.trim().is_empty() {
         settings.output_dir = paths.default_output_dir.to_string_lossy().to_string();
     }
-    let _ = settings.validate_and_normalize();
+    if let Err(error) = settings.validate_and_normalize() {
+        tracing::warn!(message = %error.message, "persisted settings failed validation");
+    }
+    settings.proxy.refresh_passwords(&crate::net::KeyringStore);
     settings
 }
 
@@ -320,20 +329,44 @@ mod tests {
 
     #[test]
     fn validates_proxy_setting() {
+        use crate::net::{ProxyMode, ProxyProfile};
         let mut s = Settings {
             output_dir: "C:/tmp".into(),
-            proxy: "http://127.0.0.1:7897/".into(),
+            proxy: ProxySettings {
+                default: ProxyProfile {
+                    mode: ProxyMode::Custom,
+                    url: "http://127.0.0.1:7897/".into(),
+                    ..ProxyProfile::default()
+                },
+                ..ProxySettings::default()
+            },
             ..Settings::default()
         };
         s.validate_and_normalize().unwrap();
-        assert_eq!(s.proxy, "http://127.0.0.1:7897".to_string());
+        assert_eq!(s.proxy.default.url, "http://127.0.0.1:7897".to_string());
         for bad in ["127.0.0.1:7897", "socks://127.0.0.1:7897", "http://"] {
             let mut s = Settings {
                 output_dir: "C:/tmp".into(),
-                proxy: bad.into(),
+                proxy: ProxySettings {
+                    default: ProxyProfile {
+                        mode: ProxyMode::Custom,
+                        url: bad.into(),
+                        ..ProxyProfile::default()
+                    },
+                    ..ProxySettings::default()
+                },
                 ..Settings::default()
             };
             assert!(s.validate_and_normalize().is_err());
         }
+    }
+
+    #[test]
+    fn legacy_proxy_string_is_ignored_without_losing_other_settings() {
+        let legacy: Settings =
+            serde_json::from_str(r#"{"outputDir":"C:/tmp","proxy":"http://127.0.0.1:7897"}"#)
+                .unwrap();
+        assert_eq!(legacy.output_dir, "C:/tmp");
+        assert_eq!(legacy.proxy, ProxySettings::default());
     }
 }

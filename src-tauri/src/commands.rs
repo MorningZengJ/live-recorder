@@ -522,6 +522,63 @@ pub async fn quit_app(app: AppHandle, state: State<'_, Arc<AppState>>) -> AppRes
     Ok(())
 }
 
+/// Starts moving the window from the custom title bar.
+///
+/// On Windows this posts `WM_NCLBUTTONDOWN`/`HTCAPTION` directly instead of calling
+/// `WebviewWindow::start_dragging()`: tao's implementation latches an internal `dragging` guard
+/// when the posted message is handled after the mouse button was already released (common for the
+/// first click of a double-click, which travels through the webview and IPC), and silently
+/// ignores every later drag until a resize loop clears it. Posting the message directly has no
+/// such latch; a stale call is simply a no-op for Windows.
+#[tauri::command]
+pub fn start_window_drag(window: tauri::WebviewWindow) -> AppResult<()> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, ReleaseCapture, VK_LBUTTON,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+        };
+
+        let hwnd = window.hwnd().map_err(|e| AppError::internal(e.to_string()))?;
+        let hwnd = hwnd.0 as isize;
+
+        window
+            .run_on_main_thread(move || {
+                // A late call after the button was released must not start a move loop on the
+                // next click; Windows would treat that as a fresh caption drag.
+                if (unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000) == 0 {
+                    return;
+                }
+                let mut point = POINT { x: 0, y: 0 };
+                if unsafe { GetCursorPos(&mut point) } == 0 {
+                    return;
+                }
+                let lparam = (((point.y as u32 & 0xFFFF) << 16) | (point.x as u32 & 0xFFFF)) as isize;
+                unsafe {
+                    let _ = ReleaseCapture();
+                    let _ = PostMessageW(
+                        hwnd as *mut core::ffi::c_void,
+                        WM_NCLBUTTONDOWN,
+                        HTCAPTION as usize,
+                        lparam,
+                    );
+                }
+            })
+            .map_err(|e| AppError::internal(e.to_string()))?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        window
+            .start_dragging()
+            .map_err(|e| AppError::internal(e.to_string()))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
@@ -549,6 +606,10 @@ pub async fn save_settings(
             ));
         }
     }
+    // Apply credential changes first so the resolved proxy set sees the new passwords.
+    let secrets = crate::net::KeyringStore;
+    settings.proxy.apply_password_updates(&secrets)?;
+    let resolved_proxy = crate::net::ResolvedProxySet::from_settings(&settings.proxy, &secrets)?;
     persist_settings(&state.paths, &settings)?;
     state
         .ffmpeg
@@ -558,9 +619,9 @@ pub async fn save_settings(
     state
         .ffmpeg
         .set_active_managed(settings.active_managed_ffmpeg.clone());
+    state.network.set(resolved_proxy);
     *state.settings.write() = settings.clone();
     crate::i18n::apply(&settings.language);
-    crate::net::set_proxy(Some(settings.proxy.clone()));
     crate::state::sync_keep_awake(&app);
     let _ = crate::state::rebuild_tray_menu(&app);
     if settings.auto_install_updates {
@@ -570,6 +631,32 @@ pub async fn save_settings(
             .maybe_schedule_auto_install(&app, &state, cached.as_ref());
     }
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn test_proxy(
+    state: State<'_, Arc<AppState>>,
+    scope: crate::net::ProxyScope,
+    profile: crate::net::ProxyProfile,
+    target: Option<String>,
+) -> AppResult<crate::net::ProxyTestResult> {
+    let state = state.inner().clone();
+    run_blocking(move || {
+        let secrets = crate::net::KeyringStore;
+        let (effective_scope, effective_profile) =
+            if profile.mode == crate::net::ProxyMode::Inherit {
+                (
+                    crate::net::ProxyScope::Default,
+                    state.settings.read().proxy.default.clone(),
+                )
+            } else {
+                (scope, profile)
+            };
+        let config = effective_profile.resolve(effective_scope, &secrets)?;
+        let target = crate::net::probe::resolve_target(target.as_deref())?;
+        crate::net::probe::run(&config, &target, std::time::Duration::from_secs(8))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -643,6 +730,7 @@ pub async fn pick_plugin_zip(
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<Option<StagedPluginInfo>> {
     let state = state.inner().clone();
+    let app_for_blocking = app.clone();
     run_blocking(move || {
         let zip_filter = t!("dialog.plugin_zip_filter").to_string();
         let Some(picked) = app
@@ -663,7 +751,53 @@ pub async fn pick_plugin_zip(
                 .to_string(),
             )
         })?;
-        state.plugins.inspect_local_zip(&path).map(Some)
+        let _ = app_for_blocking.emit(
+            "plugins://install-progress",
+            json!({ "kind": "zip", "phase": "starting", "current": 0, "total": null }),
+        );
+        let mut on_progress = |stage: crate::plugins::installer::StageProgress| {
+            let payload = match stage {
+                crate::plugins::installer::StageProgress::Extracting { done, total } => json!({
+                    "kind": "zip",
+                    "phase": "extracting",
+                    "current": done,
+                    "total": total
+                }),
+                crate::plugins::installer::StageProgress::Validating => json!({
+                    "kind": "zip",
+                    "phase": "validating",
+                    "current": 0,
+                    "total": null
+                }),
+                crate::plugins::installer::StageProgress::Copying { .. } => return,
+            };
+            let _ = app_for_blocking.emit("plugins://install-progress", payload);
+        };
+        match state
+            .plugins
+            .inspect_local_zip_with_progress(&path, &mut on_progress)
+        {
+            Ok(info) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({ "kind": "zip", "phase": "done", "current": 0, "total": null }),
+                );
+                Ok(Some(info))
+            }
+            Err(e) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": "zip",
+                        "phase": "error",
+                        "current": 0,
+                        "total": null,
+                        "error": e.message
+                    }),
+                );
+                Err(e)
+            }
+        }
     })
     .await
 }
@@ -675,6 +809,7 @@ pub async fn pick_plugin_folder(
     link: bool,
 ) -> AppResult<Option<StagedPluginInfo>> {
     let state = state.inner().clone();
+    let app_for_blocking = app.clone();
     run_blocking(move || {
         let title = if link {
             t!("dialog.choose_linked_plugin_dir").to_string()
@@ -693,10 +828,62 @@ pub async fn pick_plugin_folder(
                 .to_string(),
             )
         })?;
-        if link {
+        let kind = if link { "linked" } else { "folder" };
+        let _ = app_for_blocking.emit(
+            "plugins://install-progress",
+            json!({ "kind": kind, "phase": "starting", "current": 0, "total": null }),
+        );
+        let result = if link {
             state.plugins.inspect_linked_folder(&path).map(Some)
         } else {
-            state.plugins.inspect_local_folder(&path).map(Some)
+            let mut on_progress = |stage: crate::plugins::installer::StageProgress| {
+                let payload = match stage {
+                    crate::plugins::installer::StageProgress::Copying {
+                        bytes_done,
+                        bytes_total,
+                        ..
+                    } => json!({
+                        "kind": "folder",
+                        "phase": "copying",
+                        "current": bytes_done,
+                        "total": bytes_total
+                    }),
+                    crate::plugins::installer::StageProgress::Validating => json!({
+                        "kind": "folder",
+                        "phase": "validating",
+                        "current": 0,
+                        "total": null
+                    }),
+                    crate::plugins::installer::StageProgress::Extracting { .. } => return,
+                };
+                let _ = app_for_blocking.emit("plugins://install-progress", payload);
+            };
+            state
+                .plugins
+                .inspect_local_folder_with_progress(&path, &mut on_progress)
+                .map(Some)
+        };
+        match result {
+            Ok(info) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({ "kind": kind, "phase": "done", "current": 0, "total": null }),
+                );
+                Ok(info)
+            }
+            Err(e) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": kind,
+                        "phase": "error",
+                        "current": 0,
+                        "total": null,
+                        "error": e.message
+                    }),
+                );
+                Err(e)
+            }
         }
     })
     .await
@@ -704,12 +891,55 @@ pub async fn pick_plugin_folder(
 
 #[tauri::command]
 pub async fn activate_staged(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     staging_id: String,
     approved_network: Vec<String>,
 ) -> AppResult<PluginReloadResult> {
     let state = state.inner().clone();
-    run_blocking(move || state.plugins.activate_staged(&staging_id, approved_network)).await
+    let app_for_blocking = app.clone();
+    run_blocking(move || {
+        let _ = app_for_blocking.emit(
+            "plugins://install-progress",
+            json!({
+                "kind": "activate",
+                "stagingId": staging_id.as_str(),
+                "phase": "activating",
+                "current": 0,
+                "total": null
+            }),
+        );
+        match state.plugins.activate_staged(&staging_id, approved_network) {
+            Ok(result) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": "activate",
+                        "stagingId": staging_id.as_str(),
+                        "phase": "done",
+                        "current": 0,
+                        "total": null
+                    }),
+                );
+                Ok(result)
+            }
+            Err(e) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": "activate",
+                        "stagingId": staging_id.as_str(),
+                        "phase": "error",
+                        "current": 0,
+                        "total": null,
+                        "error": e.message
+                    }),
+                );
+                Err(e)
+            }
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -787,17 +1017,38 @@ pub fn store_cached_search(
 
 #[tauri::command]
 pub async fn store_search(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     query: String,
     page: Option<u32>,
     force: Option<bool>,
 ) -> AppResult<StoreSearchResult> {
     let state = state.inner().clone();
+    let app_for_blocking = app.clone();
     run_blocking(move || {
-        let mut result =
-            state
-                .store
-                .search_with_cache(&query, page.unwrap_or(1), force.unwrap_or(false))?;
+        let mut on_step = |step: crate::store::github::StoreSearchStep| {
+            let payload = match step {
+                crate::store::github::StoreSearchStep::Public => {
+                    json!({ "phase": "public", "done": 0, "total": 0 })
+                }
+                crate::store::github::StoreSearchStep::Private => {
+                    json!({ "phase": "private", "done": 0, "total": 0 })
+                }
+                crate::store::github::StoreSearchStep::Downloads { done, total } => {
+                    json!({ "phase": "downloads", "done": done, "total": total })
+                }
+                crate::store::github::StoreSearchStep::Done => {
+                    json!({ "phase": "done", "done": 0, "total": 0 })
+                }
+            };
+            let _ = app_for_blocking.emit("store://search-progress", payload);
+        };
+        let mut result = state.store.search_with_cache_with_progress(
+            &query,
+            page.unwrap_or(1),
+            force.unwrap_or(false),
+            &mut on_step,
+        )?;
         apply_installed_flags(&state, &mut result);
         Ok(result)
     })
@@ -806,11 +1057,83 @@ pub async fn store_search(
 
 #[tauri::command]
 pub async fn store_inspect(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     repo: String,
 ) -> AppResult<StagedPluginInfo> {
     let state = state.inner().clone();
-    run_blocking(move || state.store.inspect_repo(&state.plugins, &repo)).await
+    let app_for_blocking = app.clone();
+    run_blocking(move || {
+        let repo_for_event = repo.clone();
+        let mut on_progress = |progress: crate::store::github::PluginInstallProgress| {
+            let payload = match progress {
+                crate::store::github::PluginInstallProgress::Resolving => json!({
+                    "kind": "store",
+                    "repo": repo_for_event.as_str(),
+                    "phase": "resolving",
+                    "current": 0,
+                    "total": null
+                }),
+                crate::store::github::PluginInstallProgress::Downloading { downloaded, total } => {
+                    json!({
+                        "kind": "store",
+                        "repo": repo_for_event.as_str(),
+                        "phase": "downloading",
+                        "current": downloaded,
+                        "total": total
+                    })
+                }
+                crate::store::github::PluginInstallProgress::Extracting { done, total } => json!({
+                    "kind": "store",
+                    "repo": repo_for_event.as_str(),
+                    "phase": "extracting",
+                    "current": done,
+                    "total": total
+                }),
+                crate::store::github::PluginInstallProgress::Validating => json!({
+                    "kind": "store",
+                    "repo": repo_for_event.as_str(),
+                    "phase": "validating",
+                    "current": 0,
+                    "total": null
+                }),
+            };
+            let _ = app_for_blocking.emit("plugins://install-progress", payload);
+        };
+        match state
+            .store
+            .inspect_repo_with_progress(&state.plugins, &repo, &mut on_progress)
+        {
+            Ok(info) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": "store",
+                        "repo": repo.as_str(),
+                        "phase": "done",
+                        "current": 0,
+                        "total": null
+                    }),
+                );
+                Ok(info)
+            }
+            Err(e) => {
+                let _ = app_for_blocking.emit(
+                    "plugins://install-progress",
+                    json!({
+                        "kind": "store",
+                        "repo": repo.as_str(),
+                        "phase": "error",
+                        "current": 0,
+                        "total": null,
+                        "error": e.message
+                    }),
+                );
+                Err(e)
+            }
+        }
+    })
+    .await
 }
 
 pub(crate) type InstalledStorePlugin = (String, String, Option<String>, Option<String>);
@@ -835,15 +1158,25 @@ pub(crate) fn installed_store_plugins(state: &AppState) -> Vec<InstalledStorePlu
 
 #[tauri::command]
 pub async fn store_check_updates(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     force: Option<bool>,
 ) -> AppResult<Vec<StoreUpdate>> {
     let state = state.inner().clone();
+    let app_for_blocking = app.clone();
     run_blocking(move || {
         let installed = installed_store_plugins(&state);
-        Ok(state
-            .store
-            .check_updates_cached(&installed, force.unwrap_or(true)))
+        let mut on_progress = |done: usize, total: usize, repo: &str| {
+            let _ = app_for_blocking.emit(
+                "store://updates-progress",
+                json!({ "done": done, "total": total, "repo": repo }),
+            );
+        };
+        Ok(state.store.check_updates_cached_with_progress(
+            &installed,
+            force.unwrap_or(true),
+            &mut on_progress,
+        ))
     })
     .await
 }
@@ -892,7 +1225,8 @@ pub struct FfmpegUpdateInfo {
 pub async fn ffmpeg_check_update(state: State<'_, Arc<AppState>>) -> AppResult<FfmpegUpdateInfo> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let release = fetch_latest_release()?;
+        let proxy = state.network.for_scope(crate::net::ProxyScope::Store);
+        let release = fetch_latest_release(&proxy)?;
         let status = state.ffmpeg.status();
         let installed: Vec<String> = status
             .managed_versions
@@ -921,7 +1255,8 @@ pub async fn ffmpeg_download_update(
 ) -> AppResult<FfmpegStatus> {
     let state = state.inner().clone();
     run_blocking(move || {
-        let release = fetch_latest_release()?;
+        let proxy = state.network.for_scope(crate::net::ProxyScope::Store);
+        let release = fetch_latest_release(&proxy)?;
         let tag = release.tag.clone();
         let total = release.size;
         let _ = app.emit(
@@ -930,17 +1265,39 @@ pub async fn ffmpeg_download_update(
         );
         let app_for_progress = app.clone();
         let tag_for_progress = tag.clone();
-        let result = install_release(&state.paths, &state.ffmpeg, release, move |downloaded, total| {
-            let _ = app_for_progress.emit(
-                "ffmpeg://download",
-                json!({
-                    "phase": "downloading",
-                    "downloaded": downloaded,
-                    "total": total,
-                    "tag": tag_for_progress
-                }),
-            );
-        });
+        let result = install_release(
+            &state.paths,
+            &state.ffmpeg,
+            release,
+            move |event| {
+                let payload = match event {
+                    crate::ffmpeg::download::InstallProgress::Downloading { downloaded, total } => {
+                        json!({
+                            "phase": "downloading",
+                            "downloaded": downloaded,
+                            "total": total,
+                            "tag": tag_for_progress
+                        })
+                    }
+                    crate::ffmpeg::download::InstallProgress::Extracting { done, total } => {
+                        json!({
+                            "phase": "extracting",
+                            "downloaded": done,
+                            "total": total,
+                            "tag": tag_for_progress
+                        })
+                    }
+                    crate::ffmpeg::download::InstallProgress::Verifying => json!({
+                        "phase": "verifying",
+                        "downloaded": 0,
+                        "total": 0,
+                        "tag": tag_for_progress
+                    }),
+                };
+                let _ = app_for_progress.emit("ffmpeg://download", payload);
+            },
+            &proxy,
+        );
         match result {
             Ok(version) => {
                 {
@@ -963,49 +1320,6 @@ pub async fn ffmpeg_download_update(
                 Err(e)
             }
         }
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn ffmpeg_set_custom_path(
-    state: State<'_, Arc<AppState>>,
-    path: Option<String>,
-) -> AppResult<FfmpegStatus> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        let cleaned = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-        state.ffmpeg.set_custom_path(cleaned.clone());
-        {
-            let mut settings = state.settings.write();
-            settings.ffmpeg_custom_path = cleaned;
-            persist_settings(&state.paths, &settings)?;
-        }
-        Ok(state.ffmpeg.status())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn ffmpeg_use_version(
-    state: State<'_, Arc<AppState>>,
-    version: String,
-) -> AppResult<FfmpegStatus> {
-    let state = state.inner().clone();
-    run_blocking(move || {
-        let managed = state.ffmpeg.list_managed();
-        if !managed.iter().any(|m| m.version == version) {
-            return Err(AppError::invalid_input(
-                t!("commands.ffmpeg_version_not_installed").to_string(),
-            ));
-        }
-        state.ffmpeg.set_active_managed(Some(version.clone()));
-        {
-            let mut settings = state.settings.write();
-            settings.active_managed_ffmpeg = Some(version);
-            persist_settings(&state.paths, &settings)?;
-        }
-        Ok(state.ffmpeg.status())
     })
     .await
 }

@@ -1,6 +1,7 @@
 use crate::covers::{cover_due, fetch_cover};
 use crate::error::{AppError, AppResult};
 use crate::library::{Follow, Library};
+use crate::net::{NetworkConfig, ProxyScope};
 use crate::plugins::manager::PluginManager;
 use crate::state::AppState;
 use crate::util;
@@ -31,15 +32,22 @@ pub struct FollowService {
     library: Arc<Library>,
     covers_dir: PathBuf,
     inflight: Mutex<HashSet<String>>,
+    network: NetworkConfig,
 }
 
 impl FollowService {
-    pub fn new(plugins: Arc<PluginManager>, library: Arc<Library>, covers_dir: PathBuf) -> Self {
+    pub fn new(
+        plugins: Arc<PluginManager>,
+        library: Arc<Library>,
+        covers_dir: PathBuf,
+        network: NetworkConfig,
+    ) -> Self {
         Self {
             plugins,
             library,
             covers_dir,
             inflight: Mutex::new(HashSet::new()),
+            network,
         }
     }
 
@@ -329,6 +337,7 @@ impl FollowService {
                     Some(&follow.url),
                     &self.covers_dir,
                     &follow.id,
+                    &self.network.for_scope(ProxyScope::Store),
                 ) {
                     Ok(path) => {
                         let path_text = path.to_string_lossy().to_string();
@@ -365,6 +374,7 @@ impl FollowService {
             Some(&follow.url),
             &self.covers_dir,
             &follow.id,
+            &self.network.for_scope(ProxyScope::Store),
         ) {
             Ok(path) => {
                 let path_text = path.to_string_lossy().to_string();
@@ -494,9 +504,15 @@ mod tests {
         let plugins = crate::plugins::manager::PluginManager::new(
             crate::config::AppPaths::new(tmp.path().join("data"), tmp.path().join("out")),
             false,
+            crate::net::NetworkConfig::direct(),
         )
         .unwrap();
-        let service = FollowService::new(plugins, library.clone(), tmp.path().join("covers"));
+        let service = FollowService::new(
+            plugins,
+            library.clone(),
+            tmp.path().join("covers"),
+            crate::net::NetworkConfig::direct(),
+        );
         let follow = crate::library::Follow {
             id: "f1".into(),
             url: "https://example.com/a".into(),

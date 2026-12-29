@@ -29,13 +29,15 @@
   "notes": {
     "liveSource": "The preview comes directly from the segments being recorded. Closing this page won't affect the recording.",
     "waiting": "The stream ended. Waiting for it to resume so it can be merged into the same video.",
-    "finalizing": "Finalizing. The finished video will open automatically when ready."
+    "finalizing": "Finalizing. The finished video will open automatically when ready.",
+    "stopping": "Stopping the recording…"
   },
   "actions": {
     "backToRecord": "Back to Record",
     "backToRecordDesk": "Back to capture desk",
     "backToRecover": "Recover recording",
     "stopAndSave": "Stop & save",
+    "stopping": "Stopping…",
     "showInFolder": "Show in folder",
     "library": "Library",
     "openLibrary": "Open library",

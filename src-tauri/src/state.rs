@@ -5,6 +5,7 @@ use crate::ffmpeg::manager::FfmpegManager;
 use crate::follows::FollowService;
 use crate::library::Library;
 use crate::media::MediaServer;
+use crate::net::{KeyringStore, NetworkConfig, ProxyConfig, ResolvedProxySet};
 use crate::plugins::manager::PluginManager;
 use crate::recorder::auto_record::AutoRecordService;
 use crate::recorder::manager::RecorderManager;
@@ -31,6 +32,7 @@ pub struct AppState {
     pub auto_record: Arc<AutoRecordService>,
     pub editor: Arc<EditorManager>,
     pub updates: Arc<UpdateService>,
+    pub network: NetworkConfig,
     pub quitting: AtomicBool,
 }
 
@@ -48,21 +50,36 @@ impl AppState {
         paths.ensure_dirs()?;
         let settings = load_settings(&paths);
         crate::i18n::apply(&settings.language);
-        crate::net::set_proxy(Some(settings.proxy.clone()));
+        let resolved_proxy = match ResolvedProxySet::from_settings(&settings.proxy, &KeyringStore)
+        {
+            Ok(set) => set,
+            Err(error) => {
+                tracing::warn!(
+                    message = %error.message,
+                    "proxy settings could not be resolved; falling back to direct connections"
+                );
+                ResolvedProxySet::all(ProxyConfig::Direct)
+            }
+        };
+        let network = NetworkConfig::new(resolved_proxy);
         let ffmpeg = Arc::new(FfmpegManager::new(
             paths.clone(),
             settings.ffmpeg_custom_path.clone(),
             settings.active_managed_ffmpeg.clone(),
         ));
-        let plugins = PluginManager::new(paths.clone(), true)?;
+        let plugins = PluginManager::new(paths.clone(), true, network.clone())?;
         let library = Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone())?);
         let media = MediaServer::start(library.clone())?;
         let follows = Arc::new(FollowService::new(
             plugins.clone(),
             library.clone(),
             paths.covers_dir.clone(),
+            network.clone(),
         ));
-        let store = Arc::new(StoreService::new(paths.store_cache_path.clone())?);
+        let store = Arc::new(StoreService::new(
+            paths.store_cache_path.clone(),
+            network.clone(),
+        )?);
         let settings = Arc::new(RwLock::new(settings));
         let editor = EditorManager::new(
             paths.clone(),
@@ -77,6 +94,7 @@ impl AppState {
             ffmpeg.clone(),
             library.clone(),
             media.clone(),
+            network.clone(),
         );
         let auto_record =
             AutoRecordService::new(follows.clone(), library.clone(), recorder.clone());
@@ -92,7 +110,8 @@ impl AppState {
             recorder,
             auto_record,
             editor,
-            updates: Arc::new(UpdateService::new()),
+            updates: Arc::new(UpdateService::new(network.clone())),
+            network,
             quitting: AtomicBool::new(false),
         }))
     }

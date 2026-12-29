@@ -76,6 +76,7 @@ pub fn fetch_cover(
     referer_url: Option<&str>,
     covers_dir: &Path,
     follow_id: &str,
+    proxy: &crate::net::ProxyConfig,
 ) -> AppResult<PathBuf> {
     let parsed = url::Url::parse(avatar_url).map_err(|e| {
         AppError::new(
@@ -119,12 +120,21 @@ pub fn fetch_cover(
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(20))
         .redirect(policy);
-    let client = crate::net::with_proxy(builder).build().map_err(|e| {
-        AppError::new(
-            "COVER_CLIENT",
-            t!("covers.client_failed", error = e.to_string()).to_string(),
-        )
-    })?;
+    let client = proxy
+        .apply_blocking(builder)
+        .map_err(|e| {
+            AppError::new(
+                "COVER_CLIENT",
+                t!("covers.client_failed", error = e.message).to_string(),
+            )
+        })?
+        .build()
+        .map_err(|e| {
+            AppError::new(
+                "COVER_CLIENT",
+                t!("covers.client_failed", error = e.to_string()).to_string(),
+            )
+        })?;
 
     let mut req = client.get(parsed).header(ACCEPT, IMAGE_ACCEPT);
     if let Some(referer) = referer_url {
@@ -250,6 +260,7 @@ mod tests {
             Some("https://zh.stripchat.com/model"),
             tmp.path(),
             "f1",
+            &crate::net::ProxyConfig::Direct,
         )
         .unwrap_err();
         assert_eq!(err.code, "COVER_PERMISSION");

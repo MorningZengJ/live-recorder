@@ -29,13 +29,15 @@
   "notes": {
     "liveSource": "预览直接来自正在写入的录制分片，关闭此页不影响录制",
     "waiting": "直播流已结束，正在等待复播；复播后会继续写入同一个视频",
-    "finalizing": "正在合成，完成后自动切换为成片"
+    "finalizing": "正在合成，完成后自动切换为成片",
+    "stopping": "正在停止录制…"
   },
   "actions": {
     "backToRecord": "返回录制页",
     "backToRecordDesk": "返回录制台",
     "backToRecover": "返回恢复录制",
     "stopAndSave": "停止并保存",
+    "stopping": "正在停止…",
     "showInFolder": "所在文件夹",
     "library": "资料库",
     "openLibrary": "打开资料库",

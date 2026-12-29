@@ -2,16 +2,35 @@
   "page": {
     "eyebrow": "Preferences",
     "title": "Settings",
-    "description": {
-      "general": "Recording engine, background behavior, and general options. Save with the button in the top-right after making changes.",
-      "plugins": "Install, update, and manage resolver plugins. Plugin changes hot-reload automatically — no restart required."
-    },
-    "unsavedChanges": "You have unsaved settings changes"
+    "back": "Back",
+    "saving": "Saving…"
   },
-  "tabs": {
-    "general": "General",
-    "plugins": "Plugins",
-    "unsaved": "Unsaved changes"
+  "sections": {
+    "navLabel": "Settings sections",
+    "general": {
+      "label": "General",
+      "description": "Interface language and background behavior. Changes are saved automatically."
+    },
+    "network": {
+      "label": "Network & proxy",
+      "description": "Default proxy, per-service overrides, and connection tests. Changes are saved automatically."
+    },
+    "recording": {
+      "label": "Recording",
+      "description": "Output location, file naming, and recording behavior. Changes are saved automatically."
+    },
+    "engine": {
+      "label": "Engine",
+      "description": "ffmpeg is not bundled with the app. Detect a system installation or download a version managed by the app. Changes are saved automatically."
+    },
+    "updates": {
+      "label": "About",
+      "description": "Application updates, version, and data directory information. Changes are saved automatically."
+    },
+    "plugins": {
+      "label": "Plugins",
+      "description": "Install, update, and manage resolver plugins. Plugin changes hot-reload automatically — no restart required."
+    }
   },
   "language": {
     "title": "Interface language",
@@ -26,7 +45,6 @@
   },
   "recording": {
     "title": "Recording",
-    "description": "Output location, file naming, and recording behavior.",
     "outputDir": {
       "label": "Output directory",
       "hint": "Finished recordings are saved here. Active tasks keep the directory that was in effect when they started."
@@ -64,10 +82,83 @@
     }
   },
   "proxy": {
-    "title": "Network proxy",
-    "description": "HTTP proxy used for plugin resolution, the plugin store, ffmpeg downloads, and recording stream requests.",
-    "label": "Proxy address (optional)",
-    "hint": "Enter an HTTP proxy URL (for example http://127.0.0.1:7897). Leave blank to connect directly or use the system proxy; applies only to new resolutions and recordings after saving."
+    "default": {
+      "title": "Default proxy",
+      "description": "Used by every service set to follow the default: plugin resolution, the plugin store, cover downloads, ffmpeg downloads, updates, and recording."
+    },
+    "overrides": {
+      "title": "Per-service overrides",
+      "description": "Optionally route recording, store, or update traffic through a different proxy."
+    },
+    "scopeLabels": {
+      "default": "Default proxy",
+      "recording": "Recording",
+      "store": "Store & plugins",
+      "updates": "App updates"
+    },
+    "modes": {
+      "inherit": "Follow default",
+      "system": "System proxy",
+      "direct": "Direct",
+      "custom": "Custom proxy"
+    },
+    "scopes": {
+      "recording": {
+        "title": "Recording",
+        "description": "ffmpeg stream downloads and Mouflon playlist rewriting."
+      },
+      "store": {
+        "title": "Store & plugins",
+        "description": "Plugin resolution requests, the plugin store, cover downloads, and ffmpeg downloads."
+      },
+      "updates": {
+        "title": "App updates",
+        "description": "Application update checks and downloads."
+      },
+      "inheritHint": "Following the default proxy ({{mode}})."
+    },
+    "fields": {
+      "mode": "Mode",
+      "modeFor": "{{scope}} mode",
+      "url": {
+        "label": "Proxy address",
+        "placeholder": "http://127.0.0.1:7897",
+        "hint": "HTTP or HTTPS proxy URL. Enter credentials in the username and password fields, not in the URL."
+      },
+      "urlFor": "{{scope}} address",
+      "username": {
+        "label": "Username (optional)"
+      },
+      "usernameFor": "{{scope}} username",
+      "password": {
+        "label": "Password (optional)",
+        "placeholder": "Leave blank if no authentication is required",
+        "savedPlaceholder": "Saved — leave blank to keep it",
+        "clear": "Clear saved password",
+        "willClear": "The saved password will be removed when you save."
+      },
+      "passwordFor": "{{scope}} password",
+      "noProxy": {
+        "label": "Bypass list (optional)",
+        "hint": "Comma-separated hosts, domains, IPs, or CIDR ranges. Loopback addresses are always bypassed. Complex rules apply to app requests; ffmpeg matches host and IP suffixes only."
+      },
+      "noProxyFor": "{{scope}} bypass list"
+    },
+    "modeHints": {
+      "system": "Follow the operating system or environment proxy configuration, including Windows proxy settings.",
+      "direct": "Always connect directly and ignore system and environment proxies."
+    },
+    "test": {
+      "button": "Test connection",
+      "buttonFor": "Test {{scope}} connection",
+      "targetLabel": "{{scope}} test address",
+      "targetPlaceholder": "https://api.github.com/zen",
+      "targetHint": "Leave blank to test the default target (api.github.com/zen); enter any http(s) URL, such as a stream address, to test it through this proxy.",
+      "testing": "Testing…",
+      "success": "Connected · {{latency}} ms · HTTP {{status}}",
+      "failure": "Connection failed",
+      "target": "Target: {{target}}"
+    }
   },
   "background": {
     "title": "Background and notifications",
@@ -128,7 +219,6 @@
   },
   "ffmpeg": {
     "title": "Recording engine · ffmpeg",
-    "description": "ffmpeg is not bundled with the app. Detect a system installation or download a version managed by the app.",
     "available": "ffmpeg available",
     "missing": "ffmpeg not found",
     "versionLine": "Version <mono>{{version}}</mono>",
@@ -146,6 +236,9 @@
       "done": "Installation complete",
       "error": "Download failed",
       "downloading": "Downloading ffmpeg…",
+      "extracting": "Extracting ffmpeg…",
+      "verifying": "Verifying ffmpeg…",
+      "entries": "{{done}} / {{total}} entries",
       "sizeNote": "The download is about 100+ MB; keep your network connection active."
     },
     "customPath": {
@@ -176,15 +269,10 @@
     "disclaimer": "Live Recorder contains no site-specific resolution logic and does not bypass DRM or paywalls. Recording availability depends on third-party plugins and the live source. ffmpeg is provided by GyanD/codexffmpeg under its respective licenses."
   },
   "toasts": {
-    "saved": "Settings saved",
     "redetected": "ffmpeg detection refreshed",
-    "customFfmpegApplied": "Custom ffmpeg is now in use",
-    "customPathUnrecognized": "Path not recognized; reverted to other detection results",
-    "customPathCleared": "Custom path cleared",
     "updateAvailable": "ffmpeg {{tag}} is available",
     "upToDate": "The latest ffmpeg is already installed",
-    "ffmpegInstalled": "ffmpeg installed and switched; new recordings will use the new version",
-    "switchedVersion": "Switched to ffmpeg {{version}}"
+    "ffmpegInstalled": "ffmpeg installed and switched; new recordings will use the new version"
   },
   "errors": {
     "saveFailed": "Could not save settings"

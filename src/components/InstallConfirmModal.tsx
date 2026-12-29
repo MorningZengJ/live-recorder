@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Download, ExternalLink, Globe, Package, ShieldAlert } from "lucide-react";
-import type { StagedPluginInfo } from "../lib/types";
+import type { PluginInstallProgressEvent, StagedPluginInfo } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
 import { pluginSourceLabel } from "../lib/format";
 import { Button, ErrorPanel, Modal, Notice } from "./ui";
+import { InstallProgressPanel } from "./InstallProgress";
 
 interface InstallConfirmModalProps {
   staged: StagedPluginInfo | null;
+  progress?: PluginInstallProgressEvent | null;
   onClose: (installed: boolean) => void;
   onError: (message: string) => void;
 }
 
-export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirmModalProps) {
+export function InstallConfirmModal({ staged, progress, onClose, onError }: InstallConfirmModalProps) {
   const { t } = useTranslation(["plugins", "common"]);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -195,6 +197,10 @@ export function InstallConfirmModal({ staged, onClose, onError }: InstallConfirm
           </div>
         ) : (
           <Notice tone="neutral">{t("install.installedNotice")}</Notice>
+        )}
+
+        {busy && progress && progress.phase !== "done" && progress.phase !== "error" && (
+          <InstallProgressPanel progress={progress} className="mt-1" />
         )}
 
         {error && <ErrorPanel message={error.message} details={error.details} code={error.code} compact />}

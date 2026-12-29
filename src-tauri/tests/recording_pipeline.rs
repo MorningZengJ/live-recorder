@@ -2,15 +2,18 @@
 //! Skipped automatically when ffmpeg/ffprobe are not available.
 
 use live_recorder_lib::config::{AppPaths, Settings};
-use live_recorder_lib::ffmpeg::manager::{hidden_command, probe_version, FfmpegManager};
+use live_recorder_lib::ffmpeg::manager::{hidden_command, probe_version, FfmpegManager, FfmpegTools};
 use live_recorder_lib::follows::FollowService;
 use live_recorder_lib::library::Library;
 use live_recorder_lib::media::MediaServer;
+use live_recorder_lib::net::NetworkConfig;
 use live_recorder_lib::plugins::manager::PluginManager;
 use live_recorder_lib::recorder::auto_record::AutoRecordService;
+use live_recorder_lib::recorder::finalize::{finalize_session, FinalizeMeta};
 use live_recorder_lib::recorder::manager::RecorderManager;
 use live_recorder_lib::recorder::models::{
-    RunRecord, SessionFile, SessionStatus, SessionView, StopReason,
+    FinalizePhase, RecoveryAction, RemuxModeKind, RunRecord, SessionFile, SessionStatus,
+    SessionView, StopReason,
 };
 use parking_lot::RwLock;
 use std::fs;
@@ -301,7 +304,7 @@ fn setup_recorder(
     let library =
         Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).expect("library"));
     let media = MediaServer::start(library.clone()).expect("media server");
-    let plugins = PluginManager::new(paths.clone(), false).expect("plugin manager");
+    let plugins = PluginManager::new(paths.clone(), false, NetworkConfig::direct()).expect("plugin manager");
     let plugin_source = tmp.path().join("test-plugin");
     write_test_plugin(&plugin_source);
     let staged = plugins
@@ -318,6 +321,7 @@ fn setup_recorder(
         ffmpeg_manager,
         library.clone(),
         media,
+        NetworkConfig::direct(),
     );
     (recorder, library, paths, plugins)
 }
@@ -430,7 +434,7 @@ fn records_live_hls_and_saves_mp4() {
     let library =
         Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).expect("library"));
     let media = MediaServer::start(library.clone()).expect("media server");
-    let plugins = PluginManager::new(paths.clone(), false).expect("plugin manager");
+    let plugins = PluginManager::new(paths.clone(), false, NetworkConfig::direct()).expect("plugin manager");
 
     let plugin_source = tmp.path().join("test-plugin");
     write_test_plugin(&plugin_source);
@@ -452,6 +456,7 @@ fn records_live_hls_and_saves_mp4() {
         ffmpeg_manager,
         library.clone(),
         media,
+        NetworkConfig::direct(),
     );
 
     let started = recorder
@@ -683,7 +688,9 @@ fn finalizes_orphaned_work_directory_on_startup() {
         if recordings.len() == 1 {
             assert_eq!(recordings[0].title, "Orphan Live");
             assert!(Path::new(&recordings[0].output_path).is_file());
-            break;
+            if !work_dir.exists() {
+                break;
+            }
         }
         if Instant::now() > deadline {
             panic!(
@@ -698,6 +705,197 @@ fn finalizes_orphaned_work_directory_on_startup() {
         "orphan work directory should be removed"
     );
     assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn manual_recovery_finalize_runs_asynchronously() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-recover");
+    generate_hls(&ffmpeg, &media_dir);
+    let (recorder, library, paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "recovered-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 0,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let session_id = "recover-session";
+    let work_dir = paths.data_dir.join("work").join(session_id);
+    let run_dir = work_dir.join("runs").join("0001");
+    fs::create_dir_all(&run_dir).unwrap();
+    for entry in fs::read_dir(&media_dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            fs::copy(entry.path(), run_dir.join(entry.file_name())).unwrap();
+        }
+    }
+    let now = live_recorder_lib::util::now_iso();
+    let session = SessionFile {
+        id: session_id.to_string(),
+        url: "http://127.0.0.1/live.m3u8".to_string(),
+        title: "Recovered Live".to_string(),
+        author: Some("Test Runner".to_string()),
+        plugin_id: "dev.test.integration".to_string(),
+        plugin_name: "Integration Test".to_string(),
+        plugin_version: "1.0.0".to_string(),
+        quality_id: "source".to_string(),
+        quality_label: "Source".to_string(),
+        started_at: now.clone(),
+        started_at_ms: 0,
+        output_dir: paths.default_output_dir.to_string_lossy().to_string(),
+        filename_template: "recovered-{title}".to_string(),
+        status: SessionStatus::Interrupted,
+        error: Some("simulated finalize failure".to_string()),
+        error_details: None,
+        recording_id: None,
+        ended_at: Some(now.clone()),
+        runs: vec![RunRecord {
+            index: 1,
+            started_at: now.clone(),
+            ended_at: Some(now),
+            exit_code: Some(0),
+            reason: Some("ended".to_string()),
+        }],
+        segment_seconds: 2,
+        elapsed_ms: 0,
+        follow_id: None,
+        auto_started: false,
+        stop_reason: None,
+    };
+    fs::write(
+        work_dir.join("session.json"),
+        serde_json::to_string_pretty(&session).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(recorder.list_recoveries().len(), 1);
+    recorder
+        .recover(session_id, RecoveryAction::Finalize)
+        .expect("recovery finalize starts");
+    // The recovery action returns immediately with a registered finalizing session so the UI
+    // can render its progress on the regular session card.
+    let registered = recorder
+        .sessions_snapshot()
+        .into_iter()
+        .find(|view| view.id == session_id)
+        .expect("finalizing session registered");
+    assert!(
+        matches!(
+            registered.status,
+            SessionStatus::Finalizing | SessionStatus::Completed
+        ),
+        "unexpected status: {:?}",
+        registered.status
+    );
+    assert!(
+        recorder.list_recoveries().is_empty(),
+        "an active finalize hides the recovery item"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let view = recorder
+            .sessions_snapshot()
+            .into_iter()
+            .find(|view| view.id == session_id)
+            .expect("session present");
+        if view.status.is_terminal() {
+            assert_eq!(
+                view.status,
+                SessionStatus::Completed,
+                "recovery finalize failed: {:?} / {:?}",
+                view.error,
+                view.error_details
+            );
+            assert!(view.finalize_progress.is_none());
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("recovery finalize did not finish in time: {view:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let recordings = library.list(None).unwrap();
+    assert_eq!(recordings.len(), 1);
+    assert_eq!(recordings[0].title, "Recovered Live");
+    assert!(Path::new(&recordings[0].output_path).is_file());
+    assert!(!work_dir.exists(), "recovered work directory should be removed");
+    assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn finalize_session_reports_phase_and_merge_progress() {
+    let Some((ffmpeg, ffprobe)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-progress");
+    generate_hls(&ffmpeg, &media_dir);
+    let work_dir = tmp.path().join("work");
+    let run_dir = work_dir.join("runs").join("0001");
+    fs::create_dir_all(&run_dir).unwrap();
+    for entry in fs::read_dir(&media_dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            fs::copy(entry.path(), run_dir.join(entry.file_name())).unwrap();
+        }
+    }
+    let runs = vec![RunRecord {
+        index: 1,
+        started_at: String::new(),
+        ended_at: None,
+        exit_code: None,
+        reason: None,
+    }];
+    let tools = FfmpegTools {
+        ffmpeg,
+        ffprobe,
+        version: "test".into(),
+        source: "test".into(),
+        managed_version: None,
+    };
+    let output_dir = tmp.path().join("out");
+    let meta = FinalizeMeta {
+        title: "Progress Live",
+        author: Some("Tester"),
+        source_url: "http://127.0.0.1/live.m3u8",
+    };
+    let mut events = Vec::new();
+    let result = finalize_session(
+        &tools,
+        &work_dir,
+        &runs,
+        &output_dir,
+        "progress-test",
+        &meta,
+        &mut |progress| events.push(progress),
+    )
+    .expect("finalize succeeds");
+    assert!(Path::new(&result.output_path).is_file());
+    assert_eq!(
+        events.first().map(|p| p.phase.clone()),
+        Some(FinalizePhase::Preparing)
+    );
+    let merging: Vec<_> = events
+        .iter()
+        .filter(|p| p.phase == FinalizePhase::Merging)
+        .collect();
+    assert!(!merging.is_empty(), "expected merging progress events");
+    assert_eq!(merging[0].mode, Some(RemuxModeKind::Copy));
+    assert_eq!(merging[0].attempt, 1);
+    assert!(
+        merging.iter().any(|p| p.progress > 0.02),
+        "expected ffmpeg progress samples beyond the initial value, got {merging:?}"
+    );
+    assert!(merging
+        .iter()
+        .all(|p| (0.0..=0.950_001).contains(&p.progress)));
 }
 
 #[test]
@@ -724,6 +922,7 @@ fn auto_record_starts_on_live_and_suppresses_after_manual_stop() {
         plugins,
         library.clone(),
         paths.covers_dir.clone(),
+        NetworkConfig::direct(),
     ));
     let added = follows.add(&stream_url).expect("add live follow");
     assert_eq!(

@@ -1,5 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::ffmpeg::manager::{hidden_command, FfmpegTools};
+use crate::ffmpeg::progress::ProgressParser;
+pub use crate::ffmpeg::progress::ProgressSample;
 use crate::recorder::process_guard::ProcessGuard;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -8,12 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
-
-#[derive(Clone, Debug)]
-pub struct ProgressSample {
-    pub progress: f64,
-    pub speed: Option<String>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunStatus {
@@ -26,49 +22,6 @@ pub enum RunStatus {
 pub struct RunResult {
     pub status: RunStatus,
     pub stderr: String,
-}
-
-struct ProgressParser {
-    expected_ms: i64,
-    out_us: i64,
-    speed: Option<String>,
-}
-
-impl ProgressParser {
-    fn new(expected_ms: i64) -> Self {
-        Self {
-            expected_ms: expected_ms.max(1),
-            out_us: 0,
-            speed: None,
-        }
-    }
-
-    fn feed(&mut self, line: &str) -> Option<ProgressSample> {
-        let line = line.trim();
-        if let Some(v) = line.strip_prefix("out_time_us=") {
-            if let Ok(us) = v.trim().parse::<i64>() {
-                self.out_us = self.out_us.max(us.max(0));
-            }
-        } else if let Some(v) = line.strip_prefix("out_time_ms=") {
-            // Despite the name, ffmpeg reports microseconds here as well.
-            if let Ok(us) = v.trim().parse::<i64>() {
-                self.out_us = self.out_us.max(us.max(0));
-            }
-        } else if let Some(v) = line.strip_prefix("speed=") {
-            let v = v.trim();
-            if !v.is_empty() && v != "N/A" {
-                self.speed = Some(v.to_string());
-            }
-        } else if line.starts_with("progress=") {
-            let out_ms = self.out_us as f64 / 1000.0;
-            let progress = (out_ms / self.expected_ms as f64).clamp(0.0, 1.0);
-            return Some(ProgressSample {
-                progress,
-                speed: self.speed.clone(),
-            });
-        }
-        None
-    }
 }
 
 /// Build and run ffmpeg for one export plan. The caller writes `filter_path` beforehand when

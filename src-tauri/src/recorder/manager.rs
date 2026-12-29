@@ -4,13 +4,15 @@ use crate::ffmpeg::manager::{FfmpegManager, FfmpegTools};
 use crate::library::{generate_thumbnail, Library, Recording};
 use crate::media::MediaServer;
 use crate::mouflon::parse_keystream_hex;
+use crate::net::{ffmpeg as net_ffmpeg, NetworkConfig, ProxyScope};
 use crate::plugins::manager::PluginManager;
 use crate::plugins::models::{LoadedPlugin, ResolvedStream, SegmentDecryptPair, StreamQuality};
 use crate::recorder::ffmpeg::build_hls_command;
 use crate::recorder::finalize::{finalize_session, FinalizeMeta};
 use crate::recorder::hls_rewrite::MouflonInputWorker;
 use crate::recorder::models::{
-    RecoveryAction, RecoveryItem, RunRecord, SessionFile, SessionStatus, SessionView, StopReason,
+    FinalizePhase, FinalizeProgress, RecoveryAction, RecoveryItem, RunRecord, SessionFile,
+    SessionStatus, SessionView, StopReason,
 };
 use crate::recorder::playlist::{
     parse_ffmpeg_playlist, segment_count, total_duration_ms, PreviewState,
@@ -119,8 +121,8 @@ pub struct RecorderManager {
     ffmpeg: Arc<FfmpegManager>,
     library: Arc<Library>,
     media: Arc<MediaServer>,
+    network: NetworkConfig,
     sessions: RwLock<Vec<Arc<SessionShared>>>,
-    orphan_finalizing: Mutex<HashSet<String>>,
     on_change: RwLock<Option<SimpleCallback>>,
     on_tick: RwLock<Option<TickCallback>>,
     on_finished: RwLock<Option<FinishedCallback>>,
@@ -134,6 +136,7 @@ impl RecorderManager {
         ffmpeg: Arc<FfmpegManager>,
         library: Arc<Library>,
         media: Arc<MediaServer>,
+        network: NetworkConfig,
     ) -> Arc<Self> {
         let _ = fs::create_dir_all(paths.data_dir.join(WORK_DIR_NAME));
         Arc::new(Self {
@@ -143,8 +146,8 @@ impl RecorderManager {
             ffmpeg,
             library,
             media,
+            network,
             sessions: RwLock::new(Vec::new()),
-            orphan_finalizing: Mutex::new(HashSet::new()),
             on_change: RwLock::new(None),
             on_tick: RwLock::new(None),
             on_finished: RwLock::new(None),
@@ -424,6 +427,7 @@ impl RecorderManager {
             follow_id: session.follow_id.clone(),
             auto_started,
             stop_reason: None,
+            finalize_progress: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
@@ -481,7 +485,24 @@ impl RecorderManager {
             return Ok(());
         }
         shared.control.request_stop(StopReason::User);
+        self.mark_stopping(&shared, StopReason::User);
         Ok(())
+    }
+
+    /// Reflect a requested stop on the session view right away so the UI shows "stopping"
+    /// while ffmpeg flushes its last segments (which can take several seconds).
+    fn mark_stopping(&self, shared: &Arc<SessionShared>, reason: StopReason) {
+        let view = {
+            let mut view = shared.view.write();
+            if view.stop_reason.is_none() {
+                view.stop_reason = Some(reason);
+            }
+            view.finalize_progress = Some(FinalizeProgress::new(FinalizePhase::Stopping, 0.0));
+            view.speed = None;
+            view.bitrate_kbps = None;
+            view.clone()
+        };
+        self.emit_tick(view);
     }
 
     fn stop_all_with_reason(&self, reason: StopReason) {
@@ -489,6 +510,7 @@ impl RecorderManager {
             let status = shared.view.read().status.clone();
             if status.is_active() && status != SessionStatus::Finalizing {
                 shared.control.request_stop(reason.clone());
+                self.mark_stopping(shared, reason.clone());
             }
         }
     }
@@ -508,7 +530,7 @@ impl RecorderManager {
     pub fn wait_all_idle(&self, timeout: Duration) -> bool {
         let start = Instant::now();
         loop {
-            if self.active_count() == 0 && self.orphan_finalizing.lock().is_empty() {
+            if self.active_count() == 0 {
                 return true;
             }
             if start.elapsed() >= timeout {
@@ -569,9 +591,6 @@ impl RecorderManager {
             if active_ids.contains(&session.id) || session.status == SessionStatus::Completed {
                 continue;
             }
-            if self.orphan_finalizing.lock().contains(&session.id) {
-                continue;
-            }
             let state = build_preview_state_for_session(&session.id, &work_dir, &session);
             let segs = segment_count(&state);
             if segs == 0 {
@@ -624,12 +643,6 @@ impl RecorderManager {
                 t!("recorder.recovery_not_found").to_string(),
             ));
         };
-        if self.orphan_finalizing.lock().contains(id) {
-            return Err(AppError::new(
-                "TASK_ACTIVE",
-                t!("recorder.task_active").to_string(),
-            ));
-        }
         if let Some(shared) = self.find_session(id) {
             if shared.view.read().status.is_active() {
                 return Err(AppError::new(
@@ -656,36 +669,78 @@ impl RecorderManager {
                     ));
                 }
                 let tools = self.ffmpeg.tools()?;
-                let mut session = session;
-                match commit_finalized(self, &mut session, &tools) {
-                    Ok(recording) => {
-                        let _ = fs::remove_dir_all(&work_dir);
-                        let mut view = completed_view_from_session(
-                            &session,
-                            &recording,
-                            &self.media,
-                            util::now_iso(),
+                let (shared, previous) = self.register_finalizing_session(&session);
+                self.emit_change();
+                let manager = self.clone();
+                let session_for_thread = session.clone();
+                let shared_for_thread = shared.clone();
+                let spawned = std::thread::Builder::new()
+                    .name(format!("finalize-{}", &id[..6.min(id.len())]))
+                    .spawn(move || {
+                        finalize_recovered_session(
+                            &manager,
+                            &shared_for_thread,
+                            session_for_thread,
+                            &tools,
                         );
-                        view.status = SessionStatus::Completed;
-                        self.emit_change();
-                        self.emit_finished(view);
-                        Ok(())
-                    }
-                    Err(e) => {
-                        // Keep the session + segments and surface the failure through the error.
-                        session.status = SessionStatus::Interrupted;
-                        session.error = Some(
-                            t!("recorder.finalize_failed", error = e.message.clone()).to_string(),
-                        );
-                        session.error_details = e.details.clone();
-                        let _ = persist_session(&work_dir, &session);
-                        self.emit_change();
-                        Err(e)
-                    }
+                    });
+                if let Err(e) = spawned {
+                    self.rollback_finalizing(&shared, previous);
+                    return Err(AppError::internal(
+                        t!("recorder.resume_thread_failed", error = e.to_string()).to_string(),
+                    ));
                 }
+                Ok(())
             }
             RecoveryAction::Continue => self.recover_continue(session, work_dir),
         }
+    }
+
+    /// Register a recovery/orphan session as an in-memory finalizing session so the regular
+    /// session card shows its progress. Returns the shared entry plus the previous view when an
+    /// older terminal entry with the same id was replaced.
+    fn register_finalizing_session(
+        &self,
+        session: &SessionFile,
+    ) -> (Arc<SessionShared>, Option<SessionView>) {
+        let work_dir = self.work_dir(&session.id);
+        let view = finalizing_view_from_session(session, &work_dir);
+        let shared = Arc::new(SessionShared {
+            view: RwLock::new(view),
+            control: SessionControl::new(),
+            work_dir,
+            preview_state: Mutex::new(None),
+            progress: Mutex::new(ProgressStats {
+                position_ms: 0,
+                speed: None,
+                bitrate_kbps: None,
+                last_advance: Instant::now(),
+            }),
+        });
+        let mut sessions = self.sessions.write();
+        let previous = if let Some(pos) = sessions
+            .iter()
+            .position(|s| s.view.read().id == session.id)
+        {
+            let prev = sessions[pos].view.read().clone();
+            sessions[pos] = shared.clone();
+            Some(prev)
+        } else {
+            sessions.push(shared.clone());
+            None
+        };
+        (shared, previous)
+    }
+
+    fn rollback_finalizing(&self, shared: &Arc<SessionShared>, previous: Option<SessionView>) {
+        match previous {
+            Some(view) => *shared.view.write() = view,
+            None => self
+                .sessions
+                .write()
+                .retain(|s| !Arc::ptr_eq(s, shared)),
+        }
+        self.emit_change();
     }
 
     fn recover_continue(
@@ -761,6 +816,7 @@ impl RecorderManager {
             follow_id: session.follow_id.clone(),
             auto_started: session.auto_started,
             stop_reason: None,
+            finalize_progress: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
@@ -774,7 +830,17 @@ impl RecorderManager {
                 last_advance: Instant::now(),
             }),
         });
-        self.sessions.write().push(shared.clone());
+        {
+            let mut sessions = self.sessions.write();
+            if let Some(pos) = sessions
+                .iter()
+                .position(|s| s.view.read().id == session.id)
+            {
+                sessions[pos] = shared.clone();
+            } else {
+                sessions.push(shared.clone());
+            }
+        }
         self.emit_change();
         let manager = self.clone();
         std::thread::Builder::new()
@@ -819,7 +885,7 @@ impl RecorderManager {
             .filter(|s| s.view.read().status.is_active())
             .map(|s| s.view.read().id.clone())
             .collect();
-        let mut candidates: Vec<(SessionFile, PathBuf)> = Vec::new();
+        let mut candidates: Vec<SessionFile> = Vec::new();
         let Ok(entries) = fs::read_dir(self.work_root()) else {
             return;
         };
@@ -839,57 +905,39 @@ impl RecorderManager {
                 let _ = fs::remove_dir_all(&work_dir);
                 continue;
             }
-            candidates.push((session, work_dir));
+            candidates.push(session);
         }
         if candidates.is_empty() {
             return;
         }
-        {
-            let mut pending = self.orphan_finalizing.lock();
-            for (session, _) in &candidates {
-                pending.insert(session.id.clone());
-            }
+        // Register every candidate as a finalizing session up front so the UI (bootstrap
+        // snapshot + progress ticks) shows the automatic finalization from the start.
+        let mut registered: Vec<(SessionFile, Arc<SessionShared>)> = Vec::with_capacity(candidates.len());
+        let mut rollback: Vec<(Arc<SessionShared>, Option<SessionView>)> =
+            Vec::with_capacity(candidates.len());
+        for session in candidates {
+            let (shared, previous) = self.register_finalizing_session(&session);
+            rollback.push((shared.clone(), previous));
+            registered.push((session, shared));
         }
         self.emit_change();
         let manager = self.clone();
         let spawned = std::thread::Builder::new()
             .name("recover-orphans".into())
             .spawn(move || {
-                for (mut session, work_dir) in candidates {
-                    let id = session.id.clone();
-                    match commit_finalized(&manager, &mut session, &tools) {
-                        Ok(recording) => {
-                            let _ = fs::remove_dir_all(&work_dir);
-                            let view = completed_view_from_session(
-                                &session,
-                                &recording,
-                                &manager.media,
-                                util::now_iso(),
-                            );
-                            manager.emit_change();
-                            manager.emit_finished(view);
-                        }
-                        Err(e) => {
-                            session.status = SessionStatus::Interrupted;
-                            session.error = Some(
-                                t!("recorder.finalize_failed", error = e.message.clone())
-                                    .to_string(),
-                            );
-                            session.error_details = e.details.clone();
-                            let _ = persist_session(&work_dir, &session);
-                            tracing::warn!(
-                                recording_id = %id,
-                                error = %e.message,
-                                "automatic finalization of leftover recording failed"
-                            );
-                        }
-                    }
-                    manager.orphan_finalizing.lock().remove(&id);
+                for (session, shared) in registered {
+                    finalize_recovered_session(&manager, &shared, session, &tools);
                 }
-                manager.emit_change();
             });
         if spawned.is_err() {
-            self.orphan_finalizing.lock().clear();
+            for (shared, previous) in rollback {
+                match previous {
+                    Some(view) => *shared.view.write() = view,
+                    None => {
+                        self.sessions.write().retain(|s| !Arc::ptr_eq(s, &shared));
+                    }
+                }
+            }
             self.emit_change();
         }
     }
@@ -1319,12 +1367,21 @@ fn run_session(
             last_advance: Instant::now(),
         };
 
+        // Snapshot the effective recording proxy once per run so the Mouflon worker
+        // and ffmpeg always agree on the same configuration.
+        let proxy_config = manager.network.for_scope(ProxyScope::Recording);
+
         // Mouflon-protected qualities are rewritten to a local playlist before ffmpeg reads it.
         let mut input_worker: Option<MouflonInputWorker> = None;
         let mut input_error: Option<AppError> = None;
         match prepare_mouflon_pair(&quality) {
             Ok(Some(pair)) => {
-                match MouflonInputWorker::start(&quality, &pair, manager.media.clone()) {
+                match MouflonInputWorker::start(
+                    &quality,
+                    &pair,
+                    manager.media.clone(),
+                    &proxy_config,
+                ) {
                     Ok(worker) => input_worker = Some(worker),
                     Err(e) => input_error = Some(e),
                 }
@@ -1355,18 +1412,16 @@ fn run_session(
             continue 'outer;
         }
 
-        let proxy = manager.settings.read().proxy.clone();
+        let input_override = input_worker.as_ref().map(|worker| worker.playlist_url());
+        let input_url = input_override.unwrap_or(&quality.url);
+        let proxy_plan = net_ffmpeg::plan(&proxy_config, input_url);
         let mut cmd = build_hls_command(
             &tools,
             &quality,
             session.segment_seconds,
             &run_dir,
-            if proxy.is_empty() {
-                None
-            } else {
-                Some(proxy.as_str())
-            },
-            input_worker.as_ref().map(|worker| worker.playlist_url()),
+            &proxy_plan,
+            input_override,
         );
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -1502,7 +1557,7 @@ fn run_session(
         let captured_segments = parse_ffmpeg_playlist(&run_dir.join("live.m3u8"))
             .segments
             .iter()
-            .any(|(name, _)| run_dir.join(name).is_file());
+            .any(|seg| run_dir.join(&seg.name).is_file());
         if captured_segments {
             wait_deadline = None;
         }
@@ -1625,14 +1680,18 @@ fn finish_and_finalize(
         view.error = None;
         view.error_details = None;
         view.stop_reason = Some(reason);
+        view.finalize_progress = Some(FinalizeProgress::new(FinalizePhase::Preparing, 0.0));
     }
     session.status = SessionStatus::Finalizing;
     session.error = None;
     session.error_details = None;
     let _ = persist_session(work_dir, session);
     manager.emit_change();
+    manager.emit_tick(shared.view.read().clone());
 
-    match commit_finalized(manager, session, tools) {
+    let mut sink = FinalizeProgressSink::new(manager, shared);
+    let mut on_progress = |progress| sink.report(progress);
+    match commit_finalized(manager, session, tools, &mut on_progress) {
         Ok(recording) => {
             let ended = session.ended_at.clone().unwrap_or_else(util::now_iso);
             let preview_token = shared
@@ -1654,6 +1713,7 @@ fn finish_and_finalize(
                 view.error_details = None;
                 view.speed = None;
                 view.bitrate_kbps = None;
+                view.finalize_progress = None;
             }
             *shared.preview_state.lock() = None;
             if let Some(token) = preview_token {
@@ -1676,6 +1736,7 @@ fn finish_and_finalize(
                 view.speed = None;
                 view.bitrate_kbps = None;
                 view.preview_url = None;
+                view.finalize_progress = None;
             }
             session.status = SessionStatus::Interrupted;
             session.error = Some(message.clone());
@@ -1733,12 +1794,159 @@ fn summarize_ffmpeg_error(tail: &str, code: Option<i32>, killed_by_watchdog: boo
     }
 }
 
+/// Forwards finalize progress updates to the session view and emits throttled ticks.
+struct FinalizeProgressSink<'a> {
+    manager: &'a Arc<RecorderManager>,
+    shared: &'a Arc<SessionShared>,
+    throttle: util::EmitThrottle,
+    last_phase: Option<FinalizePhase>,
+    last_attempt: u32,
+}
+
+impl<'a> FinalizeProgressSink<'a> {
+    fn new(manager: &'a Arc<RecorderManager>, shared: &'a Arc<SessionShared>) -> Self {
+        Self {
+            manager,
+            shared,
+            throttle: util::EmitThrottle::new(Duration::from_millis(250)),
+            last_phase: None,
+            last_attempt: 0,
+        }
+    }
+
+    fn report(&mut self, progress: FinalizeProgress) {
+        let phase_changed = self.last_phase.as_ref() != Some(&progress.phase);
+        let attempt_changed = self.last_attempt != progress.attempt;
+        self.last_phase = Some(progress.phase.clone());
+        self.last_attempt = progress.attempt;
+        let terminal = progress.progress >= 1.0;
+        {
+            let mut view = self.shared.view.write();
+            view.finalize_progress = Some(progress);
+        }
+        if self
+            .throttle
+            .ready(phase_changed || attempt_changed || terminal)
+        {
+            self.manager.emit_tick(self.shared.view.read().clone());
+        }
+    }
+}
+
+/// Finalize a session registered in `sessions` (manual recovery or startup orphan recovery):
+/// update the view to Completed/Interrupted, emit the matching events and clean up.
+fn finalize_recovered_session(
+    manager: &Arc<RecorderManager>,
+    shared: &Arc<SessionShared>,
+    mut session: SessionFile,
+    tools: &FfmpegTools,
+) {
+    let work_dir = shared.work_dir.clone();
+    let final_elapsed_ms = shared.view.read().elapsed_ms;
+    let mut sink = FinalizeProgressSink::new(manager, shared);
+    let mut on_progress = |progress| sink.report(progress);
+    match commit_finalized(manager, &mut session, tools, &mut on_progress) {
+        Ok(recording) => {
+            // Clean up before flipping the view to Completed so observers (UI, tests) never see
+            // a completed session whose work directory still exists.
+            let _ = fs::remove_dir_all(&work_dir);
+            let ended = session.ended_at.clone().unwrap_or_else(util::now_iso);
+            {
+                let mut view = shared.view.write();
+                view.status = SessionStatus::Completed;
+                view.recording_id = Some(recording.id.clone());
+                view.output_path = Some(recording.output_path.clone());
+                view.playback_url = Some(manager.media.media_url(&recording.id));
+                view.preview_url = None;
+                view.ended_at = Some(ended);
+                view.elapsed_ms = final_elapsed_ms.max(recording.duration_ms);
+                view.size_bytes = recording.size_bytes.max(0) as u64;
+                view.error = None;
+                view.error_details = None;
+                view.speed = None;
+                view.bitrate_kbps = None;
+                view.finalize_progress = None;
+            }
+            manager.emit_change();
+            manager.emit_finished(shared.view.read().clone());
+        }
+        Err(e) => {
+            let message = t!("recorder.finalize_failed", error = e.message.clone()).to_string();
+            let details = e.details.clone();
+            let ended = util::now_iso();
+            {
+                let mut view = shared.view.write();
+                view.status = SessionStatus::Interrupted;
+                view.error = Some(message.clone());
+                view.error_details = details.clone();
+                view.ended_at = Some(ended.clone());
+                view.speed = None;
+                view.bitrate_kbps = None;
+                view.preview_url = None;
+                view.finalize_progress = None;
+            }
+            session.status = SessionStatus::Interrupted;
+            session.error = Some(message.clone());
+            session.error_details = details.clone();
+            session.ended_at = Some(ended);
+            let _ = persist_session(&work_dir, &session);
+            if util::dir_size(&work_dir.join("runs")) == 0 {
+                let _ = fs::remove_dir_all(&work_dir);
+            }
+            tracing::warn!(
+                recording_id = %session.id,
+                error = %e.message,
+                "finalization of leftover recording failed"
+            );
+            manager.emit_change();
+            manager.emit_finished(shared.view.read().clone());
+        }
+    }
+}
+
+fn finalizing_view_from_session(session: &SessionFile, work_dir: &Path) -> SessionView {
+    let preview = build_preview_state_for_session(&session.id, work_dir, session);
+    let elapsed = session.elapsed_ms.max(total_duration_ms(&preview));
+    SessionView {
+        id: session.id.clone(),
+        url: session.url.clone(),
+        title: session.title.clone(),
+        author: session.author.clone(),
+        plugin_id: session.plugin_id.clone(),
+        plugin_name: session.plugin_name.clone(),
+        plugin_version: session.plugin_version.clone(),
+        quality_id: session.quality_id.clone(),
+        quality_label: session.quality_label.clone(),
+        status: SessionStatus::Finalizing,
+        started_at: session.started_at.clone(),
+        started_at_ms: session.started_at_ms,
+        elapsed_ms: elapsed,
+        size_bytes: util::dir_size(&work_dir.join("runs")),
+        speed: None,
+        bitrate_kbps: None,
+        runs: session.runs.len() as u32,
+        reconnect_attempt: 0,
+        preview_url: None,
+        output_path: None,
+        recording_id: None,
+        playback_url: None,
+        error: None,
+        error_details: None,
+        ended_at: None,
+        follow_id: session.follow_id.clone(),
+        auto_started: session.auto_started,
+        stop_reason: session.stop_reason.clone(),
+        finalize_progress: Some(FinalizeProgress::new(FinalizePhase::Preparing, 0.0)),
+    }
+}
+
 /// Finalize a session on disk, write the library record and thumbnail. Does not delete the work
 /// directory; callers switch the UI to the final file first and then clean up.
 fn commit_finalized(
     manager: &Arc<RecorderManager>,
     session: &mut SessionFile,
     tools: &FfmpegTools,
+    progress: &mut dyn FnMut(FinalizeProgress),
 ) -> AppResult<Recording> {
     let work_dir = manager.work_dir(&session.id);
     let output_dir = ensure_output_dir(&session.output_dir)?;
@@ -1756,7 +1964,16 @@ fn commit_finalized(
         author: session.author.as_deref(),
         source_url: &session.url,
     };
-    let result = finalize_session(tools, &work_dir, &session.runs, &output_dir, &stem, &meta)?;
+    let result = finalize_session(
+        tools,
+        &work_dir,
+        &session.runs,
+        &output_dir,
+        &stem,
+        &meta,
+        progress,
+    )?;
+    progress(FinalizeProgress::new(FinalizePhase::Thumbnail, 0.96));
     let ended_at = util::now_iso();
     let recording_id = uuid::Uuid::new_v4().simple().to_string();
     let thumb_path = manager
@@ -1790,6 +2007,7 @@ fn commit_finalized(
         created_at: ended_at.clone(),
         thumbnail_url: None,
     };
+    progress(FinalizeProgress::new(FinalizePhase::Saving, 0.99));
     manager.library.insert(&recording)?;
     session.status = SessionStatus::Completed;
     session.recording_id = Some(recording_id);
@@ -1797,42 +2015,4 @@ fn commit_finalized(
     session.error = None;
     session.error_details = None;
     Ok(recording)
-}
-
-fn completed_view_from_session(
-    session: &SessionFile,
-    recording: &Recording,
-    media: &MediaServer,
-    ended_at: String,
-) -> SessionView {
-    SessionView {
-        id: session.id.clone(),
-        url: session.url.clone(),
-        title: session.title.clone(),
-        author: session.author.clone(),
-        plugin_id: session.plugin_id.clone(),
-        plugin_name: session.plugin_name.clone(),
-        plugin_version: session.plugin_version.clone(),
-        quality_id: session.quality_id.clone(),
-        quality_label: session.quality_label.clone(),
-        status: SessionStatus::Completed,
-        started_at: session.started_at.clone(),
-        started_at_ms: session.started_at_ms,
-        elapsed_ms: recording.duration_ms,
-        size_bytes: recording.size_bytes.max(0) as u64,
-        speed: None,
-        bitrate_kbps: None,
-        runs: session.runs.len() as u32,
-        reconnect_attempt: 0,
-        preview_url: None,
-        output_path: Some(recording.output_path.clone()),
-        recording_id: Some(recording.id.clone()),
-        playback_url: Some(media.media_url(&recording.id)),
-        error: None,
-        error_details: None,
-        ended_at: Some(ended_at),
-        follow_id: session.follow_id.clone(),
-        auto_started: session.auto_started,
-        stop_reason: session.stop_reason.clone(),
-    }
 }

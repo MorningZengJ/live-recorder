@@ -15,6 +15,7 @@ test("应用更新：进入设置页自动检查并展示更新说明，手动�
 
   await page.goto("/");
   await page.locator("nav button").filter({ hasText: "设置" }).click();
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "关于" }).click();
 
   await expect(page.getByText("应用更新", { exact: true })).toBeVisible();
   await expect(page.getByText("可更新 0.2.0")).toBeVisible();
@@ -76,12 +77,13 @@ test("应用更新：有录制任务时禁止手动安装", async ({ page }) => 
 
   await page.goto("/");
   await page.locator("nav button").filter({ hasText: "设置" }).click();
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "关于" }).click();
 
   await expect(page.getByText("有 1 个录制任务进行中，请先停止后再安装更新。")).toBeVisible();
   await expect(page.getByRole("button", { name: "下载并安装" })).toBeDisabled();
 });
 
-test("应用更新：自动安装默认关闭并可保存开启", async ({ page }) => {
+test("应用更新：自动安装默认关闭并自动保存开启", async ({ page }) => {
   const bootstrap = buildBootstrap("http://127.0.0.1:9", []);
   await setupMockApp(page, {
     bootstrap,
@@ -95,13 +97,13 @@ test("应用更新：自动安装默认关闭并可保存开启", async ({ page 
 
   await page.goto("/");
   await page.locator("nav button").filter({ hasText: "设置" }).click();
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "关于" }).click();
 
   const autoInstall = page.getByRole("switch", { name: "自动安装更新" });
   await expect(autoInstall).toHaveAttribute("aria-checked", "false");
   await autoInstall.click();
   await expect(autoInstall).toHaveAttribute("aria-checked", "true");
 
-  await page.getByRole("button", { name: "保存更改" }).first().click();
   await expect
     .poll(() =>
       page.evaluate(() => (window as any).__E2E_STATE__.bootstrap.settings.autoInstallUpdates),

@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::net::{NetworkConfig, ProxyScope};
 use crate::plugins::manager::PluginManager;
 use crate::plugins::manifest::{icon_bytes_to_data_url, MANIFEST_FILE, MAX_ICON_BYTES};
 use crate::plugins::models::StagedPluginInfo;
@@ -34,6 +35,33 @@ const ICON_FETCH_CONCURRENCY: usize = 6;
 const MAX_ICON_REPOS_PER_REQUEST: usize = 120;
 /// Background update checks reuse a snapshot for this long before querying GitHub again.
 pub const UPDATE_CHECK_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// Progress of installing a store plugin (resolving the release, downloading, staging).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginInstallProgress {
+    Resolving,
+    Downloading {
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Extracting {
+        done: usize,
+        total: usize,
+    },
+    Validating,
+}
+
+/// Step progress while loading a store search page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreSearchStep {
+    Public,
+    Private,
+    Downloads {
+        done: usize,
+        total: usize,
+    },
+    Done,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,36 +317,39 @@ pub struct StoreService {
     icons: StoreIconCache,
     update_snapshot: RwLock<Option<UpdateSnapshot>>,
     update_lock: Mutex<()>,
-}
-
-fn build_client() -> AppResult<Client> {
-    crate::net::with_proxy(
-        Client::builder()
-            .user_agent("live-recorder/0.1 (+https://github.com)")
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(30)),
-    )
-    .build()
-    .map_err(|e| AppError::internal(t!("store.client_init_failed", error = e).to_string()))
-}
-
-/// Client for the first asset API request. Redirects are followed manually so the
-/// Authorization header is only ever sent to the GitHub API host, never to the signed
-/// storage URL GitHub redirects to.
-fn build_no_redirect_client() -> AppResult<Client> {
-    crate::net::with_proxy(
-        Client::builder()
-            .user_agent("live-recorder/0.1 (+https://github.com)")
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(180))
-            .redirect(Policy::none()),
-    )
-    .build()
-    .map_err(|e| AppError::internal(t!("store.download_client_init_failed", error = e).to_string()))
+    network: NetworkConfig,
 }
 
 impl StoreService {
-    pub fn new(cache_path: PathBuf) -> AppResult<Self> {
+    fn build_client(&self) -> AppResult<Client> {
+        let builder = Client::builder()
+            .user_agent("live-recorder/0.1 (+https://github.com)")
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30));
+        self.network
+            .apply_blocking(ProxyScope::Store, builder)?
+            .build()
+            .map_err(|e| AppError::internal(t!("store.client_init_failed", error = e).to_string()))
+    }
+
+    /// Client for the first asset API request. Redirects are followed manually so the
+    /// Authorization header is only ever sent to the GitHub API host, never to the signed
+    /// storage URL GitHub redirects to.
+    fn build_no_redirect_client(&self) -> AppResult<Client> {
+        let builder = Client::builder()
+            .user_agent("live-recorder/0.1 (+https://github.com)")
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(180))
+            .redirect(Policy::none());
+        self.network
+            .apply_blocking(ProxyScope::Store, builder)?
+            .build()
+            .map_err(|e| AppError::internal(t!("store.download_client_init_failed", error = e).to_string()))
+    }
+}
+
+impl StoreService {
+    pub fn new(cache_path: PathBuf, network: NetworkConfig) -> AppResult<Self> {
         let api_base = std::env::var("LIVE_RECORDER_GITHUB_API")
             .unwrap_or_else(|_| DEFAULT_API_BASE.to_string())
             .trim_end_matches('/')
@@ -344,11 +375,12 @@ impl StoreService {
             icons,
             update_snapshot: RwLock::new(None),
             update_lock: Mutex::new(()),
+            network,
         })
     }
 
     #[cfg(test)]
-    pub fn with_api(api_base: &str, token: Option<&str>) -> Self {
+    pub fn with_api(api_base: &str, token: Option<&str>, network: NetworkConfig) -> Self {
         let token = token.map(|s| s.to_string());
         let cache = StoreCache::new(None, &auth_scope_for(token.as_deref()));
         let api_base = api_base.trim_end_matches('/').to_string();
@@ -360,6 +392,7 @@ impl StoreService {
             icons: StoreIconCache::new(None),
             update_snapshot: RwLock::new(None),
             update_lock: Mutex::new(()),
+            network,
         }
     }
 
@@ -402,11 +435,23 @@ impl StoreService {
         page: u32,
         force: bool,
     ) -> AppResult<StoreSearchResult> {
+        self.search_with_cache_with_progress(query, page, force, &mut |_| {})
+    }
+
+    /// Same as [`Self::search_with_cache`] while reporting search steps. Callers that join an
+    /// in-flight refresh started elsewhere do not receive step callbacks.
+    pub fn search_with_cache_with_progress(
+        &self,
+        query: &str,
+        page: u32,
+        force: bool,
+        on_step: &mut dyn FnMut(StoreSearchStep),
+    ) -> AppResult<StoreSearchResult> {
         let key = CacheKey::new(&self.auth_scope(), query, page);
         let search_query = key.query.clone();
         let search_page = key.page;
         self.cache.get_or_refresh(&key, force, util::now_ms(), || {
-            self.search(&search_query, search_page)
+            self.search_with_progress(&search_query, search_page, on_step)
         })
     }
 
@@ -424,7 +469,7 @@ impl StoreService {
         } else {
             format!("{}{}", self.api_base, path_or_url)
         };
-        let client = build_client()?;
+        let client = self.build_client()?;
         let mut req = client
             .get(&url)
             .header("Accept", accept)
@@ -542,7 +587,7 @@ impl StoreService {
             ));
         }
         let query = format!("query {{ {fields} }}");
-        let client = build_client().ok()?;
+        let client = self.build_client().ok()?;
         let resp = client
             .post(format!("{}/graphql", self.api_base))
             .header("Authorization", format!("Bearer {token}"))
@@ -572,21 +617,42 @@ impl StoreService {
         Some(counts)
     }
 
-    fn fetch_download_counts(&self, repos: &[String], token: &str) -> Option<HashMap<String, u64>> {
+    fn fetch_download_counts(
+        &self,
+        repos: &[String],
+        token: &str,
+        on_step: &mut dyn FnMut(StoreSearchStep),
+    ) -> Option<HashMap<String, u64>> {
         let mut counts = HashMap::with_capacity(repos.len());
-        for chunk in repos.chunks(GRAPHQL_BATCH_SIZE) {
+        let batches: Vec<&[String]> = repos.chunks(GRAPHQL_BATCH_SIZE).collect();
+        let total = batches.len();
+        for (idx, chunk) in batches.iter().enumerate() {
             let batch = self.graphql_download_counts(chunk, token)?;
             counts.extend(batch);
+            on_step(StoreSearchStep::Downloads {
+                done: idx + 1,
+                total,
+            });
         }
         Some(counts)
     }
 
     pub fn search(&self, query: &str, page: u32) -> AppResult<StoreSearchResult> {
+        self.search_with_progress(query, page, &mut |_| {})
+    }
+
+    pub fn search_with_progress(
+        &self,
+        query: &str,
+        page: u32,
+        on_step: &mut dyn FnMut(StoreSearchStep),
+    ) -> AppResult<StoreSearchResult> {
         let q = query.trim();
         // Accept a direct repository URL or owner/repo identifier.
         if let Some((owner, repo)) = parse_repo_url(q) {
             let listing = self.repo_listing(&format!("{owner}/{repo}"))?;
             let is_private = listing.is_private;
+            on_step(StoreSearchStep::Done);
             return Ok(StoreSearchResult {
                 private_items: if is_private {
                     vec![listing.clone()]
@@ -616,6 +682,7 @@ impl StoreService {
         let keyword = keyword.trim();
         let token = self.token.read().clone();
 
+        on_step(StoreSearchStep::Public);
         let public_raw = self.search_repos("public", keyword)?;
         let public_raw_total = public_raw.total_count;
         let mut public_all: Vec<StoreListing> = public_raw
@@ -627,6 +694,7 @@ impl StoreService {
         public_all.truncate(MAX_SEARCH_CANDIDATES);
 
         let (mut private_all, private_raw_total) = if token.is_some() {
+            on_step(StoreSearchStep::Private);
             let private_raw = self.search_repos("private", keyword)?;
             let raw_total = private_raw.total_count;
             let mut all: Vec<StoreListing> = private_raw
@@ -652,7 +720,7 @@ impl StoreService {
             repos.dedup();
             if repos.is_empty() {
                 downloads_ranked = true;
-            } else if let Some(counts) = self.fetch_download_counts(&repos, token) {
+            } else if let Some(counts) = self.fetch_download_counts(&repos, token, on_step) {
                 for item in public_all.iter_mut().chain(private_all.iter_mut()) {
                     item.downloads = counts.get(&item.repo).copied();
                 }
@@ -678,6 +746,7 @@ impl StoreService {
         let limited = public_raw_total > MAX_SEARCH_CANDIDATES as u64
             || private_raw_total > MAX_SEARCH_CANDIDATES as u64;
 
+        on_step(StoreSearchStep::Done);
         Ok(StoreSearchResult {
             private_items: private_all,
             private_total,
@@ -812,8 +881,13 @@ impl StoreService {
     /// private repositories. The Authorization header is only sent to the API URL; GitHub
     /// answers with a redirect to a short-lived signed storage URL which is fetched separately
     /// without any credentials.
-    fn download_asset_from_api(&self, api_url: &str, token: Option<&str>) -> AppResult<Vec<u8>> {
-        let client = build_no_redirect_client()?;
+    fn download_asset_from_api(
+        &self,
+        api_url: &str,
+        token: Option<&str>,
+        on_bytes: &mut dyn FnMut(u64, Option<u64>),
+    ) -> AppResult<Vec<u8>> {
+        let client = self.build_no_redirect_client()?;
         let mut req = client
             .get(api_url)
             .header("Accept", "application/octet-stream")
@@ -860,7 +934,7 @@ impl StoreService {
                 ));
             }
             // Signed storage URL: use a separate client with no Authorization header.
-            let client = build_client()?;
+            let client = self.build_client()?;
             let resp = client
                 .get(target.as_str())
                 .timeout(Duration::from_secs(180))
@@ -875,17 +949,21 @@ impl StoreService {
             if !status.is_success() {
                 return Err(asset_download_error(status, token.is_some()));
             }
-            return read_limited_asset(resp);
+            return read_limited_asset(resp, on_bytes);
         }
         if !status.is_success() {
             return Err(asset_download_error(status, token.is_some()));
         }
-        read_limited_asset(resp)
+        read_limited_asset(resp, on_bytes)
     }
 
     /// Download a public browser_download_url without sending any credentials.
-    fn download_public_asset(&self, url: &str) -> AppResult<Vec<u8>> {
-        let client = build_client()?;
+    fn download_public_asset(
+        &self,
+        url: &str,
+        on_bytes: &mut dyn FnMut(u64, Option<u64>),
+    ) -> AppResult<Vec<u8>> {
+        let client = self.build_client()?;
         let resp = client
             .get(url)
             .timeout(Duration::from_secs(180))
@@ -900,11 +978,20 @@ impl StoreService {
         if !status.is_success() {
             return Err(asset_download_error(status, false));
         }
-        read_limited_asset(resp)
+        read_limited_asset(resp, on_bytes)
     }
 
     /// Download the plugin zip from the latest release. Returns (bytes, release info).
     pub fn download_latest_plugin(&self, repo: &str) -> AppResult<(Vec<u8>, ReleaseInfo)> {
+        self.download_latest_plugin_with_progress(repo, &mut |_| {})
+    }
+
+    pub fn download_latest_plugin_with_progress(
+        &self,
+        repo: &str,
+        on_progress: &mut dyn FnMut(PluginInstallProgress),
+    ) -> AppResult<(Vec<u8>, ReleaseInfo)> {
+        on_progress(PluginInstallProgress::Resolving);
         let release = self.latest_release(repo)?;
         if release.asset_url.is_none() && release.asset_api_url.is_none() {
             return Err(AppError::new(
@@ -924,21 +1011,37 @@ impl StoreService {
             ));
         }
         let token = self.token.read().clone();
-        let bytes = match (
-            token,
-            release.asset_api_url.clone(),
-            release.asset_url.clone(),
-        ) {
-            // Private (or authenticated) download: API asset endpoint + Bearer token.
-            (Some(tok), Some(api_url), _) => self.download_asset_from_api(&api_url, Some(&tok))?,
-            // No token: public browser URL if available, otherwise the API asset endpoint anonymously.
-            (_, Some(api_url), None) => self.download_asset_from_api(&api_url, None)?,
-            (_, _, Some(browser_url)) => self.download_public_asset(&browser_url)?,
-            _ => {
-                return Err(AppError::new(
-                    "STORE_NO_ASSET",
-                    t!("store.no_downloadable_asset").to_string(),
-                ))
+        let bytes = {
+            let mut throttle = util::EmitThrottle::new(Duration::from_millis(120));
+            let mut on_bytes = |downloaded: u64, total: Option<u64>| {
+                let total = total.or(Some(release.asset_size)).filter(|t| *t > 0);
+                let complete = total.is_some_and(|t| downloaded >= t);
+                if throttle.ready(complete) {
+                    on_progress(PluginInstallProgress::Downloading { downloaded, total });
+                }
+            };
+            match (
+                token,
+                release.asset_api_url.clone(),
+                release.asset_url.clone(),
+            ) {
+                // Private (or authenticated) download: API asset endpoint + Bearer token.
+                (Some(tok), Some(api_url), _) => {
+                    self.download_asset_from_api(&api_url, Some(&tok), &mut on_bytes)?
+                }
+                // No token: public browser URL if available, otherwise the API asset endpoint anonymously.
+                (_, Some(api_url), None) => {
+                    self.download_asset_from_api(&api_url, None, &mut on_bytes)?
+                }
+                (_, _, Some(browser_url)) => {
+                    self.download_public_asset(&browser_url, &mut on_bytes)?
+                }
+                _ => {
+                    return Err(AppError::new(
+                        "STORE_NO_ASSET",
+                        t!("store.no_downloadable_asset").to_string(),
+                    ))
+                }
             }
         };
         Ok((bytes, release))
@@ -946,9 +1049,31 @@ impl StoreService {
 
     /// Inspect (stage + validate) the latest release of a GitHub repo as an installable plugin.
     pub fn inspect_repo(&self, manager: &PluginManager, repo: &str) -> AppResult<StagedPluginInfo> {
+        self.inspect_repo_with_progress(manager, repo, &mut |_| {})
+    }
+
+    pub fn inspect_repo_with_progress(
+        &self,
+        manager: &PluginManager,
+        repo: &str,
+        on_progress: &mut dyn FnMut(PluginInstallProgress),
+    ) -> AppResult<StagedPluginInfo> {
         let repo = normalize_repo(repo)?;
-        let (bytes, release) = self.download_latest_plugin(&repo)?;
-        let info = manager.inspect_store_bytes(&bytes, &repo, &release.tag)?;
+        let (bytes, release) = self.download_latest_plugin_with_progress(&repo, on_progress)?;
+        let info = manager.inspect_store_bytes_with_progress(
+            &bytes,
+            &repo,
+            &release.tag,
+            &mut |stage| match stage {
+                crate::plugins::installer::StageProgress::Extracting { done, total } => {
+                    on_progress(PluginInstallProgress::Extracting { done, total });
+                }
+                crate::plugins::installer::StageProgress::Validating => {
+                    on_progress(PluginInstallProgress::Validating);
+                }
+                crate::plugins::installer::StageProgress::Copying { .. } => {}
+            },
+        )?;
         Ok(info)
     }
 
@@ -956,9 +1081,21 @@ impl StoreService {
         &self,
         installed: &[(String, String, Option<String>, Option<String>)],
     ) -> Vec<StoreUpdate> {
+        self.check_updates_with_progress(installed, &mut |_, _, _| {})
+    }
+
+    /// Checks each installed repo for a newer release, reporting `(done, total, repo)` after
+    /// every repository so callers can show progress.
+    pub fn check_updates_with_progress(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Vec<StoreUpdate> {
         // installed tuples: (plugin_id, repo, current_tag, installed_version)
-        let mut updates = Vec::with_capacity(installed.len());
-        for (plugin_id, repo, current_tag, _installed_version) in installed {
+        let total = installed.len();
+        let mut updates = Vec::with_capacity(total);
+        for (idx, (plugin_id, repo, current_tag, _installed_version)) in installed.iter().enumerate()
+        {
             match self.release_list(repo) {
                 Ok(releases) => {
                     let eligible: Vec<&ApiRelease> = releases
@@ -983,6 +1120,7 @@ impl StoreService {
                             releases: Vec::new(),
                             notes_truncated: false,
                         });
+                        on_progress(idx + 1, total, repo.as_str());
                         continue;
                     };
                     let has_asset = latest
@@ -1018,6 +1156,7 @@ impl StoreService {
                     notes_truncated: false,
                 }),
             }
+            on_progress(idx + 1, total, repo.as_str());
         }
         updates
     }
@@ -1054,13 +1193,22 @@ impl StoreService {
         installed: &[(String, String, Option<String>, Option<String>)],
         force: bool,
     ) -> Vec<StoreUpdate> {
+        self.check_updates_cached_with_progress(installed, force, &mut |_, _, _| {})
+    }
+
+    pub fn check_updates_cached_with_progress(
+        &self,
+        installed: &[(String, String, Option<String>, Option<String>)],
+        force: bool,
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Vec<StoreUpdate> {
         let _guard = self.update_lock.lock();
         let now = util::now_ms();
         let signature = self.update_signature(installed);
         if !force && self.snapshot_fresh(&signature, now) {
             return self.cached_updates();
         }
-        self.refresh_updates(installed, signature, now)
+        self.refresh_updates(installed, signature, now, on_progress)
     }
 
     /// Refreshes the update snapshot only when it is stale for the current installed set and
@@ -1075,7 +1223,7 @@ impl StoreService {
         if self.snapshot_fresh(&signature, now) {
             return None;
         }
-        Some(self.refresh_updates(installed, signature, now))
+        Some(self.refresh_updates(installed, signature, now, &mut |_, _, _| {}))
     }
 
     fn snapshot_fresh(&self, signature: &UpdateSignature, now_ms: i64) -> bool {
@@ -1093,8 +1241,9 @@ impl StoreService {
         installed: &[(String, String, Option<String>, Option<String>)],
         signature: UpdateSignature,
         now_ms: i64,
+        on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Vec<StoreUpdate> {
-        let updates = self.check_updates(installed);
+        let updates = self.check_updates_with_progress(installed, on_progress);
         *self.update_snapshot.write() = Some(UpdateSnapshot {
             checked_at_ms: now_ms,
             signature,
@@ -1152,7 +1301,7 @@ impl StoreService {
     }
 
     fn fetch_icons(&self, repos: &[String], token: Option<&str>) -> Vec<(String, Option<String>)> {
-        let Ok(client) = build_client() else {
+        let Ok(client) = self.build_client() else {
             return repos.iter().map(|repo| (repo.clone(), None)).collect();
         };
         let workers = ICON_FETCH_CONCURRENCY.min(repos.len()).max(1);
@@ -1314,8 +1463,13 @@ fn fetch_raw_bytes(client: &Client, url: &str, max_bytes: u64) -> Option<Vec<u8>
     read_capped(resp, max_bytes).ok()
 }
 
-fn read_capped(mut resp: reqwest::blocking::Response, max_bytes: u64) -> AppResult<Vec<u8>> {
-    if let Some(len) = resp.content_length() {
+fn read_capped_with_progress(
+    mut resp: reqwest::blocking::Response,
+    max_bytes: u64,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+) -> AppResult<Vec<u8>> {
+    let total = resp.content_length();
+    if let Some(len) = total {
         if len > max_bytes {
             return Err(AppError::new(
                 "STORE_ASSET_TOO_LARGE",
@@ -1324,20 +1478,33 @@ fn read_capped(mut resp: reqwest::blocking::Response, max_bytes: u64) -> AppResu
         }
     }
     let mut bytes = Vec::new();
-    let mut limited = (&mut resp).take(max_bytes + 1);
-    limited.read_to_end(&mut bytes).map_err(|e| {
-        AppError::new(
-            "STORE_DOWNLOAD",
-            t!("store.read_package_failed", error = e).to_string(),
-        )
-    })?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(AppError::new(
-            "STORE_ASSET_TOO_LARGE",
-            t!("store.asset_too_large").to_string(),
-        ));
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut read_total: u64 = 0;
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| {
+            AppError::new(
+                "STORE_DOWNLOAD",
+                t!("store.read_package_failed", error = e).to_string(),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        read_total += n as u64;
+        if read_total > max_bytes {
+            return Err(AppError::new(
+                "STORE_ASSET_TOO_LARGE",
+                t!("store.asset_too_large").to_string(),
+            ));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        on_bytes(read_total, total);
     }
     Ok(bytes)
+}
+
+fn read_capped(resp: reqwest::blocking::Response, max_bytes: u64) -> AppResult<Vec<u8>> {
+    read_capped_with_progress(resp, max_bytes, &mut |_, _| {})
 }
 
 fn sort_listings(items: &mut [StoreListing], by_downloads: bool) {
@@ -1362,8 +1529,11 @@ fn graphql_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn read_limited_asset(resp: reqwest::blocking::Response) -> AppResult<Vec<u8>> {
-    read_capped(resp, MAX_ASSET_BYTES)
+fn read_limited_asset(
+    resp: reqwest::blocking::Response,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>),
+) -> AppResult<Vec<u8>> {
+    read_capped_with_progress(resp, MAX_ASSET_BYTES, on_bytes)
 }
 
 fn asset_download_error(status: StatusCode, used_token: bool) -> AppError {
@@ -1729,7 +1899,7 @@ mod tests {
             }
         });
 
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let (bytes, release) = service
             .download_latest_plugin("acme/private-plugin")
             .expect("private download should succeed");
@@ -1775,7 +1945,7 @@ mod tests {
         let server = MockServer::start(2, |_port, _req| {
             MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
         let err = service
             .download_latest_plugin("acme/private-plugin")
             .unwrap_err();
@@ -1807,7 +1977,7 @@ mod tests {
             ),
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let err = service
             .download_latest_plugin("acme/private-plugin")
             .unwrap_err();
@@ -1840,7 +2010,7 @@ mod tests {
             "/browser.zip" => MockResponse::bytes(200, b"PUB!"),
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
         let (bytes, release) = service
             .download_latest_plugin("acme/public-plugin")
             .expect("public download should succeed");
@@ -1874,7 +2044,7 @@ mod tests {
                 .to_string(),
             )
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let result = service
             .search("https://github.com/acme/private-plugin", 1)
             .expect("private repo lookup");
@@ -1943,7 +2113,7 @@ mod tests {
             }
             MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let result = service.search("demo", 1).expect("store search");
 
         assert!(result.downloads_ranked);
@@ -1994,7 +2164,7 @@ mod tests {
                 json!({ "total_count": 25, "items": items }).to_string(),
             )
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
 
         let first = service.search("", 1).expect("first page");
         assert!(!first.downloads_ranked);
@@ -2051,7 +2221,7 @@ mod tests {
                 .to_string(),
             )
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let result = service.search("", 1).expect("search with graphql failure");
 
         assert!(!result.downloads_ranked);
@@ -2081,7 +2251,7 @@ mod tests {
                 .to_string(),
             )
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let bare = service
             .search("acme/private-plugin", 1)
             .expect("bare repo lookup");
@@ -2133,7 +2303,7 @@ mod tests {
                 .to_string(),
             )
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
 
         let first = service
             .search_with_cache("demo", 1, false)
@@ -2200,7 +2370,7 @@ mod tests {
             "/acme/demo/HEAD/icon.png" => MockResponse::bytes(200, &png_for_handler),
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
         let icons = service.icons_for(&["acme/demo".into(), "not a repo".into()], false);
         let expected = format!(
             "data:image/png;base64,{}",
@@ -2255,7 +2425,7 @@ mod tests {
                 _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
             }
         });
-        let service = StoreService::with_api(&server.base_url(), Some("secret-token"));
+        let service = StoreService::with_api(&server.base_url(), Some("secret-token"), NetworkConfig::direct());
         let expected = format!(
             "data:image/svg+xml;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&svg)
@@ -2302,7 +2472,7 @@ mod tests {
             "/acme/demo/HEAD/icon.png" => MockResponse::bytes(200, &png_for_handler),
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
 
         // First lookup caches the "no icon" result.
         assert!(service.icons_for(&["acme/demo".into()], false).is_empty());
@@ -2375,7 +2545,7 @@ mod tests {
             assert_eq!(req.path, "/repos/acme/demo/releases?per_page=30");
             MockResponse::json(200, serde_json::Value::Array(releases.clone()).to_string())
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
         let installed = vec![(
             "com.demo".to_string(),
             "acme/demo".to_string(),
@@ -2427,7 +2597,7 @@ mod tests {
             "/repos/acme/empty/releases?per_page=30" => MockResponse::json(200, "[]".into()),
             _ => MockResponse::json(404, r#"{"message":"Not Found"}"#.into()),
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
 
         let many = service.check_updates(&[(
             "com.many".into(),
@@ -2490,7 +2660,7 @@ mod tests {
                 MockResponse::json(404, r#"{"message":"Not Found"}"#.into())
             }
         });
-        let service = StoreService::with_api(&server.base_url(), None);
+        let service = StoreService::with_api(&server.base_url(), None, NetworkConfig::direct());
         let installed = vec![(
             "com.demo".to_string(),
             "acme/demo".to_string(),

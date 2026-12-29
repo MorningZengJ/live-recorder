@@ -6,9 +6,13 @@ import path from "node:path";
 import type {
   AppUpdateInfo,
   Bootstrap,
+  FfmpegStatus,
+  FfmpegUpdateInfo,
   MediaInfo,
+  ProxyTestResult,
   Recording,
   Settings,
+  StagedPluginInfo,
   StoreSearchResult,
   StoreUpdate,
 } from "../../src/lib/types";
@@ -255,7 +259,12 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     ffmpegCustomPath: null,
     activeManagedFfmpeg: null,
     segmentSeconds: 4,
-    proxy: "",
+    proxy: {
+      default: { mode: "system", url: "", username: "", noProxy: "", hasPassword: false },
+      recording: { mode: "inherit", url: "", username: "", noProxy: "", hasPassword: false },
+      store: { mode: "inherit", url: "", username: "", noProxy: "", hasPassword: false },
+      updates: { mode: "inherit", url: "", username: "", noProxy: "", hasPassword: false },
+    },
     language: "zh-CN",
     autoInstallUpdates: false,
   };
@@ -290,6 +299,23 @@ export interface MockStoreOptions {
   search?: StoreSearchResult;
   icons?: Record<string, string>;
   updates?: StoreUpdate[];
+  /** Keep `store_search` pending until `resolveStoreSearch(page)` is called. */
+  deferSearch?: boolean;
+  /** Keep forced `store_check_updates` pending until `resolveStoreCheckUpdates(page)` is called. */
+  deferCheckUpdates?: boolean;
+  /** Keep `store_inspect` pending until `resolveStoreInspect(page)` is called. */
+  deferInspect?: boolean;
+  /** Staged plugin returned by `store_inspect` once resolved. */
+  inspectResult?: StagedPluginInfo;
+}
+
+export interface MockProxyTestOptions {
+  /** Result returned by `test_proxy`; defaults to a successful probe. */
+  result?: ProxyTestResult;
+  /** Error thrown by `test_proxy` (for validation failures). */
+  error?: { code: string; message: string };
+  /** Artificial delay before responding, to assert the in-flight button state. */
+  delayMs?: number;
 }
 
 export interface MockAppOptions {
@@ -300,11 +326,25 @@ export interface MockAppOptions {
   store?: MockStoreOptions;
   /** Mocked application update returned by `app_update_check`. */
   appUpdate?: AppUpdateInfo | null;
+  /** Mocked ffmpeg release returned by `ffmpeg_check_update`. */
+  ffmpegUpdate?: FfmpegUpdateInfo | null;
+  /** Result returned when the pending `ffmpeg_download_update` resolves. */
+  ffmpegDownloadResult?: FfmpegStatus;
+  /** Mocked settings "test connection" behavior. */
+  proxyTest?: MockProxyTestOptions;
 }
 
 export async function setupMockApp(page: Page, options: MockAppOptions) {
   await page.addInitScript(
-    ({ bootstrap: initialBootstrap, mediaInfo, store, appUpdate }) => {
+    ({
+      bootstrap: initialBootstrap,
+      mediaInfo,
+      store,
+      appUpdate,
+      ffmpegUpdate,
+      ffmpegDownloadResult,
+      proxyTest,
+    }) => {
       const w = window as any;
       const state = {
         bootstrap: JSON.parse(JSON.stringify(initialBootstrap)),
@@ -319,11 +359,23 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         storeSearchCalls: [] as any[],
         storeIconCalls: [] as Array<{ repos: string[]; force: boolean }>,
         storeCheckUpdateCalls: [] as boolean[],
+        storeInspectCalls: [] as string[],
+        pickPluginCalls: [] as string[],
         appUpdateCheckCalls: [] as boolean[],
         appUpdateInstallCalls: 0,
         openedUrls: [] as string[],
+        windowActions: [] as string[],
+        maximized: false,
+        proxyTestCalls: [] as Array<{ scope: string; profile: any }>,
+        saveSettingsCalls: [] as any[],
+        pendingStoreSearch: null as null | (() => void),
+        pendingStoreCheckUpdates: null as null | (() => void),
+        pendingStoreInspect: null as null | (() => void),
+        pendingPickPlugin: null as null | (() => void),
+        pendingFfmpegDownload: null as null | (() => void),
       };
       w.__E2E_STATE__ = state;
+      w.isTauri = true;
 
       let nextCallbackId = 1;
       let nextEventId = 1;
@@ -362,6 +414,10 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
       };
 
       w.__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label: "main" },
+          currentWebview: { label: "main", windowLabel: "main" },
+        },
         transformCallback(callback: unknown) {
           const id = nextCallbackId++;
           callbacks.set(id, callback);
@@ -428,8 +484,87 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               return { follow: clone(follow), created: false, warning: null };
             }
             case "save_settings": {
-              state.bootstrap.settings = clone(args.settings);
-              return clone(args.settings);
+              const validateProxyProfile = (profile: any) => {
+                if (!profile || profile.mode !== "custom") return;
+                const url = String(profile.url ?? "").trim();
+                if (!/^https?:\/\/[^/\s]+/i.test(url)) {
+                  throw {
+                    code: "INVALID_INPUT",
+                    message:
+                      "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）",
+                  };
+                }
+              };
+              const proxy = args.settings?.proxy ?? {};
+              if (proxy.default?.mode === "inherit") {
+                throw {
+                  code: "INVALID_INPUT",
+                  message: "默认代理必须设置为系统代理、直连或自定义代理",
+                };
+              }
+              for (const scope of ["default", "recording", "store", "updates"]) {
+                validateProxyProfile(proxy[scope]);
+              }
+              state.saveSettingsCalls.push(clone(args.settings));
+              const saved = clone(args.settings);
+              for (const scope of ["default", "recording", "store", "updates"]) {
+                const profile = saved.proxy?.[scope];
+                if (!profile) continue;
+                if (profile.password !== undefined && profile.password !== null) {
+                  profile.hasPassword = profile.password !== "";
+                }
+                delete profile.password;
+              }
+              if (typeof saved.ffmpegCustomPath === "string") {
+                const trimmed = saved.ffmpegCustomPath.trim();
+                saved.ffmpegCustomPath = trimmed === "" ? null : trimmed;
+              }
+              state.bootstrap.settings = clone(saved);
+              // Mirror the backend applying ffmpeg settings on save.
+              const ffmpeg = state.bootstrap.ffmpeg;
+              if (ffmpeg) {
+                ffmpeg.customPath = saved.ffmpegCustomPath ?? null;
+                if (saved.activeManagedFfmpeg) {
+                  ffmpeg.activeManaged = saved.activeManagedFfmpeg;
+                  ffmpeg.source = "managed";
+                }
+                for (const version of ffmpeg.managedVersions ?? []) {
+                  version.active = version.version === ffmpeg.activeManaged;
+                }
+              }
+              return saved;
+            }
+            case "test_proxy": {
+              state.proxyTestCalls.push(clone(args));
+              if (proxyTest?.delayMs) {
+                await new Promise((resolve) => setTimeout(resolve, proxyTest.delayMs));
+              }
+              const requestedTarget =
+                typeof args.target === "string" && args.target.trim()
+                  ? args.target.trim()
+                  : "https://api.github.com/zen";
+              if (
+                typeof args.target === "string" &&
+                args.target.trim() &&
+                !/^https?:\/\/[^/\s]+/i.test(args.target.trim())
+              ) {
+                throw {
+                  code: "INVALID_INPUT",
+                  message: "测试地址必须是以 http:// 或 https:// 开头的 URL",
+                };
+              }
+              if (proxyTest?.error) {
+                throw clone(proxyTest.error);
+              }
+              return clone(
+                proxyTest?.result ?? {
+                  ok: true,
+                  latencyMs: 42,
+                  status: 200,
+                  target: requestedTarget,
+                  message: null,
+                },
+              );
             }
             case "editor_probe_source": {
               const id = String(args.id);
@@ -460,22 +595,28 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               return null;
             case "store_cached_search":
               return null;
-            case "store_search":
+            case "store_search": {
               state.storeSearchCalls.push(clone(args));
-              return store?.search
-                ? clone(store.search)
-                : {
-                    privateItems: [],
-                    privateTotal: 0,
-                    items: [],
-                    total: 0,
-                    page: 1,
-                    pageSize: 20,
-                    totalPages: 0,
-                    hasMore: false,
-                    downloadsRanked: false,
-                    limited: false,
-                  };
+              const emptyResult = {
+                privateItems: [],
+                privateTotal: 0,
+                items: [],
+                total: 0,
+                page: 1,
+                pageSize: 20,
+                totalPages: 0,
+                hasMore: false,
+                downloadsRanked: false,
+                limited: false,
+              };
+              if (store?.deferSearch) {
+                return new Promise((resolve) => {
+                  state.pendingStoreSearch = () =>
+                    resolve(store?.search ? clone(store.search) : emptyResult);
+                });
+              }
+              return store?.search ? clone(store.search) : emptyResult;
+            }
             case "store_icons": {
               const repos = Array.isArray(args.repos) ? args.repos.map(String) : [];
               state.storeIconCalls.push({ repos, force: Boolean(args.force) });
@@ -488,7 +629,35 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
             }
             case "store_check_updates":
               state.storeCheckUpdateCalls.push(Boolean(args.force));
+              if (store?.deferCheckUpdates && args.force) {
+                return new Promise((resolve) => {
+                  state.pendingStoreCheckUpdates = () => resolve(clone(store?.updates ?? []));
+                });
+              }
               return clone(store?.updates ?? []);
+            case "store_inspect": {
+              state.storeInspectCalls.push(String(args.repo));
+              if (store?.deferInspect) {
+                return new Promise((resolve) => {
+                  state.pendingStoreInspect = () =>
+                    resolve(store?.inspectResult ? clone(store.inspectResult) : null);
+                });
+              }
+              return store?.inspectResult ? clone(store.inspectResult) : null;
+            }
+            case "pick_plugin_zip":
+            case "pick_plugin_folder":
+              state.pickPluginCalls.push(cmd);
+              return new Promise((resolve) => {
+                state.pendingPickPlugin = () => resolve(null);
+              });
+            case "ffmpeg_check_update":
+              return ffmpegUpdate ? clone(ffmpegUpdate) : null;
+            case "ffmpeg_download_update":
+              return new Promise((resolve) => {
+                state.pendingFfmpegDownload = () =>
+                  resolve(clone(ffmpegDownloadResult ?? state.bootstrap.ffmpeg));
+              });
             case "app_update_check":
               state.appUpdateCheckCalls.push(Boolean(args.force));
               return appUpdate ? clone(appUpdate) : null;
@@ -497,6 +666,24 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               return null;
             case "open_external_url":
               state.openedUrls.push(String(args.url));
+              return null;
+            case "plugin:window|is_maximized":
+              return state.maximized;
+            case "plugin:window|minimize":
+              state.windowActions.push("minimize");
+              return null;
+            case "plugin:window|toggle_maximize":
+            case "plugin:window|internal_toggle_maximize":
+              state.maximized = !state.maximized;
+              state.windowActions.push(state.maximized ? "maximize" : "restore");
+              w.__E2E_EMIT__("tauri://resize", { width: 1360, height: 860 });
+              return null;
+            case "plugin:window|close":
+              state.windowActions.push("close");
+              return null;
+            case "plugin:window|start_dragging":
+            case "start_window_drag":
+              state.windowActions.push("start_dragging");
               return null;
             case "plugin:event|listen": {
               const event = String(args.event);
@@ -524,12 +711,47 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         unregisterListener() {},
       };
     },
-    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {}, store: options.store ?? null, appUpdate: options.appUpdate ?? null },
+    {
+      bootstrap: options.bootstrap,
+      mediaInfo: options.mediaInfo ?? {},
+      store: options.store ?? null,
+      appUpdate: options.appUpdate ?? null,
+      ffmpegUpdate: options.ffmpegUpdate ?? null,
+      ffmpegDownloadResult: options.ffmpegDownloadResult ?? null,
+      proxyTest: options.proxyTest ?? null,
+    },
   );
   page.on("pageerror", (error) => {
     throw error;
   });
 }
+
+/** Deliver a backend event to the running mock app. */
+export async function emitEvent(page: Page, event: string, payload: unknown) {
+  await page.evaluate(
+    ({ event, payload }) => {
+      (window as any).__E2E_EMIT__(event, payload);
+    },
+    { event, payload },
+  );
+}
+
+async function resolvePending(page: Page, key: string) {
+  await page.evaluate((key) => {
+    const state = (window as any).__E2E_STATE__;
+    const resolve = state[key];
+    state[key] = null;
+    if (typeof resolve === "function") resolve();
+  }, key);
+}
+
+export const resolveStoreSearch = (page: Page) => resolvePending(page, "pendingStoreSearch");
+export const resolveStoreCheckUpdates = (page: Page) =>
+  resolvePending(page, "pendingStoreCheckUpdates");
+export const resolveStoreInspect = (page: Page) => resolvePending(page, "pendingStoreInspect");
+export const resolvePickPlugin = (page: Page) => resolvePending(page, "pendingPickPlugin");
+export const resolveFfmpegDownload = (page: Page) =>
+  resolvePending(page, "pendingFfmpegDownload");
 
 /** Patch a job in the mocked job list and deliver it as an `editor://job` event. */
 export async function emitEditorJob(page: Page, id: string, patch: Record<string, unknown>) {

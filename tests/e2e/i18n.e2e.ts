@@ -11,7 +11,7 @@ test("界面语言：默认英语，设置页可即时切换为简体中文并�
   const settingsNav = page.locator("nav button").filter({ hasText: "Settings" });
   await expect(settingsNav).toBeVisible();
   await settingsNav.click();
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
 
   // Plugins namespace and Trans-based rich text render in English.
   await page.getByRole("button", { name: /^Plugins/ }).click();
@@ -23,10 +23,12 @@ test("界面语言：默认英语，设置页可即时切换为简体中文并�
   await expect(page.getByText("Current effective language: English")).toBeVisible();
 
   await languageSelect.selectOption("zh-CN");
-  await expect(page.getByRole("heading", { level: 1, name: "设置" })).toBeVisible();
-  await expect(page.locator("nav button").filter({ hasText: "资料库" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "通用" })).toBeVisible();
   await expect(page.getByLabel("显示语言")).toHaveValue("zh-CN");
   await expect(page.getByText("当前生效语言：简体中文")).toBeVisible();
+
+  await page.getByRole("button", { name: "返回" }).click();
+  await expect(page.locator("nav button").filter({ hasText: "资料库" })).toBeVisible();
 
   // The mock persists the preference; a bootstrap refresh must keep the new language.
   const stored = await page.evaluate(() => (window as any).__E2E_STATE__.bootstrap.settings.language);

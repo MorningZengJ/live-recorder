@@ -48,6 +48,59 @@ pub enum StopReason {
     Timeout,
 }
 
+/// Stage of the stop → merge → library pipeline shown on the session card.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalizePhase {
+    /// Stop requested; waiting for ffmpeg to flush the last segments and exit.
+    Stopping,
+    /// Building the concat list and probing the first segment.
+    Preparing,
+    /// ffmpeg is remuxing all segments into one file.
+    Merging,
+    /// Generating the library thumbnail.
+    Thumbnail,
+    /// Writing the library record.
+    Saving,
+}
+
+/// Which remux strategy is currently running (mirrors `RemuxMode` in finalize.rs).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RemuxModeKind {
+    Copy,
+    RepairAudio,
+    VideoOnly,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FinalizeProgress {
+    pub phase: FinalizePhase,
+    /// Overall progress in 0.0..=1.0; 0.0 while merging means the expected duration is unknown.
+    pub progress: f64,
+    #[serde(default)]
+    pub speed: Option<String>,
+    /// Current remux mode while `phase == Merging`.
+    #[serde(default)]
+    pub mode: Option<RemuxModeKind>,
+    /// 1-based attempt number; values > 1 mean a fallback mode is being retried.
+    #[serde(default)]
+    pub attempt: u32,
+}
+
+impl FinalizeProgress {
+    pub fn new(phase: FinalizePhase, progress: f64) -> Self {
+        Self {
+            phase,
+            progress,
+            speed: None,
+            mode: None,
+            attempt: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRecord {
@@ -144,6 +197,9 @@ pub struct SessionView {
     pub follow_id: Option<String>,
     pub auto_started: bool,
     pub stop_reason: Option<StopReason>,
+    /// Present while the session is stopping or finalizing; `None` otherwise.
+    #[serde(default)]
+    pub finalize_progress: Option<FinalizeProgress>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

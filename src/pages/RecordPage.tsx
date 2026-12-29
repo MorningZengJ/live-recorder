@@ -40,8 +40,9 @@ import {
   formatRelative,
   isRecordingStatus,
 } from "../lib/format";
-import { Badge, Button, ConfirmDialog, EmptyState, ErrorPanel, Notice, PageHeader, Spinner } from "../components/ui";
+import { Badge, Button, ConfirmDialog, EmptyState, ErrorPanel, Notice, PageHeader } from "../components/ui";
 import { SessionStatusBadge } from "../components/SessionStatusBadge";
+import { FinalizeProgressPanel } from "../components/FinalizeProgress";
 
 interface RecordPageProps {
   bootstrap: Bootstrap;
@@ -186,11 +187,11 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
       await api.recoveryAction(item.id, action);
       if (action === "discard") {
         notify("success", t("toasts.discarded"));
-      } else if (action === "finalize") {
-        notify("success", t("toasts.finalized"));
-      } else {
+      } else if (action === "continue") {
         notify("success", t("toasts.resumed"));
       }
+      // "finalize" now runs asynchronously as a finalizing session; the completion or failure
+      // toast arrives through `sessions://finished` when it finishes.
       setDiscardTarget(null);
       onRefresh();
     } catch (e) {
@@ -236,7 +237,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
         <Notice tone="warn" className="mb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>{t("ffmpeg.missing")}</span>
-            <Button size="sm" variant="secondary" onClick={() => onNavigate("settings")} icon={<DownloadCloud size={13} />}>
+            <Button size="sm" variant="secondary" onClick={() => onNavigate("settings", undefined, "engine")} icon={<DownloadCloud size={13} />}>
               {t("ffmpeg.download")}
             </Button>
           </div>
@@ -718,6 +719,8 @@ function SessionCard({
   const [showDetails, setShowDetails] = useState(false);
   const active = isRecordingStatus(session.status);
   const finalizing = session.status === "finalizing";
+  const finalize = session.finalizeProgress ?? null;
+  const stopRequested = finalize?.phase === "stopping";
   const completed = session.status === "completed";
   const interrupted = session.status === "interrupted" || session.status === "failed";
 
@@ -803,7 +806,11 @@ function SessionCard({
           label={t("session.encodingSpeed")}
           value={
             session.speed ??
-            (finalizing ? t("session.metricFinalizing") : session.status === "starting" ? t("session.starting") : "—")
+            (finalizing
+              ? finalize?.speed ?? t("session.metricFinalizing")
+              : session.status === "starting"
+                ? t("session.starting")
+                : "—")
           }
           icon={<Activity size={12} />}
         />
@@ -816,19 +823,25 @@ function SessionCard({
 
       {active && (
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-white/[0.055] bg-black/20 px-3 py-2">
-          <span className="live-dot shrink-0" />
+          {stopRequested ? (
+            <Loader2 size={13} className="shrink-0 animate-spin text-info-400" />
+          ) : (
+            <span className="live-dot shrink-0" />
+          )}
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-paper/65">
-            {session.status === "starting"
-              ? t("session.pulling")
-              : session.status === "reconnecting"
-                ? session.error ?? t("session.reconnecting")
-                : session.status === "waiting"
-                  ? session.error ?? t("session.waiting")
-                  : session.previewUrl
-                    ? t("session.preview")
-                    : t("session.recording")}
+            {stopRequested
+              ? t("session.stopping")
+              : session.status === "starting"
+                ? t("session.pulling")
+                : session.status === "reconnecting"
+                  ? session.error ?? t("session.reconnecting")
+                  : session.status === "waiting"
+                    ? session.error ?? t("session.waiting")
+                    : session.previewUrl
+                      ? t("session.preview")
+                      : t("session.recording")}
           </span>
-          {session.previewUrl && (
+          {!stopRequested && session.previewUrl && (
             <button
               type="button"
               onClick={onWatch}
@@ -840,12 +853,7 @@ function SessionCard({
         </div>
       )}
 
-      {finalizing && (
-        <div className="mt-3 flex items-center gap-2 rounded-lg border border-info-400/15 bg-info-400/[0.05] px-3 py-2 text-[11.5px] text-info-400">
-          <Spinner size={13} />
-          {t("session.finalizingNote")}
-        </div>
-      )}
+      {finalizing && <FinalizeProgressPanel progress={finalize} />}
 
       {session.error && !active && (session.status === "interrupted" || session.status === "failed") && (
         <div className="mt-3">
@@ -897,10 +905,11 @@ function SessionCard({
                 size="sm"
                 variant="outline-danger"
                 onClick={onStop}
-                loading={stopping}
-                icon={!stopping ? <Square size={11} fill="currentColor" /> : undefined}
+                loading={stopping || stopRequested}
+                disabled={stopRequested}
+                icon={!stopping && !stopRequested ? <Square size={11} fill="currentColor" /> : undefined}
               >
-                {t("actions.stopAndSave")}
+                {stopRequested ? t("actions.stopping") : t("actions.stopAndSave")}
               </Button>
             </>
           )}

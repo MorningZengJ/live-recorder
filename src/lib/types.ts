@@ -12,6 +12,34 @@ export interface LanguageView {
   resolved: SupportedLanguage;
 }
 
+export type ProxyMode = "inherit" | "system" | "direct" | "custom";
+export type ProxyScope = "default" | "recording" | "store" | "updates";
+
+export interface ProxyProfile {
+  mode: ProxyMode;
+  url: string;
+  username: string;
+  noProxy: string;
+  /** Only sent when saving: "" clears the stored password, a value replaces it. */
+  password?: string | null;
+  hasPassword: boolean;
+}
+
+export interface ProxySettings {
+  default: ProxyProfile;
+  recording: ProxyProfile;
+  store: ProxyProfile;
+  updates: ProxyProfile;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  latencyMs: number;
+  status: number | null;
+  target: string;
+  message: string | null;
+}
+
 export interface Settings {
   outputDir: string;
   filenameTemplate: string;
@@ -27,7 +55,7 @@ export interface Settings {
   ffmpegCustomPath: string | null;
   activeManagedFfmpeg: string | null;
   segmentSeconds: number;
-  proxy: string;
+  proxy: ProxySettings;
   language: LanguagePreference;
   autoInstallUpdates: boolean;
 }
@@ -114,6 +142,19 @@ export type SessionStatus =
 
 export type StopReason = "user" | "shutdown" | "natural" | "timeout";
 
+export type FinalizePhase = "stopping" | "preparing" | "merging" | "thumbnail" | "saving";
+export type RemuxModeKind = "copy" | "repair_audio" | "video_only";
+
+export interface FinalizeProgress {
+  phase: FinalizePhase;
+  /** Overall progress 0..1; 0 while merging means the expected duration is unknown. */
+  progress: number;
+  speed?: string | null;
+  mode?: RemuxModeKind | null;
+  /** 1-based attempt; values > 1 mean a fallback remux mode is being retried. */
+  attempt: number;
+}
+
 export interface SessionView {
   id: string;
   url: string;
@@ -143,6 +184,8 @@ export interface SessionView {
   followId?: string | null;
   autoStarted: boolean;
   stopReason?: StopReason | null;
+  /** Present while the session is stopping or finalizing; null otherwise. */
+  finalizeProgress?: FinalizeProgress | null;
 }
 
 export interface RecoveryItem {
@@ -216,11 +259,47 @@ export interface FfmpegUpdateInfo {
 }
 
 export interface FfmpegDownloadEvent {
-  phase: "starting" | "downloading" | "done" | "error";
+  phase: "starting" | "downloading" | "extracting" | "verifying" | "done" | "error";
+  /** Bytes while downloading; zip entry count while extracting. */
   downloaded: number;
   total: number;
   tag?: string;
   error?: string;
+}
+
+export type PluginInstallKind = "zip" | "folder" | "linked" | "store" | "activate";
+export type PluginInstallPhase =
+  | "starting"
+  | "resolving"
+  | "downloading"
+  | "extracting"
+  | "copying"
+  | "validating"
+  | "activating"
+  | "done"
+  | "error";
+
+export interface PluginInstallProgressEvent {
+  kind: PluginInstallKind;
+  repo?: string | null;
+  stagingId?: string | null;
+  phase: PluginInstallPhase;
+  /** Bytes while downloading/copying; entries while extracting; 0 otherwise. */
+  current: number;
+  total?: number | null;
+  error?: string | null;
+}
+
+export interface StoreUpdatesProgressEvent {
+  done: number;
+  total: number;
+  repo?: string | null;
+}
+
+export interface StoreSearchProgressEvent {
+  phase: "public" | "private" | "downloads" | "done";
+  done: number;
+  total: number;
 }
 
 export interface AppUpdateInfo {
@@ -359,7 +438,7 @@ export type RecoveryAction = "continue" | "finalize" | "discard";
 
 export type PageKey = "record" | "library" | "follows" | "settings" | "watch" | "editor";
 
-export type SettingsTab = "general" | "plugins";
+export type SettingsTab = "general" | "network" | "recording" | "engine" | "updates" | "plugins";
 
 // ---------------------------------------------------------------------------
 // Library editor (trim / concat / multi-track timeline)

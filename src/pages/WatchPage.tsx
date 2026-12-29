@@ -17,6 +17,7 @@ import { api, normalizeError } from "../lib/ipc";
 import { formatBytes, formatDateTime, formatDuration, isActiveStatus } from "../lib/format";
 import { Badge, Button, ErrorPanel, PageHeader } from "../components/ui";
 import { SessionStatusBadge } from "../components/SessionStatusBadge";
+import { FinalizeProgressPanel } from "../components/FinalizeProgress";
 import { VideoPlayer } from "../components/Player";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -67,6 +68,8 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
   const sourceUrl = session.playbackUrl ?? session.previewUrl ?? "";
   const isLive = canPreview;
   const finalizing = session.status === "finalizing";
+  const finalize = session.finalizeProgress ?? null;
+  const stopRequested = finalize?.phase === "stopping";
 
   const stop = async () => {
     setStopping(true);
@@ -139,6 +142,9 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                       {t("placeholder.finalizing.title")}
                     </div>
                     <p className="max-w-sm text-[12.5px] text-muted">{t("placeholder.finalizing.message")}</p>
+                    <div className="w-full max-w-sm">
+                      <FinalizeProgressPanel progress={finalize} />
+                    </div>
                   </>
                 ) : (
                   <>
@@ -165,6 +171,15 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                 <span className="inline-flex items-center gap-2 rounded-lg border border-info-400/20 bg-info-400/[0.05] px-3 py-1.5 text-[11.5px] text-info-400">
                   <Loader2 size={13} className="animate-spin" />
                   {t("notes.finalizing")}
+                  {finalize && finalize.phase === "merging" && finalize.progress > 0
+                    ? ` · ${Math.round(finalize.progress * 100)}%`
+                    : ""}
+                </span>
+              )}
+              {stopRequested && !finalizing && (
+                <span className="inline-flex items-center gap-2 rounded-lg border border-info-400/20 bg-info-400/[0.05] px-3 py-1.5 text-[11.5px] text-info-400">
+                  <Loader2 size={13} className="animate-spin" />
+                  {t("notes.stopping")}
                 </span>
               )}
             </div>
@@ -174,10 +189,11 @@ export function WatchPage({ bootstrap, sessionId, onBack, onNavigate, onRefresh,
                   variant="outline-danger"
                   size="sm"
                   onClick={stop}
-                  loading={stopping}
-                  icon={!stopping ? <Square size={11} fill="currentColor" /> : undefined}
+                  loading={stopping || stopRequested}
+                  disabled={stopRequested}
+                  icon={!stopping && !stopRequested ? <Square size={11} fill="currentColor" /> : undefined}
                 >
-                  {t("actions.stopAndSave")}
+                  {stopRequested ? t("actions.stopping") : t("actions.stopAndSave")}
                 </Button>
               )}
               {session.playbackUrl && (

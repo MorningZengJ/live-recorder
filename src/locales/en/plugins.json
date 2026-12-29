@@ -110,6 +110,12 @@
     "installError": {
       "title": "Plugin download or update failed"
     },
+    "progress": {
+      "searchPublic": "Searching public plugins…",
+      "searchPrivate": "Searching private plugins…",
+      "downloads": "Loading download counts ({{done}}/{{total}})…",
+      "checkUpdates": "Checking updates ({{done}}/{{total}})…"
+    },
     "loadError": {
       "title": "Could not load the plugin store"
     },
@@ -170,6 +176,18 @@
       "viewRelease": "GitHub release",
       "publishedAt": "Published {{time}}"
     }
+  },
+  "installProgress": {
+    "starting": "Preparing…",
+    "resolving": "Fetching release info…",
+    "downloading": "Downloading plugin package…",
+    "extracting": "Extracting package…",
+    "copying": "Copying files…",
+    "validating": "Validating plugin package…",
+    "activating": "Installing plugin…",
+    "done": "Done",
+    "error": "Install failed",
+    "entries": "{{done}} / {{total}} entries"
   },
   "install": {
     "titleInstall": "Install plugin",

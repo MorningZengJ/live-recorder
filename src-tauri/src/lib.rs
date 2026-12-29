@@ -30,8 +30,10 @@ use tauri_plugin_window_state::StateFlags;
 
 /// Window geometry persisted across launches. `VISIBLE` is deliberately left out: the main
 /// window is hidden to the tray (or on `--minimized` autostart) when the app exits, so restoring
-/// that flag would make the next launch start with no visible window. `DECORATIONS` and
-/// `FULLSCREEN` are never changed by the app.
+/// that flag would make the next launch start with no visible window. `DECORATIONS` is left out
+/// too: the window is always created undecorated (see `tauri.conf.json`) and the app draws its own
+/// title bar, so a stale saved flag must never restore the native title bar. `FULLSCREEN` is never
+/// changed by the app.
 pub(crate) const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
     .union(StateFlags::MAXIMIZED);
@@ -146,7 +148,9 @@ pub fn run() {
             commands::follow_set_interval,
             commands::follow_set_auto_record,
             commands::quit_app,
+            commands::start_window_drag,
             commands::save_settings,
+            commands::test_proxy,
             commands::set_language,
             commands::pick_output_dir,
             commands::pick_plugin_zip,
@@ -166,8 +170,6 @@ pub fn run() {
             commands::open_external_url,
             commands::ffmpeg_check_update,
             commands::ffmpeg_download_update,
-            commands::ffmpeg_set_custom_path,
-            commands::ffmpeg_use_version,
             commands::ffmpeg_redetect,
             commands::pick_ffmpeg_file,
             commands::app_update_check,

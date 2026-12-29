@@ -1,6 +1,7 @@
 //! Regression test for network permission approval on hot reload.
 
 use live_recorder_lib::config::AppPaths;
+use live_recorder_lib::net::NetworkConfig;
 use live_recorder_lib::plugins::manager::PluginManager;
 use std::fs;
 use std::path::Path;
@@ -46,7 +47,7 @@ fn approving_new_permissions_keeps_previously_approved_domains() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(tmp.path().join("appdata"), tmp.path().join("recordings"));
     paths.ensure_dirs().unwrap();
-    let manager = PluginManager::new(paths.clone(), false).expect("plugin manager");
+    let manager = PluginManager::new(paths.clone(), false, NetworkConfig::direct()).expect("plugin manager");
 
     let source = tmp.path().join("plugin");
     write_plugin(&source, &["a.example.com", "b.example.com"]);

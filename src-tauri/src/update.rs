@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::net::{NetworkConfig, ProxyScope, UpdaterPlan};
 use crate::state::AppState;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -41,19 +42,15 @@ struct CachedCheck {
 pub struct UpdateService {
     last_check: Mutex<Option<CachedCheck>>,
     install_running: AtomicBool,
-}
-
-impl Default for UpdateService {
-    fn default() -> Self {
-        Self::new()
-    }
+    network: NetworkConfig,
 }
 
 impl UpdateService {
-    pub fn new() -> Self {
+    pub fn new(network: NetworkConfig) -> Self {
         Self {
             last_check: Mutex::new(None),
             install_running: AtomicBool::new(false),
+            network,
         }
     }
 
@@ -93,14 +90,14 @@ impl UpdateService {
 
     async fn fetch_update(&self, app: &AppHandle) -> AppResult<Option<Update>> {
         let mut builder = app.updater_builder().timeout(CHECK_TIMEOUT);
-        if let Some(proxy) = crate::net::proxy() {
-            let parsed = url::Url::parse(&proxy).map_err(|error| {
-                AppError::new(
-                    "UPDATE_CHECK_FAILED",
-                    t!("app_update.check_failed", error = error.to_string()).to_string(),
-                )
-            })?;
-            builder = builder.proxy(parsed);
+        match self.network.for_scope(ProxyScope::Updates).updater_plan()? {
+            UpdaterPlan::Default => {}
+            UpdaterPlan::Disabled => {
+                builder = builder.no_proxy();
+            }
+            UpdaterPlan::Proxy(url) => {
+                builder = builder.proxy(url);
+            }
         }
         let updater = builder.build().map_err(check_error)?;
         updater.check().await.map_err(check_error)

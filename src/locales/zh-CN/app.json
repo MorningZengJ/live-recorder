@@ -2,6 +2,12 @@
   "loading": "正在加载插件与录制状态…",
   "initFailed": "应用初始化失败",
   "retry": "重试",
+  "titlebar": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "向下还原",
+    "close": "关闭"
+  },
   "quit": {
     "title": "停止录制并退出？",
     "message": "当前有 <strong>{{count}}</strong> 个录制任务。退出前会先停止录制、写完全部分片并尝试合成视频，可能需要等待一段时间。<br/><br/>请勿在合成过程中强制结束进程，否则未完成的录制会在下次启动时自动尝试合成。",
@@ -24,7 +30,7 @@
     "jobSucceeded": "「{{title}}」已导出并加入资料库",
     "jobReplaced": "「{{title}}」已替换原录制",
     "jobFailed": "「{{title}}」导出失败：{{error}}",
-    "updateAvailable": "发现新版本 {{version}}，可在 设置 → 应用更新 中安装"
+    "updateAvailable": "发现新版本 {{version}}，可在 设置 → 关于 中安装"
   },
   "nav": {
     "record": "录制",

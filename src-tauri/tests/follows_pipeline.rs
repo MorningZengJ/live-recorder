@@ -3,6 +3,7 @@ use live_recorder_lib::covers::COVER_TTL_MS;
 use live_recorder_lib::follows::FollowService;
 use live_recorder_lib::library::Library;
 use live_recorder_lib::media::MediaServer;
+use live_recorder_lib::net::NetworkConfig;
 use live_recorder_lib::plugins::manager::PluginManager;
 use live_recorder_lib::util;
 use std::fs;
@@ -115,7 +116,7 @@ fn follows_pipeline_with_mock_plugin() {
     let library =
         Arc::new(Library::new(&paths.db_path, paths.thumbnails_dir.clone()).expect("library"));
     let media = MediaServer::start(library.clone()).expect("media");
-    let plugins = PluginManager::new(paths.clone(), false).expect("plugins");
+    let plugins = PluginManager::new(paths.clone(), false, NetworkConfig::direct()).expect("plugins");
     let staged = plugins
         .inspect_local_folder(&plugin_dir)
         .expect("stage mock plugin");
@@ -123,7 +124,7 @@ fn follows_pipeline_with_mock_plugin() {
     plugins
         .activate_staged(&staged.staging_id, approved)
         .expect("activate mock plugin");
-    let follows = FollowService::new(plugins.clone(), library.clone(), paths.covers_dir.clone());
+    let follows = FollowService::new(plugins.clone(), library.clone(), paths.covers_dir.clone(), NetworkConfig::direct());
 
     // 1. Add live link: metadata + local cover cache + local media route.
     let live_url = "http://127.0.0.1/live";

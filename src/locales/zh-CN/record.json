@@ -35,7 +35,6 @@
     "stopping": "正在停止录制并合成视频…",
     "stoppingAll": "正在停止全部录制任务并逐个合成视频…",
     "discarded": "已删除未完成的录制分片",
-    "finalized": "已保存已录部分并加入资料库",
     "resumed": "已继续录制"
   },
   "resolved": {
@@ -74,6 +73,7 @@
     "watchAndRecord": "边看边录",
     "watchRecording": "观看成片",
     "stopAndSave": "停止并保存",
+    "stopping": "正在停止…",
     "resumeRecording": "继续录制",
     "saveRecordedPart": "保存已录部分",
     "discard": "丢弃",
@@ -97,7 +97,23 @@
     "waiting": "直播已结束，正在等待复播；复播后会继续写入同一个视频…",
     "preview": "直播分片持续写入，可随时打开预览观看",
     "recording": "录制进行中",
+    "stopping": "正在停止录制，等待分片写完…",
     "finalizingNote": "正在无损合成视频，请稍候。此时分片仍在本地保留。",
+    "finalize": {
+      "phase": {
+        "stopping": "正在停止录制…",
+        "preparing": "正在整理分片并检测…",
+        "merging": "正在无损合成视频…",
+        "thumbnail": "正在生成缩略图…",
+        "saving": "正在写入资料库…"
+      },
+      "mode": {
+        "copy": "无损封装",
+        "repair_audio": "重编码音频",
+        "video_only": "仅保留视频"
+      },
+      "retrying": "正在重试：{{mode}}（第 {{attempt}} 次）…"
+    },
     "autoLibrary": "完成后自动加入资料库",
     "recoverable": "可恢复的分片保留在本地",
     "dismissTitle": "从本次任务列表移除"

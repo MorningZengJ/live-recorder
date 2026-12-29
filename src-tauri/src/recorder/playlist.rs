@@ -72,21 +72,31 @@ pub struct PlaylistSegment {
     pub run_index: usize,
     pub file_name: String,
     pub duration: f64,
+    pub discontinuity: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedSegment {
+    pub name: String,
+    pub duration: f64,
+    pub discontinuity: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ParsedRun {
-    pub segments: Vec<(String, f64)>,
+    pub segments: Vec<ParsedSegment>,
 }
 
-/// Parse an ffmpeg HLS playlist, returning (file name, EXTINF duration) pairs in order.
-/// Incomplete or unreadable playlists yield an empty list (the next poll retries).
+/// Parse an ffmpeg HLS playlist, returning segment entries in order. Incomplete or unreadable
+/// playlists yield an empty list (the next poll retries). `#EXT-X-DISCONTINUITY` is attached
+/// to the segment that follows it.
 pub fn parse_ffmpeg_playlist(path: &Path) -> ParsedRun {
     let Ok(text) = fs::read_to_string(path) else {
         return ParsedRun::default();
     };
     let mut segments = Vec::new();
     let mut pending_duration: Option<f64> = None;
+    let mut pending_discontinuity = false;
     let mut expecting_uri = false;
     for raw_line in text.lines() {
         let line = raw_line.trim();
@@ -97,15 +107,22 @@ pub fn parse_ffmpeg_playlist(path: &Path) -> ParsedRun {
             let dur_str = rest.split(',').next().unwrap_or("").trim();
             pending_duration = dur_str.parse::<f64>().ok();
             expecting_uri = true;
+        } else if line == "#EXT-X-DISCONTINUITY" {
+            pending_discontinuity = true;
         } else if line.starts_with('#') {
             continue;
         } else if expecting_uri {
             let duration = pending_duration.take().unwrap_or(0.0);
+            let discontinuity = std::mem::take(&mut pending_discontinuity);
             // Only plain segment file names from the run directory are accepted.
             let name = line.replace('\\', "/");
             let base = name.rsplit('/').next().unwrap_or("").to_string();
             if is_safe_segment_name(&base) {
-                segments.push((base, duration));
+                segments.push(ParsedSegment {
+                    name: base,
+                    duration,
+                    discontinuity,
+                });
             }
             expecting_uri = false;
         }
@@ -131,8 +148,8 @@ pub fn collect_segments(state: &PreviewState) -> Vec<PlaylistSegment> {
     let mut out = Vec::new();
     for (idx, run_dir) in runs.iter().enumerate() {
         let parsed = parse_ffmpeg_playlist(&run_dir.join("live.m3u8"));
-        for (file_name, duration) in parsed.segments {
-            let seg_path = run_dir.join(&file_name);
+        for seg in parsed.segments {
+            let seg_path = run_dir.join(&seg.name);
             let complete = fs::metadata(&seg_path)
                 .map(|m| m.len() > 0)
                 .unwrap_or(false);
@@ -141,12 +158,13 @@ pub fn collect_segments(state: &PreviewState) -> Vec<PlaylistSegment> {
             }
             out.push(PlaylistSegment {
                 run_index: idx + 1,
-                file_name,
-                duration: if duration.is_finite() && duration > 0.0 {
-                    duration
+                file_name: seg.name,
+                duration: if seg.duration.is_finite() && seg.duration > 0.0 {
+                    seg.duration
                 } else {
                     0.0
                 },
+                discontinuity: seg.discontinuity,
             });
         }
     }
@@ -173,10 +191,9 @@ pub fn build_preview_playlist(state: &PreviewState) -> String {
     out.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
     let mut last_run: Option<usize> = None;
     for s in &segments {
-        if let Some(prev) = last_run {
-            if prev != s.run_index {
-                out.push_str("#EXT-X-DISCONTINUITY\n");
-            }
+        let run_changed = last_run.is_some_and(|prev| prev != s.run_index);
+        if run_changed || s.discontinuity {
+            out.push_str("#EXT-X-DISCONTINUITY\n");
         }
         let dur = if s.duration > 0.0 { s.duration } else { 4.0 };
         out.push_str(&format!(
@@ -225,8 +242,33 @@ mod tests {
         );
         let parsed = parse_ffmpeg_playlist(&tmp.path().join("live.m3u8"));
         assert_eq!(parsed.segments.len(), 2);
-        assert_eq!(parsed.segments[0].0, "seg_000000.ts");
-        assert!((parsed.segments[0].1 - 2.5).abs() < 1e-6);
+        assert_eq!(parsed.segments[0].name, "seg_000000.ts");
+        assert!((parsed.segments[0].duration - 2.5).abs() < 1e-6);
+        assert!(!parsed.segments[0].discontinuity);
+    }
+
+    #[test]
+    fn attaches_discontinuity_to_following_segment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run = tmp.path().join("runs/0001");
+        write_run(&run, &[("seg_000000.ts", 2.0), ("seg_000001.ts", 2.0)]);
+        fs::write(
+            run.join("live.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:2.0,\nseg_000000.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_000001.ts\n",
+        )
+        .unwrap();
+        let parsed = parse_ffmpeg_playlist(&run.join("live.m3u8"));
+        assert_eq!(parsed.segments.len(), 2);
+        assert!(!parsed.segments[0].discontinuity);
+        assert!(parsed.segments[1].discontinuity);
+
+        let state = PreviewState::new("job", "tok", tmp.path());
+        state.add_run(run);
+        let playlist = build_preview_playlist(&state);
+        assert_eq!(playlist.matches("#EXT-X-DISCONTINUITY\n").count(), 1);
+        let disc_idx = playlist.find("#EXT-X-DISCONTINUITY\n").unwrap();
+        let seg_idx = playlist.find("seg/1/seg_000001.ts\n").unwrap();
+        assert!(disc_idx < seg_idx);
     }
 
     #[test]

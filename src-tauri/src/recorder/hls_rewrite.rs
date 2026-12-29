@@ -181,6 +181,7 @@ impl MouflonInputWorker {
         quality: &StreamQuality,
         pair: &SegmentDecryptPair,
         media: Arc<MediaServer>,
+        proxy: &crate::net::ProxyConfig,
     ) -> AppResult<Self> {
         let spec = quality.segment_decrypt.as_ref().ok_or_else(|| {
             AppError::internal(t!("hls.worker_requires_segment_decrypt").to_string())
@@ -214,7 +215,7 @@ impl MouflonInputWorker {
             })?;
         let upstream_url = append_mouflon_pair(&quality.url, &pair.psch, &pair.pkey)?;
         let headers = quality.headers.clone();
-        let client = build_client()?;
+        let client = build_client(proxy)?;
 
         let initial = fetch_and_rewrite(&client, &upstream_url, &headers, &keystream)?;
         let token = uuid::Uuid::new_v4().simple().to_string();
@@ -290,16 +291,17 @@ impl Drop for MouflonInputWorker {
     }
 }
 
-fn build_client() -> AppResult<Client> {
-    crate::net::with_proxy(
-        Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::limited(6)),
-    )
-    .build()
-    .map_err(|e| {
-        AppError::internal(t!("hls.client_build_failed", error = e.to_string()).to_string())
-    })
+fn build_client(proxy: &crate::net::ProxyConfig) -> AppResult<Client> {
+    let builder = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::limited(6));
+    proxy
+        .apply_blocking(builder)
+        .map_err(|e| AppError::internal(t!("hls.client_build_failed", error = e.message).to_string()))?
+        .build()
+        .map_err(|e| {
+            AppError::internal(t!("hls.client_build_failed", error = e.to_string()).to_string())
+        })
 }
 
 fn fetch_and_rewrite(

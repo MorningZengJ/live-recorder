@@ -12,6 +12,14 @@ use std::time::Duration;
 const FFMPEG_REPO: &str = "GyanD/codexffmpeg";
 const MAX_DOWNLOAD_BYTES: u64 = 400 * 1024 * 1024;
 
+/// Phases reported while installing a managed ffmpeg release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallProgress {
+    Downloading { downloaded: u64, total: u64 },
+    Extracting { done: usize, total: usize },
+    Verifying,
+}
+
 #[derive(Clone, Debug)]
 pub struct FfmpegRelease {
     pub tag: String,
@@ -40,19 +48,20 @@ struct GhAsset {
     size: u64,
 }
 
-fn client() -> AppResult<Client> {
-    crate::net::with_proxy(
-        Client::builder()
-            .user_agent("live-recorder/0.1 (+https://github.com)")
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60)),
-    )
-    .build()
-    .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))
+fn client(proxy: &crate::net::ProxyConfig) -> AppResult<Client> {
+    let builder = Client::builder()
+        .user_agent("live-recorder/0.1 (+https://github.com)")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60));
+    proxy
+        .apply_blocking(builder)
+        .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e.message).to_string()))?
+        .build()
+        .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))
 }
 
-pub fn fetch_latest_release() -> AppResult<FfmpegRelease> {
-    let client = client()?;
+pub fn fetch_latest_release(proxy: &crate::net::ProxyConfig) -> AppResult<FfmpegRelease> {
+    let client = client(proxy)?;
     let mut req = client
         .get(format!(
             "https://api.github.com/repos/{FFMPEG_REPO}/releases/latest"
@@ -163,11 +172,12 @@ fn fetch_checksum(client: &Client, release: &FfmpegRelease) -> AppResult<String>
 
 /// Download, verify and install a specific ffmpeg release side-by-side, then activate it.
 /// Existing versions stay on disk so running recordings keep using their own binaries.
-pub fn install_release<P: FnMut(u64, u64)>(
+pub fn install_release<P: FnMut(InstallProgress)>(
     paths: &AppPaths,
     manager: &FfmpegManager,
     mut release: FfmpegRelease,
     mut progress: P,
+    proxy: &crate::net::ProxyConfig,
 ) -> AppResult<String> {
     let version = release.tag.clone();
     if !is_safe_version(&version) {
@@ -188,7 +198,10 @@ pub fn install_release<P: FnMut(u64, u64)>(
     if final_ffmpeg.is_file() && final_ffprobe.is_file() && probe_version(&final_ffmpeg).is_some() {
         manager.set_active_managed(Some(version.clone()));
         manager.invalidate();
-        progress(release.size, release.size);
+        progress(InstallProgress::Downloading {
+            downloaded: release.size,
+            total: release.size,
+        });
         return Ok(version);
     }
 
@@ -201,14 +214,17 @@ pub fn install_release<P: FnMut(u64, u64)>(
         let _ = fs::remove_dir_all(work);
     };
     let result = (|| -> AppResult<String> {
-        let client = crate::net::with_proxy(
-            Client::builder()
-                .user_agent("live-recorder/0.1 (+https://github.com)")
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(600)),
-        )
-        .build()
-        .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))?;
+        let builder = Client::builder()
+            .user_agent("live-recorder/0.1 (+https://github.com)")
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(600));
+        let client = proxy
+            .apply_blocking(builder)
+            .map_err(|e| {
+                AppError::internal(t!("ffmpeg.client_init_failed", error = e.message).to_string())
+            })?
+            .build()
+            .map_err(|e| AppError::internal(t!("ffmpeg.client_init_failed", error = e).to_string()))?;
         let expected_sha = match release.expected_sha256.clone() {
             Some(s) if s.len() == 64 => s.to_ascii_lowercase(),
             _ => {
@@ -267,7 +283,10 @@ pub fn install_release<P: FnMut(u64, u64)>(
             file.write_all(&buf[..n])?;
             if downloaded - last_report >= 1024 * 1024 || downloaded == total {
                 last_report = downloaded;
-                progress(downloaded, total.max(release.size));
+                progress(InstallProgress::Downloading {
+                    downloaded,
+                    total: total.max(release.size),
+                });
             }
         }
         file.flush()?;
@@ -298,7 +317,9 @@ pub fn install_release<P: FnMut(u64, u64)>(
         let mut found_ffmpeg = false;
         let mut found_ffprobe = false;
         let mut found_license = false;
-        for i in 0..archive.len() {
+        let entry_total = archive.len();
+        let mut extract_throttle = crate::util::EmitThrottle::new(Duration::from_millis(120));
+        for i in 0..entry_total {
             let mut entry = archive.by_index(i).map_err(|e| {
                 AppError::new(
                     "FFMPEG_EXTRACT",
@@ -318,6 +339,12 @@ pub fn install_release<P: FnMut(u64, u64)>(
                     None
                 };
             let Some((file_name, limit)) = target else {
+                if extract_throttle.ready(i + 1 == entry_total) {
+                    progress(InstallProgress::Extracting {
+                        done: i + 1,
+                        total: entry_total,
+                    });
+                }
                 continue;
             };
             if entry.size() > limit {
@@ -342,6 +369,12 @@ pub fn install_release<P: FnMut(u64, u64)>(
                 "LICENSE.txt" => found_license = true,
                 _ => {}
             }
+            if extract_throttle.ready(i + 1 == entry_total) {
+                progress(InstallProgress::Extracting {
+                    done: i + 1,
+                    total: entry_total,
+                });
+            }
         }
         if !found_ffmpeg || !found_ffprobe {
             return Err(AppError::new(
@@ -356,6 +389,7 @@ pub fn install_release<P: FnMut(u64, u64)>(
             );
         }
         let extracted_ffmpeg = extract_dir.join("ffmpeg.exe");
+        progress(InstallProgress::Verifying);
         if probe_version(&extracted_ffmpeg).is_none() {
             return Err(AppError::new(
                 "FFMPEG_EXTRACT",

@@ -147,9 +147,6 @@ commands:
   source_unreadable:
     en: "Could not read media “%{title}”: %{error}"
     zh-CN: "无法读取素材「%{title}」：%{error}"
-  ffmpeg_version_not_installed:
-    en: "That ffmpeg version is not installed"
-    zh-CN: "该 ffmpeg 版本尚未安装"
 
 settings_validation:
   output_dir_required:
@@ -161,6 +158,30 @@ settings_validation:
   proxy_url_invalid:
     en: "Invalid proxy address. Enter a full proxy URL (for example http://127.0.0.1:7897)"
     zh-CN: "代理地址无效，请填写完整的代理 URL（例如 http://127.0.0.1:7897）"
+  proxy_url_invalid_detail:
+    en: "Invalid proxy address: %{error}"
+    zh-CN: "代理地址无效：%{error}"
+  proxy_credentials_in_url:
+    en: "Do not put a username or password in the proxy URL; use the username and password fields instead"
+    zh-CN: "不要在代理地址中填写用户名或密码，请使用独立的用户名与密码输入框"
+  proxy_default_mode_required:
+    en: "The default proxy must be set to system, direct, or custom"
+    zh-CN: "默认代理必须设置为系统代理、直连或自定义代理"
+  proxy_username_required:
+    en: "A proxy password requires a username"
+    zh-CN: "设置代理密码时必须填写用户名"
+  proxy_no_proxy_invalid:
+    en: "Invalid bypass entry \"%{entry}\": entries must be separated by commas and contain no spaces"
+    zh-CN: "绕过列表项“%{entry}”无效：请用逗号分隔且不要包含空格"
+  proxy_credential_store_unavailable:
+    en: "The system credential store is unavailable: %{error}"
+    zh-CN: "系统凭据存储不可用：%{error}"
+  proxy_password_save_failed:
+    en: "Could not save the proxy password: %{error}"
+    zh-CN: "无法保存代理密码：%{error}"
+  proxy_password_clear_failed:
+    en: "Could not clear the proxy password: %{error}"
+    zh-CN: "无法清除代理密码：%{error}"
   create_output_dir_failed:
     en: "Could not create output folder %{path}: %{error}"
     zh-CN: "无法创建输出目录 %{path}: %{error}"
@@ -170,3 +191,17 @@ settings_validation:
   read_selected_file_failed:
     en: "Could not read the selected file: %{error}"
     zh-CN: "无法读取所选文件: %{error}"
+
+proxy_test:
+  target_invalid:
+    en: "The test address must be a URL starting with http:// or https://"
+    zh-CN: "测试地址必须是以 http:// 或 https:// 开头的 URL"
+  client_failed:
+    en: "Could not create the test client: %{error}"
+    zh-CN: "无法创建测试客户端：%{error}"
+  request_failed:
+    en: "Connection failed: %{error}"
+    zh-CN: "连接失败：%{error}"
+  http_status:
+    en: "The server responded with HTTP %{status}"
+    zh-CN: "服务器返回 HTTP %{status}"

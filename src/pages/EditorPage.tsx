@@ -582,7 +582,7 @@ export function EditorPage({
   }, [onNavigate]);
 
   return (
-    <div className="flex min-h-[560px] flex-col gap-3 lg:h-[calc(100vh-56px)] lg:min-h-0 lg:overflow-hidden">
+    <div className="flex min-h-[560px] flex-col gap-3 lg:h-[calc(100vh-56px-var(--titlebar-height))] lg:min-h-0 lg:overflow-hidden">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={goLibrary}>
           {t("page.backToLibrary")}

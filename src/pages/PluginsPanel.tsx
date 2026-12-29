@@ -17,6 +17,7 @@ import {
   Globe,
   KeyRound,
   Link2,
+  Loader2,
   Package,
   Plus,
   RefreshCw,
@@ -31,11 +32,14 @@ import type {
   AppErrorShape,
   Bootstrap,
   LoadedPluginView,
+  PluginInstallProgressEvent,
   PluginIssue,
   StagedPluginInfo,
   StoreListing,
+  StoreSearchProgressEvent,
   StoreSearchResult,
   StoreUpdate,
+  StoreUpdatesProgressEvent,
 } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
 import { formatBytes, formatCompactNumber, formatRelative, pluginSourceLabel } from "../lib/format";
@@ -49,6 +53,7 @@ import {
   Toggle,
 } from "../components/ui";
 import { InstallConfirmModal } from "../components/InstallConfirmModal";
+import { InstallProgressPanel } from "../components/InstallProgress";
 import { ReleaseNotesModal } from "../components/ReleaseNotesModal";
 
 type Tab = "installed" | "store" | "local";
@@ -69,10 +74,38 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
   const [removeBusy, setRemoveBusy] = useState(false);
   const [approveTarget, setApproveTarget] = useState<{ plugin: LoadedPluginView; issue: PluginIssue } | null>(null);
   const [localBusy, setLocalBusy] = useState<"zip" | "folder" | "link" | null>(null);
+  const [installProgress, setInstallProgress] = useState<PluginInstallProgressEvent | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen<PluginInstallProgressEvent>("plugins://install-progress", (event) => {
+      if (!disposed) setInstallProgress(event.payload);
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
 
   const plugins = useMemo(() => [...bootstrap.plugins].sort((a, b) => a.order - b.order), [bootstrap.plugins]);
   const enabledCount = plugins.filter((p) => p.enabled && p.loaded).length;
+  const localKind = localBusy === "link" ? "linked" : localBusy;
+  const localProgress =
+    installProgress &&
+    localKind &&
+    installProgress.kind === localKind &&
+    installProgress.phase !== "done" &&
+    installProgress.phase !== "error"
+      ? installProgress
+      : null;
+  const activateProgress =
+    installProgress &&
+    installProgress.kind === "activate" &&
+    staged &&
+    installProgress.stagingId === staged.stagingId
+      ? installProgress
+      : null;
 
   const toggle = async (plugin: LoadedPluginView, enabled: boolean) => {
     setToggleBusy(plugin.id);
@@ -252,6 +285,7 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
           notify={notify}
           onRefresh={onRefresh}
           setStaged={setStaged}
+          installProgress={installProgress}
         />
       )}
 
@@ -287,6 +321,8 @@ export function PluginsPanel({ bootstrap, onRefresh, notify }: PluginsPanelProps
               accent
             />
           </div>
+
+          {localProgress && <InstallProgressPanel progress={localProgress} className="mt-0" />}
 
           <div className="panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -344,6 +380,7 @@ README.md (${t("local.conventions.optional")})`}
 
       <InstallConfirmModal
         staged={staged}
+        progress={activateProgress}
         onClose={(installed) => {
           setStaged(null);
           if (installed) {
@@ -712,16 +749,20 @@ function StoreTab({
   notify,
   onRefresh,
   setStaged,
+  installProgress,
 }: {
   bootstrap: Bootstrap;
   notify: (kind: "success" | "error" | "info", message: string) => void;
   onRefresh: () => void;
   setStaged: (s: StagedPluginInfo | null) => void;
+  installProgress: PluginInstallProgressEvent | null;
 }) {
   const { t } = useTranslation(["plugins", "common"]);
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [searchProgress, setSearchProgress] = useState<StoreSearchProgressEvent | null>(null);
+  const [updatesProgress, setUpdatesProgress] = useState<StoreUpdatesProgressEvent | null>(null);
   const [privateItems, setPrivateItems] = useState<StoreListing[]>([]);
   const [privateTotal, setPrivateTotal] = useState(0);
   const [items, setItems] = useState<StoreListing[]>([]);
@@ -809,6 +850,28 @@ function StoreTab({
   }, [applyUpdates]);
 
   useEffect(() => {
+    let disposed = false;
+    const unlisten = listen<StoreSearchProgressEvent>("store://search-progress", (event) => {
+      if (!disposed) setSearchProgress(event.payload);
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen<StoreUpdatesProgressEvent>("store://updates-progress", (event) => {
+      if (!disposed) setUpdatesProgress(event.payload);
+    });
+    return () => {
+      disposed = true;
+      void unlisten.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
     // Hydrate update state from the backend snapshot (kept fresh by the periodic scheduler);
     // this only talks to GitHub when the snapshot is missing or stale.
     let cancelled = false;
@@ -854,6 +917,7 @@ function StoreTab({
     async (q: string, nextPage: number, options?: { force?: boolean }) => {
       const seq = ++requestSeq.current;
       const force = options?.force ?? false;
+      setSearchProgress(null);
 
       let cached: StoreSearchResult | null = null;
       try {
@@ -876,6 +940,8 @@ function StoreTab({
           }
         } catch {
           // Keep showing cached data without surfacing background refresh errors.
+        } finally {
+          if (seq === requestSeq.current) setSearchProgress(null);
         }
         return;
       }
@@ -892,7 +958,10 @@ function StoreTab({
         setError(normalizeError(e));
         clearResult();
       } finally {
-        if (seq === requestSeq.current) setLoading(false);
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          setSearchProgress(null);
+        }
       }
     },
     [applyResult, clearResult],
@@ -945,6 +1014,7 @@ function StoreTab({
 
   const checkUpdates = async () => {
     setChecking(true);
+    setUpdatesProgress(null);
     try {
       const result = await api.storeCheckUpdates(true);
       applyUpdates(result);
@@ -958,6 +1028,7 @@ function StoreTab({
       notify("error", normalizeError(e).message);
     } finally {
       setChecking(false);
+      setUpdatesProgress(null);
     }
   };
 
@@ -1012,6 +1083,33 @@ function StoreTab({
             {t("store.checkUpdates")}
           </Button>
         </form>
+        {loading && searchProgress && searchProgress.phase !== "done" && (
+          <div className="mt-2.5 flex items-center gap-2 text-[11px] text-muted">
+            <Loader2 size={12} className="shrink-0 animate-spin text-info-400" />
+            {searchProgress.phase === "public"
+              ? t("store.progress.searchPublic")
+              : searchProgress.phase === "private"
+                ? t("store.progress.searchPrivate")
+                : t("store.progress.downloads", {
+                    done: searchProgress.done,
+                    total: searchProgress.total,
+                  })}
+          </div>
+        )}
+        {checking && updatesProgress && (
+          <div className="mt-2.5 flex items-center gap-2 text-[11px] text-muted">
+            <Loader2 size={12} className="shrink-0 animate-spin text-info-400" />
+            <span>
+              {t("store.progress.checkUpdates", {
+                done: updatesProgress.done,
+                total: updatesProgress.total,
+              })}
+            </span>
+            {updatesProgress.repo && (
+              <span className="truncate font-mono text-muted/70">{updatesProgress.repo}</span>
+            )}
+          </div>
+        )}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
           <span className="inline-flex items-center gap-1.5">
             <Globe size={11} />
@@ -1226,6 +1324,11 @@ function StoreTab({
                     installed={installedRepos.has(item.repo)}
                     inspecting={inspecting === item.repo}
                     disabled={inspecting !== null}
+                    progress={
+                      installProgress?.kind === "store" && installProgress.repo === item.repo
+                        ? installProgress
+                        : null
+                    }
                     onInspect={inspect}
                     onShowNotes={(update) => setNotesTarget({ item, update })}
                   />
@@ -1287,6 +1390,11 @@ function StoreTab({
                       installed={installedRepos.has(item.repo)}
                       inspecting={inspecting === item.repo}
                       disabled={inspecting !== null}
+                      progress={
+                        installProgress?.kind === "store" && installProgress.repo === item.repo
+                          ? installProgress
+                          : null
+                      }
                       onInspect={inspect}
                       onShowNotes={(update) => setNotesTarget({ item, update })}
                     />
@@ -1325,6 +1433,7 @@ function StoreCard({
   installed,
   inspecting,
   disabled,
+  progress,
   onInspect,
   onShowNotes,
 }: {
@@ -1334,6 +1443,7 @@ function StoreCard({
   installed: boolean;
   inspecting: boolean;
   disabled: boolean;
+  progress: PluginInstallProgressEvent | null;
   onInspect: (repo: string) => void;
   onShowNotes: (update: StoreUpdate) => void;
 }) {
@@ -1416,6 +1526,9 @@ function StoreCard({
           </Button>
         </div>
       </div>
+      {inspecting && progress && progress.phase !== "done" && progress.phase !== "error" && (
+        <InstallProgressPanel progress={progress} />
+      )}
     </div>
   );
 }

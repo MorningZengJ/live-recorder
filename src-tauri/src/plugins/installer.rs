@@ -14,6 +14,22 @@ const LINK_PREFIX: &str = "link:";
 const SKIP_DIRS: &[&str] = &["node_modules", ".git", "target", ".svn", ".hg"];
 const MAX_DEPTH: usize = 12;
 
+/// Progress reported while staging (extracting / copying) a plugin package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StageProgress {
+    Extracting {
+        done: usize,
+        total: usize,
+    },
+    Copying {
+        bytes_done: u64,
+        bytes_total: u64,
+        files_done: usize,
+        files_total: usize,
+    },
+    Validating,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StagedMeta {
@@ -139,7 +155,11 @@ fn safe_zip_entry_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Extract an untrusted zip into `dest` with size, file-count, traversal and symlink protections.
-fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
+fn extract_zip_safely(
+    zip_path: &Path,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(StageProgress),
+) -> AppResult<()> {
     let file = File::open(zip_path).map_err(|e| {
         AppError::new(
             "PLUGIN_INSTALL",
@@ -159,8 +179,10 @@ fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
         ));
     }
     fs::create_dir_all(dest)?;
+    let total_entries = archive.len();
+    let mut throttle = util::EmitThrottle::new(std::time::Duration::from_millis(120));
     let mut total_written: u64 = 0;
-    for i in 0..archive.len() {
+    for i in 0..total_entries {
         let mut entry = archive.by_index(i).map_err(|e| {
             AppError::new(
                 "PLUGIN_INSTALL",
@@ -185,6 +207,12 @@ fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
         let out_path = dest.join(rel);
         if entry.is_dir() || raw_name.ends_with('/') {
             fs::create_dir_all(&out_path)?;
+            if throttle.ready(i + 1 == total_entries) {
+                on_progress(StageProgress::Extracting {
+                    done: i + 1,
+                    total: total_entries,
+                });
+            }
             continue;
         }
         if let Some(parent) = out_path.parent() {
@@ -213,8 +241,77 @@ fn extract_zip_safely(zip_path: &Path, dest: &Path) -> AppResult<()> {
             ));
         }
         out.flush().ok();
+        if throttle.ready(i + 1 == total_entries) {
+            on_progress(StageProgress::Extracting {
+                done: i + 1,
+                total: total_entries,
+            });
+        }
     }
     Ok(())
+}
+
+struct CopyTracker<'a> {
+    files_done: usize,
+    files_total: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+    throttle: util::EmitThrottle,
+    on_progress: &'a mut dyn FnMut(StageProgress),
+}
+
+impl CopyTracker<'_> {
+    fn new(on_progress: &mut dyn FnMut(StageProgress)) -> CopyTracker<'_> {
+        CopyTracker {
+            files_done: 0,
+            files_total: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            throttle: util::EmitThrottle::new(std::time::Duration::from_millis(120)),
+            on_progress,
+        }
+    }
+
+    fn report(&mut self, force: bool) {
+        if self.throttle.ready(force) {
+            (self.on_progress)(StageProgress::Copying {
+                bytes_done: self.bytes_done,
+                bytes_total: self.bytes_total,
+                files_done: self.files_done,
+                files_total: self.files_total,
+            });
+        }
+    }
+}
+
+/// Best-effort pre-scan of a folder that `copy_dir_safely` will copy, so copy progress can be
+/// reported as a fraction. Mirrors the skip rules of `copy_dir_safely`.
+fn measure_dir(src: &Path, depth: usize, files: &mut usize, bytes: &mut u64) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(src) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            measure_dir(&path, depth + 1, files, bytes);
+        } else if meta.is_file() {
+            *files += 1;
+            *bytes = bytes.saturating_add(meta.len());
+        }
+    }
 }
 
 fn copy_dir_safely(
@@ -223,6 +320,7 @@ fn copy_dir_safely(
     depth: usize,
     counter: &mut usize,
     total: &mut u64,
+    tracker: &mut CopyTracker,
 ) -> AppResult<()> {
     if depth > MAX_DEPTH {
         return Err(AppError::new(
@@ -245,7 +343,7 @@ fn copy_dir_safely(
             if SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            copy_dir_safely(&path, &dest.join(&name), depth + 1, counter, total)?;
+            copy_dir_safely(&path, &dest.join(&name), depth + 1, counter, total, tracker)?;
         } else if meta.is_file() {
             *counter += 1;
             if *counter > MAX_PACKAGE_FILES {
@@ -254,7 +352,8 @@ fn copy_dir_safely(
                     t!("plugins.installer.dir_too_many_files").to_string(),
                 ));
             }
-            *total = total.saturating_add(meta.len());
+            let len = meta.len();
+            *total = total.saturating_add(len);
             if *total > MAX_PACKAGE_BYTES {
                 return Err(AppError::new(
                     "PLUGIN_INSTALL",
@@ -262,6 +361,9 @@ fn copy_dir_safely(
                 ));
             }
             fs::copy(&path, dest.join(&name))?;
+            tracker.files_done += 1;
+            tracker.bytes_done = tracker.bytes_done.saturating_add(len);
+            tracker.report(false);
         }
     }
     Ok(())
@@ -283,7 +385,16 @@ pub fn stage_extracted_dir(
     if package_root != staged_package && fs::rename(&package_root, &staged_package).is_err() {
         let mut counter = 0;
         let mut total = 0;
-        copy_dir_safely(&package_root, &staged_package, 0, &mut counter, &mut total)?;
+        let mut noop = |_: StageProgress| {};
+        let mut tracker = CopyTracker::new(&mut noop);
+        copy_dir_safely(
+            &package_root,
+            &staged_package,
+            0,
+            &mut counter,
+            &mut total,
+            &mut tracker,
+        )?;
     }
     write_staged_meta(&dir, &staged_package, source.clone())?;
     let root = read_staged_package_root(staging_root, &id)?;
@@ -304,6 +415,24 @@ pub fn stage_zip(
     existing_version: Option<&str>,
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
+    stage_zip_with_progress(
+        zip_path,
+        staging_root,
+        source,
+        existing_version,
+        existing_approved,
+        &mut |_| {},
+    )
+}
+
+pub fn stage_zip_with_progress(
+    zip_path: &Path,
+    staging_root: &Path,
+    source: PluginSource,
+    existing_version: Option<&str>,
+    existing_approved: &[String],
+    on_progress: &mut dyn FnMut(StageProgress),
+) -> AppResult<StagedPluginInfo> {
     if !zip_path.is_file() {
         return Err(AppError::invalid_input(
             t!("plugins.installer.zip_not_found").to_string(),
@@ -318,7 +447,7 @@ pub fn stage_zip(
     }
     let (id, dir) = new_staging_dir(staging_root)?;
     let package = dir.join("package");
-    if let Err(err) = extract_zip_safely(zip_path, &package) {
+    if let Err(err) = extract_zip_safely(zip_path, &package, on_progress) {
         let _ = fs::remove_dir_all(&dir);
         return Err(err);
     }
@@ -329,6 +458,7 @@ pub fn stage_zip(
             return Err(err);
         }
     };
+    on_progress(StageProgress::Validating);
     let manifest = match validate_manifest_file(&package_root) {
         Ok(m) => m,
         Err(err) => {
@@ -355,6 +485,24 @@ pub fn stage_zip_bytes(
     existing_version: Option<&str>,
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
+    stage_zip_bytes_with_progress(
+        bytes,
+        staging_root,
+        source,
+        existing_version,
+        existing_approved,
+        &mut |_| {},
+    )
+}
+
+pub fn stage_zip_bytes_with_progress(
+    bytes: &[u8],
+    staging_root: &Path,
+    source: PluginSource,
+    existing_version: Option<&str>,
+    existing_approved: &[String],
+    on_progress: &mut dyn FnMut(StageProgress),
+) -> AppResult<StagedPluginInfo> {
     if bytes.len() as u64 > MAX_PACKAGE_BYTES * 2 {
         return Err(AppError::new(
             "PLUGIN_INSTALL",
@@ -364,12 +512,13 @@ pub fn stage_zip_bytes(
     fs::create_dir_all(staging_root)?;
     let tmp = staging_root.join(format!("download-{}.zip", uuid::Uuid::new_v4().simple()));
     fs::write(&tmp, bytes)?;
-    let result = stage_zip(
+    let result = stage_zip_with_progress(
         &tmp,
         staging_root,
         source,
         existing_version,
         existing_approved,
+        on_progress,
     );
     let _ = fs::remove_file(&tmp);
     result
@@ -383,6 +532,24 @@ pub fn stage_folder(
     existing_version: Option<&str>,
     existing_approved: &[String],
 ) -> AppResult<StagedPluginInfo> {
+    stage_folder_with_progress(
+        folder,
+        staging_root,
+        source,
+        existing_version,
+        existing_approved,
+        &mut |_| {},
+    )
+}
+
+pub fn stage_folder_with_progress(
+    folder: &Path,
+    staging_root: &Path,
+    source: PluginSource,
+    existing_version: Option<&str>,
+    existing_approved: &[String],
+    on_progress: &mut dyn FnMut(StageProgress),
+) -> AppResult<StagedPluginInfo> {
     if !folder.is_dir() {
         return Err(AppError::invalid_input(
             t!("plugins.installer.folder_not_found").to_string(),
@@ -390,9 +557,22 @@ pub fn stage_folder(
     }
     let (id, dir) = new_staging_dir(staging_root)?;
     let package = dir.join("package");
+    let mut files_total = 0usize;
+    let mut bytes_total = 0u64;
+    measure_dir(folder, 0, &mut files_total, &mut bytes_total);
     let mut counter = 0;
     let mut total = 0;
-    if let Err(err) = copy_dir_safely(folder, &package, 0, &mut counter, &mut total) {
+    let copy_result = {
+        let mut tracker = CopyTracker::new(&mut *on_progress);
+        tracker.files_total = files_total;
+        tracker.bytes_total = bytes_total;
+        let result = copy_dir_safely(folder, &package, 0, &mut counter, &mut total, &mut tracker);
+        if result.is_ok() {
+            tracker.report(true);
+        }
+        result
+    };
+    if let Err(err) = copy_result {
         let _ = fs::remove_dir_all(&dir);
         return Err(err);
     }
@@ -403,6 +583,7 @@ pub fn stage_folder(
             return Err(err);
         }
     };
+    on_progress(StageProgress::Validating);
     let manifest = match validate_manifest_file(&package_root) {
         Ok(m) => m,
         Err(err) => {
@@ -648,5 +829,68 @@ mod tests {
         let (root, _) = staged_package(&tmp.path().join("staging"), &info.staging_id).unwrap();
         assert!(!root.join("node_modules").exists());
         assert!(root.join("dist/index.js").exists());
+    }
+
+    #[test]
+    fn folder_staging_reports_copy_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("dist")).unwrap();
+        fs::write(src.join(MANIFEST_FILE), manifest_bytes("com.example.progress")).unwrap();
+        fs::write(src.join("dist/index.js"), b"export default {};").unwrap();
+        let mut events = Vec::new();
+        stage_folder_with_progress(
+            &src,
+            &tmp.path().join("staging"),
+            PluginSource::local("src"),
+            None,
+            &[],
+            &mut |progress| events.push(progress),
+        )
+        .unwrap();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                StageProgress::Copying {
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                } if *files_done == *files_total && *files_total == 2 && bytes_done == bytes_total && *bytes_total > 0
+            )),
+            "expected a completed copy progress sample, got {events:?}"
+        );
+        assert_eq!(events.last(), Some(&StageProgress::Validating));
+    }
+
+    #[test]
+    fn zip_staging_reports_extracting_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("plugin.zip");
+        write_zip(
+            &zip_path,
+            &[
+                (MANIFEST_FILE, &manifest_bytes("com.example.zipprogress")),
+                ("dist/index.js", b"export default {};"),
+            ],
+        );
+        let mut events = Vec::new();
+        stage_zip_with_progress(
+            &zip_path,
+            &tmp.path().join("staging"),
+            PluginSource::local("plugin.zip"),
+            None,
+            &[],
+            &mut |progress| events.push(progress),
+        )
+        .unwrap();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                StageProgress::Extracting { done, total } if done == total && *total == 2
+            )),
+            "expected extracting progress to reach the entry count, got {events:?}"
+        );
+        assert_eq!(events.last(), Some(&StageProgress::Validating));
     }
 }

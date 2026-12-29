@@ -9,9 +9,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { Bootstrap, PageKey } from "../lib/types";
+import type { Bootstrap, PageKey, SettingsTab } from "../lib/types";
 import { cx } from "../lib/format";
-import appIcon from "../../src-tauri/icons/128x128@2x.png";
 
 type NavLabelKey = "nav.record" | "nav.follows" | "nav.library" | "nav.settings";
 type NavHintKey = "nav.recordHint" | "nav.followsHint" | "nav.libraryHint" | "nav.settingsHint";
@@ -30,7 +29,7 @@ export function Sidebar({
 }: {
   bootstrap: Bootstrap;
   page: PageKey;
-  onNavigate: (page: PageKey) => void;
+  onNavigate: (page: PageKey, sessionId?: string, settingsTab?: SettingsTab) => void;
 }) {
   const { t } = useTranslation(["app", "common"]);
   const activeCount = bootstrap.sessions.filter((s) =>
@@ -43,19 +42,7 @@ export function Sidebar({
 
   return (
     <aside className="relative z-20 flex h-full w-[232px] shrink-0 flex-col border-r border-white/[0.065] bg-ink-900/70">
-      <div className="flex items-center gap-3 px-5 pb-5 pt-5">
-        <img src={appIcon} alt="" draggable={false} className="h-9 w-9 shrink-0 select-none" />
-        <div className="min-w-0">
-          <div className="font-display text-[13px] font-bold uppercase leading-none tracking-[0.14em] text-paper">
-            Live Recorder
-          </div>
-          <div className="mt-1 font-mono text-[8.5px] uppercase tracking-[0.2em] text-muted/70">
-            capture console
-          </div>
-        </div>
-      </div>
-
-      <nav className="space-y-1 px-2.5">
+      <nav className="space-y-1 px-2.5 pt-4">
         {NAV.map((item) => {
           const Icon = item.icon;
           const active = page === item.key || (page === "watch" && item.key === "record");
@@ -122,7 +109,7 @@ export function Sidebar({
       <div className="mt-auto px-3 pb-4">
         <button
           type="button"
-          onClick={() => onNavigate("settings")}
+          onClick={() => onNavigate("settings", undefined, "engine")}
           className="flex w-full items-center gap-2.5 rounded-xl border border-white/[0.055] bg-white/[0.02] px-3 py-2.5 text-left transition-colors hover:border-white/[0.1] hover:bg-white/[0.04]"
         >
           <Cpu size={14} className={ffmpegOk ? "text-ok-400/80" : "text-warn-400"} />

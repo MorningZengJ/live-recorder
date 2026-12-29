@@ -5,6 +5,7 @@ import { AlertTriangle, Loader2, Radio, RotateCw } from "lucide-react";
 import type { AppUpdateInfo, Bootstrap, EditJobView, PageKey, SessionView, SettingsTab } from "./lib/types";
 import { api, normalizeError } from "./lib/ipc";
 import { Sidebar } from "./components/Sidebar";
+import { TitleBar } from "./components/TitleBar";
 import { RecordPage } from "./pages/RecordPage";
 import { FollowsPage } from "./pages/FollowsPage";
 import { WatchPage } from "./pages/WatchPage";
@@ -35,6 +36,7 @@ export default function App() {
   const queuedRefresh = useRef(false);
   const pageRef = useRef<PageKey>("record");
   pageRef.current = page;
+  const settingsReturnRef = useRef<PageKey>("record");
   const editorDirtyRef = useRef(false);
 
   const notify = useCallback((kind: ToastItem["kind"], message: string) => {
@@ -215,7 +217,13 @@ export default function App() {
 
   const goToPage = useCallback((next: PageKey, sessionId?: string, nextSettingsTab?: SettingsTab) => {
     if (next === "watch" && sessionId) setWatchId(sessionId);
-    if (next === "settings") setSettingsTab(nextSettingsTab ?? "general");
+    if (next === "settings") {
+      // Remember where the user came from so the settings page can offer a way back.
+      if (pageRef.current !== "settings" && pageRef.current !== "editor") {
+        settingsReturnRef.current = pageRef.current;
+      }
+      setSettingsTab(nextSettingsTab ?? "general");
+    }
     setPage(next);
     if (mainRef.current) mainRef.current.scrollTop = 0;
   }, []);
@@ -279,38 +287,41 @@ export default function App() {
 
   if (!bootstrap) {
     return (
-      <div className="app-backdrop flex h-screen flex-col items-center justify-center gap-5 px-6">
-        {loadError ? (
-          <div className="relative grid h-14 w-14 place-items-center rounded-2xl border border-rec-500/25 bg-rec-500/[0.08]">
-            <AlertTriangle size={23} className="text-rec-400" />
-          </div>
-        ) : (
-          <img src={appIcon} alt="" draggable={false} className="h-14 w-14 select-none" />
-        )}
-        {loadError ? (
-          <div className="max-w-md text-center">
-            <div className="font-display text-lg font-semibold text-paper">{t("app:initFailed")}</div>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-paper/65">{loadError.message}</p>
-            {loadError.details && (
-              <pre className="selectable mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-white/[0.07] bg-black/30 p-3 text-left font-mono text-[11px] text-paper/50">
-                {loadError.details}
-              </pre>
-            )}
-            <div className="mt-4 flex justify-center gap-2">
-              <Button variant="primary" onClick={() => void refresh()} icon={<RotateCw size={14} />}>
-                {t("common:actions.retry")}
-              </Button>
+      <div className="flex h-screen flex-col overflow-hidden bg-ink-950">
+        <TitleBar />
+        <div className="app-backdrop flex min-h-0 flex-1 flex-col items-center justify-center gap-5 px-6">
+          {loadError ? (
+            <div className="relative grid h-14 w-14 place-items-center rounded-2xl border border-rec-500/25 bg-rec-500/[0.08]">
+              <AlertTriangle size={23} className="text-rec-400" />
             </div>
-          </div>
-        ) : (
-          <div className="text-center">
-            <div className="font-display text-[15px] font-semibold text-paper/90">Live Recorder</div>
-            <div className="mt-1 flex items-center gap-2 text-[12px] text-muted">
-              <Loader2 size={13} className="animate-spin" />
-              {t("app:loading")}
+          ) : (
+            <img src={appIcon} alt="" draggable={false} className="h-14 w-14 select-none" />
+          )}
+          {loadError ? (
+            <div className="max-w-md text-center">
+              <div className="font-display text-lg font-semibold text-paper">{t("app:initFailed")}</div>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-paper/65">{loadError.message}</p>
+              {loadError.details && (
+                <pre className="selectable mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-white/[0.07] bg-black/30 p-3 text-left font-mono text-[11px] text-paper/50">
+                  {loadError.details}
+                </pre>
+              )}
+              <div className="mt-4 flex justify-center gap-2">
+                <Button variant="primary" onClick={() => void refresh()} icon={<RotateCw size={14} />}>
+                  {t("common:actions.retry")}
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="text-center">
+              <div className="font-display text-[15px] font-semibold text-paper/90">Live Recorder</div>
+              <div className="mt-1 flex items-center gap-2 text-[12px] text-muted">
+                <Loader2 size={13} className="animate-spin" />
+                {t("app:loading")}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -358,17 +369,6 @@ export default function App() {
         />
       );
       break;
-    case "settings":
-      content = (
-        <SettingsPage
-          bootstrap={bootstrap}
-          tab={settingsTab}
-          onTabChange={setSettingsTab}
-          onRefresh={scheduleRefresh}
-          notify={notify}
-        />
-      );
-      break;
     case "watch":
       content = watchId ? (
         <WatchPage
@@ -401,13 +401,29 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-ink-950">
-      {page !== "editor" && <Sidebar bootstrap={bootstrap} page={page} onNavigate={navigate} />}
-      <main ref={mainRef} className="app-backdrop thin-scroll relative flex-1 overflow-y-auto">
-        <div key={page === "watch" ? `watch:${watchId}` : page} className="min-h-full px-6 py-6 lg:px-9 lg:py-7">
-          {content}
-        </div>
-      </main>
+    <div className="flex h-screen flex-col overflow-hidden bg-ink-950">
+      <TitleBar />
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {page === "settings" ? (
+          <SettingsPage
+            bootstrap={bootstrap}
+            tab={settingsTab}
+            onTabChange={setSettingsTab}
+            onBack={() => navigate(settingsReturnRef.current)}
+            onRefresh={scheduleRefresh}
+            notify={notify}
+          />
+        ) : (
+          <>
+            {page !== "editor" && <Sidebar bootstrap={bootstrap} page={page} onNavigate={navigate} />}
+            <main ref={mainRef} className="app-backdrop thin-scroll relative flex-1 overflow-y-auto">
+              <div key={page === "watch" ? `watch:${watchId}` : page} className="min-h-full px-6 py-6 lg:px-9 lg:py-7">
+                {content}
+              </div>
+            </main>
+          </>
+        )}
+      </div>
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
       <ConfirmDialog

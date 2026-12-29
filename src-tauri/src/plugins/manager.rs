@@ -1,5 +1,6 @@
 use crate::config::AppPaths;
 use crate::error::{AppError, AppResult};
+use crate::net::{NetworkConfig, ProxyScope};
 use crate::plugins::installer;
 use crate::plugins::manifest::{
     normalize_host_pattern, validate_manifest_file, validate_stream_url, PluginManifest,
@@ -62,10 +63,15 @@ pub struct PluginManager {
     generation: AtomicU64,
     watcher: Mutex<Option<RecommendedWatcher>>,
     on_change: RwLock<Option<ChangeCallback>>,
+    network: NetworkConfig,
 }
 
 impl PluginManager {
-    pub fn new(paths: AppPaths, enable_watcher: bool) -> AppResult<Arc<Self>> {
+    pub fn new(
+        paths: AppPaths,
+        enable_watcher: bool,
+        network: NetworkConfig,
+    ) -> AppResult<Arc<Self>> {
         fs::create_dir_all(&paths.plugins_dir)?;
         fs::create_dir_all(&paths.staging_dir)?;
         installer::cleanup_stale_staging(&paths.staging_dir);
@@ -82,6 +88,7 @@ impl PluginManager {
             generation: AtomicU64::new(1),
             watcher: Mutex::new(None),
             on_change: RwLock::new(None),
+            network,
         });
         manager.reload_all_from_disk();
         // Fill in missing order values for registrations added by hand.
@@ -699,16 +706,46 @@ impl PluginManager {
     }
 
     pub fn inspect_local_zip(&self, zip_path: &Path) -> AppResult<StagedPluginInfo> {
+        self.inspect_local_zip_with_progress(zip_path, &mut |_| {})
+    }
+
+    pub fn inspect_local_zip_with_progress(
+        &self,
+        zip_path: &Path,
+        on_progress: &mut dyn FnMut(installer::StageProgress),
+    ) -> AppResult<StagedPluginInfo> {
         let source = PluginSource::local(&zip_path.to_string_lossy());
-        let info = installer::stage_zip(zip_path, &self.paths.staging_dir, source, None, &[])?;
+        let info = installer::stage_zip_with_progress(
+            zip_path,
+            &self.paths.staging_dir,
+            source,
+            None,
+            &[],
+            on_progress,
+        )?;
         let tok = info.staging_id.clone();
         let (root, _) = installer::staged_package(&self.paths.staging_dir, &tok)?;
         self.validate_and_decorate_staged(info, &root)
     }
 
     pub fn inspect_local_folder(&self, folder: &Path) -> AppResult<StagedPluginInfo> {
+        self.inspect_local_folder_with_progress(folder, &mut |_| {})
+    }
+
+    pub fn inspect_local_folder_with_progress(
+        &self,
+        folder: &Path,
+        on_progress: &mut dyn FnMut(installer::StageProgress),
+    ) -> AppResult<StagedPluginInfo> {
         let source = PluginSource::local(&folder.to_string_lossy());
-        let info = installer::stage_folder(folder, &self.paths.staging_dir, source, None, &[])?;
+        let info = installer::stage_folder_with_progress(
+            folder,
+            &self.paths.staging_dir,
+            source,
+            None,
+            &[],
+            on_progress,
+        )?;
         let tok = info.staging_id.clone();
         let (root, _) = installer::staged_package(&self.paths.staging_dir, &tok)?;
         self.validate_and_decorate_staged(info, &root)
@@ -728,8 +765,25 @@ impl PluginManager {
         repo: &str,
         tag: &str,
     ) -> AppResult<StagedPluginInfo> {
+        self.inspect_store_bytes_with_progress(bytes, repo, tag, &mut |_| {})
+    }
+
+    pub fn inspect_store_bytes_with_progress(
+        &self,
+        bytes: &[u8],
+        repo: &str,
+        tag: &str,
+        on_progress: &mut dyn FnMut(installer::StageProgress),
+    ) -> AppResult<StagedPluginInfo> {
         let source = PluginSource::store(repo, tag);
-        let info = installer::stage_zip_bytes(bytes, &self.paths.staging_dir, source, None, &[])?;
+        let info = installer::stage_zip_bytes_with_progress(
+            bytes,
+            &self.paths.staging_dir,
+            source,
+            None,
+            &[],
+            on_progress,
+        )?;
         let tok = info.staging_id.clone();
         let (root, _) = installer::staged_package(&self.paths.staging_dir, &tok)?;
         self.validate_and_decorate_staged(info, &root)
@@ -1067,7 +1121,12 @@ impl PluginManager {
                     continue;
                 }
             }
-            let outcome = runtime::run_resolve(&plugin, url).and_then(|out| {
+            let outcome = runtime::run_resolve(
+                &plugin,
+                url,
+                &self.network.for_scope(ProxyScope::Store),
+            )
+            .and_then(|out| {
                 parse_stream_result(&plugin, url, &out.value, out.logs).map_err(|err| {
                     PluginRuntimeError {
                         code: err.code,
@@ -1150,7 +1209,7 @@ impl PluginManager {
                     continue;
                 }
             }
-            match runtime::run_resolve(&plugin, url) {
+            match runtime::run_resolve(&plugin, url, &self.network.for_scope(ProxyScope::Store)) {
                 Ok(out) => {
                     let is_live = out
                         .value
@@ -1255,7 +1314,8 @@ impl PluginManager {
         raw_url: &str,
     ) -> AppResult<ResolvedStream> {
         let url = raw_url.trim();
-        let out = runtime::run_resolve(plugin, url).map_err(|e| {
+        let out = runtime::run_resolve(plugin, url, &self.network.for_scope(ProxyScope::Store))
+            .map_err(|e| {
             AppError::new(
                 e.code,
                 t!(

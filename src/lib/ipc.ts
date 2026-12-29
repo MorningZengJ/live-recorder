@@ -14,6 +14,9 @@ import type {
   LoadedPluginView,
   MediaInfo,
   PluginReloadResult,
+  ProxyProfile,
+  ProxyScope,
+  ProxyTestResult,
   Recording,
   RecoveryAction,
   RecoveryItem,
@@ -82,8 +85,15 @@ export const api = {
     invoke<FollowItem>("follow_set_auto_record", { id, enabled }),
   followStartRecording: (id: string) => invoke<SessionView>("follow_start_recording", { id }),
   quitApp: () => invoke<void>("quit_app"),
+  startWindowDrag: () => invoke<void>("start_window_drag"),
 
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  testProxy: (scope: ProxyScope, profile: ProxyProfile, target?: string) =>
+    invoke<ProxyTestResult>("test_proxy", {
+      scope,
+      profile,
+      target: target && target.trim() ? target.trim() : undefined,
+    }),
   setLanguage: (language: string) => invoke<LanguageView>("set_language", { language }),
   pickOutputDir: () => invoke<string | null>("pick_output_dir"),
 
@@ -112,10 +122,6 @@ export const api = {
 
   ffmpegCheckUpdate: () => invoke<FfmpegUpdateInfo>("ffmpeg_check_update"),
   ffmpegDownloadUpdate: () => invoke<FfmpegStatus>("ffmpeg_download_update"),
-  ffmpegSetCustomPath: (path: string | null) =>
-    invoke<FfmpegStatus>("ffmpeg_set_custom_path", { path }),
-  ffmpegUseVersion: (version: string) =>
-    invoke<FfmpegStatus>("ffmpeg_use_version", { version }),
   ffmpegRedetect: () => invoke<FfmpegStatus>("ffmpeg_redetect"),
   pickFfmpegFile: () => invoke<string | null>("pick_ffmpeg_file"),
 

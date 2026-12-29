@@ -35,7 +35,6 @@
     "stopping": "Stopping the recording and finalizing the video…",
     "stoppingAll": "Stopping all recordings and finalizing them one by one…",
     "discarded": "Deleted the unfinished recording segments",
-    "finalized": "Saved the recorded part to the library",
     "resumed": "Recording resumed"
   },
   "resolved": {
@@ -75,6 +74,7 @@
     "watchAndRecord": "Watch & record",
     "watchRecording": "Watch recording",
     "stopAndSave": "Stop & save",
+    "stopping": "Stopping…",
     "resumeRecording": "Resume recording",
     "saveRecordedPart": "Save recorded part",
     "discard": "Discard",
@@ -99,7 +99,23 @@
     "waiting": "The live stream ended. Waiting for it to resume so it can be merged into the same video…",
     "preview": "Segments are being written continuously. Open the preview to watch anytime.",
     "recording": "Recording in progress",
+    "stopping": "Stopping the recording, waiting for the last segments to finish writing…",
     "finalizingNote": "Finalizing the video losslessly. Please wait; segments are still kept locally.",
+    "finalize": {
+      "phase": {
+        "stopping": "Stopping recording…",
+        "preparing": "Preparing segments…",
+        "merging": "Merging segments losslessly…",
+        "thumbnail": "Generating thumbnail…",
+        "saving": "Saving to library…"
+      },
+      "mode": {
+        "copy": "lossless copy",
+        "repair_audio": "re-encoding audio",
+        "video_only": "video only"
+      },
+      "retrying": "Retrying with {{mode}} (attempt {{attempt}})…"
+    },
     "autoLibrary": "Added to the library automatically when finished",
     "recoverable": "Recoverable segments are kept locally",
     "dismissTitle": "Remove from this session's tasks"

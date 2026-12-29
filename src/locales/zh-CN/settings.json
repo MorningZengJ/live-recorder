@@ -2,16 +2,35 @@
   "page": {
     "eyebrow": "偏好设置",
     "title": "设置",
-    "description": {
-      "general": "录制引擎、后台行为与常规选项。修改后点击右上角保存。",
-      "plugins": "安装、更新与管理解析插件。修改插件后自动热重载，无需重启。"
-    },
-    "unsavedChanges": "有尚未保存的设置更改"
+    "back": "返回",
+    "saving": "保存中…"
   },
-  "tabs": {
-    "general": "通用",
-    "plugins": "插件",
-    "unsaved": "有未保存修改"
+  "sections": {
+    "navLabel": "设置分类",
+    "general": {
+      "label": "通用",
+      "description": "界面语言与后台行为。修改后自动保存。"
+    },
+    "network": {
+      "label": "网络与代理",
+      "description": "默认代理、按服务覆盖与连接测试。修改后自动保存。"
+    },
+    "recording": {
+      "label": "录制",
+      "description": "输出位置、文件命名与录制行为。修改后自动保存。"
+    },
+    "engine": {
+      "label": "引擎",
+      "description": "应用不内置 ffmpeg。可检测系统安装，或下载由应用管理的版本。修改后自动保存。"
+    },
+    "updates": {
+      "label": "关于",
+      "description": "应用更新、版本与数据目录信息。修改后自动保存。"
+    },
+    "plugins": {
+      "label": "插件",
+      "description": "安装、更新与管理解析插件。修改插件后自动热重载，无需重启。"
+    }
   },
   "language": {
     "title": "界面语言",
@@ -26,7 +45,6 @@
   },
   "recording": {
     "title": "录制",
-    "description": "输出位置、文件命名与录制行为。",
     "outputDir": {
       "label": "输出目录",
       "hint": "录制完成后合成文件保存到这里。正在进行的任务会沿用启动时的目录设置。"
@@ -62,10 +80,83 @@
     }
   },
   "proxy": {
-    "title": "网络代理",
-    "description": "插件解析、插件商店、ffmpeg 下载与录制拉流使用的 HTTP 代理。",
-    "label": "代理地址（可选）",
-    "hint": "填写 HTTP 代理 URL（例如 http://127.0.0.1:7897）。留空则直连或使用系统代理；只对保存后的新解析和新录制生效。"
+    "default": {
+      "title": "默认代理",
+      "description": "所有设置为「跟随默认」的服务都会使用它：插件解析、插件商店、封面下载、ffmpeg 下载、应用更新与录制。"
+    },
+    "overrides": {
+      "title": "按服务覆盖",
+      "description": "可选：为录制、商店或应用更新单独指定代理。"
+    },
+    "scopeLabels": {
+      "default": "默认代理",
+      "recording": "录制",
+      "store": "商店与插件",
+      "updates": "应用更新"
+    },
+    "modes": {
+      "inherit": "跟随默认",
+      "system": "系统代理",
+      "direct": "直连",
+      "custom": "自定义代理"
+    },
+    "scopes": {
+      "recording": {
+        "title": "录制",
+        "description": "ffmpeg 拉流与 Mouflon 播放列表改写。"
+      },
+      "store": {
+        "title": "商店与插件",
+        "description": "插件解析请求、插件商店、封面下载与 ffmpeg 下载。"
+      },
+      "updates": {
+        "title": "应用更新",
+        "description": "应用更新检查与下载。"
+      },
+      "inheritHint": "当前跟随默认代理（{{mode}}）。"
+    },
+    "fields": {
+      "mode": "模式",
+      "modeFor": "{{scope}}模式",
+      "url": {
+        "label": "代理地址",
+        "placeholder": "http://127.0.0.1:7897",
+        "hint": "HTTP 或 HTTPS 代理 URL。用户名与密码请填写在下方输入框，不要写在地址中。"
+      },
+      "urlFor": "{{scope}}地址",
+      "username": {
+        "label": "用户名（可选）"
+      },
+      "usernameFor": "{{scope}}用户名",
+      "password": {
+        "label": "密码（可选）",
+        "placeholder": "无需认证时留空",
+        "savedPlaceholder": "已保存，留空保持不变",
+        "clear": "清除已保存密码",
+        "willClear": "保存后将移除已保存的密码。"
+      },
+      "passwordFor": "{{scope}}密码",
+      "noProxy": {
+        "label": "绕过列表（可选）",
+        "hint": "逗号分隔的主机、域名、IP 或 CIDR。本机地址始终绕过。复杂规则对应用内请求生效；ffmpeg 仅匹配主机名或 IP 后缀。"
+      },
+      "noProxyFor": "{{scope}}绕过列表"
+    },
+    "modeHints": {
+      "system": "跟随操作系统或环境变量中的代理配置（包括 Windows 系统代理设置）。",
+      "direct": "始终直连，忽略系统代理与环境变量代理。"
+    },
+    "test": {
+      "button": "测试连接",
+      "buttonFor": "测试{{scope}}连接",
+      "targetLabel": "{{scope}}测试地址",
+      "targetPlaceholder": "https://api.github.com/zen",
+      "targetHint": "留空时测试默认目标（api.github.com/zen）；填写任意 http(s) 地址（如直播地址）可通过当前代理测试该地址。",
+      "testing": "测试中…",
+      "success": "连接成功 · {{latency}} ms · HTTP {{status}}",
+      "failure": "连接失败",
+      "target": "测试目标：{{target}}"
+    }
   },
   "background": {
     "title": "后台与通知",
@@ -125,7 +216,6 @@
   },
   "ffmpeg": {
     "title": "录制引擎 · ffmpeg",
-    "description": "应用不内置 ffmpeg。可检测系统安装，或下载由应用管理的版本。",
     "available": "ffmpeg 可用",
     "missing": "未找到 ffmpeg",
     "versionLine": "版本 <mono>{{version}}</mono>",
@@ -143,6 +233,9 @@
       "done": "安装完成",
       "error": "下载失败",
       "downloading": "正在下载 ffmpeg…",
+      "extracting": "正在解压 ffmpeg…",
+      "verifying": "正在校验 ffmpeg…",
+      "entries": "{{done}} / {{total}} 项",
       "sizeNote": "下载包约 100+ MB，请保持网络连接。"
     },
     "customPath": {
@@ -173,15 +266,10 @@
     "disclaimer": "Live Recorder 本身不包含任何站点解析逻辑，也不绕过 DRM 或付费限制。录制的可用性取决于第三方插件与直播源。ffmpeg 由 GyanD/codexffmpeg 提供，遵循其各自许可证。"
   },
   "toasts": {
-    "saved": "设置已保存",
     "redetected": "已重新检测 ffmpeg",
-    "customFfmpegApplied": "已使用自定义 ffmpeg",
-    "customPathUnrecognized": "未识别该路径，已回退到其他检测结果",
-    "customPathCleared": "已清除自定义路径",
     "updateAvailable": "发现 ffmpeg {{tag}}",
     "upToDate": "已安装最新 ffmpeg",
-    "ffmpegInstalled": "ffmpeg 已安装并切换，新的录制会使用新版本",
-    "switchedVersion": "已切换到 ffmpeg {{version}}"
+    "ffmpegInstalled": "ffmpeg 已安装并切换，新的录制会使用新版本"
   },
   "errors": {
     "saveFailed": "设置保存失败"
