@@ -26,6 +26,15 @@ use state::{request_quit, setup_tray, show_main_window, wire_callbacks, AppState
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_window_state::StateFlags;
+
+/// Window geometry persisted across launches. `VISIBLE` is deliberately left out: the main
+/// window is hidden to the tray (or on `--minimized` autostart) when the app exits, so restoring
+/// that flag would make the next launch start with no visible window. `DECORATIONS` and
+/// `FULLSCREEN` are never changed by the app.
+pub(crate) const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -44,6 +53,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(WINDOW_STATE_FLAGS)
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -70,10 +84,15 @@ pub fn run() {
                         );
                     }
                 });
+            // The main window is created hidden (`visible: false`) so it never flashes at the
+            // default centered geometry; the window-state plugin has already restored the saved
+            // geometry synchronously during window creation, so show it now unless autostarting
+            // minimized.
             let start_minimized = std::env::args().any(|a| a == "--minimized");
-            if start_minimized {
+            if !start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+                    let _ = window.show();
+                    let _ = window.set_focus();
                 }
             }
             Ok(())

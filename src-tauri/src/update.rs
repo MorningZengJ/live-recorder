@@ -320,6 +320,13 @@ fn install_update(app: &AppHandle, update: &Update, bytes: &[u8]) -> AppResult<(
             "version": update.version
         }),
     );
+    // On Windows the updater spawns the installer and exits with `std::process::exit(0)`, which
+    // skips `RunEvent::Exit` where the window-state plugin normally persists the geometry.
+    #[cfg(windows)]
+    {
+        use tauri_plugin_window_state::AppHandleExt;
+        let _ = app.save_window_state(crate::WINDOW_STATE_FLAGS);
+    }
     update.install(bytes).map_err(install_error)?;
 
     #[cfg(not(windows))]
