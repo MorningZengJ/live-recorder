@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 import type {
   AppErrorShape,
+  AppUpdateInfo,
   Bootstrap,
   EditJobView,
   ExportRequest,
@@ -117,6 +118,9 @@ export const api = {
     invoke<FfmpegStatus>("ffmpeg_use_version", { version }),
   ffmpegRedetect: () => invoke<FfmpegStatus>("ffmpeg_redetect"),
   pickFfmpegFile: () => invoke<string | null>("pick_ffmpeg_file"),
+
+  appUpdateCheck: (force = false) => invoke<AppUpdateInfo | null>("app_update_check", { force }),
+  appUpdateInstall: () => invoke<void>("app_update_install"),
 };
 
 export type BootstrapPlugin = LoadedPluginView;

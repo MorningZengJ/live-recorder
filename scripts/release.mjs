@@ -17,12 +17,13 @@
 //   3. run typecheck/test scripts when defined, then build artifacts:
 //        - Tauri: `npm run tauri -- build`, artifacts from src-tauri/target/release/bundle/
 //          (signed builds also require and collect the paired .sig files; --skip-signing
-//          disables createUpdaterArtifacts for this build and uploads no .sig files)
+//          disables createUpdaterArtifacts for this build and uploads no .sig or latest.json)
 //        - pack script: `npm run build` (if defined) + `npm run pack`, fresh archives
 //   4. commit "chore(release): vX.Y.Z"
 //   5. annotated tag vX.Y.Z with the notes file as tag message
 //   6. push branch and tag (never forced)
 //   7. `gh release create vX.Y.Z <artifacts...> --verify-tag --notes-file <file>`
+//      (signed Tauri builds also upload latest.json for the in-app updater)
 //
 // --dry-run prints the plan without modifying anything.
 // Failures before the commit restore the manifest changes so the tree stays clean.
@@ -176,6 +177,17 @@ const tauriConfFile = path.join(root, "src-tauri", "tauri.conf.json");
 const tauriConf = fs.existsSync(tauriConfFile) ? readJson(tauriConfFile) : null;
 const productName = tauriConf?.productName ?? pkg?.productName ?? null;
 const title = titleOverride ?? (productName ? `${productName} ${tag}` : tag);
+
+function githubRepoFromOrigin() {
+  const result = git(["remote", "get-url", "origin"]);
+  if (!result.ok) return null;
+  const url = result.stdout.trim();
+  const ssh = /^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/.exec(url);
+  const https = /^https:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?$/.exec(url);
+  const match = ssh ?? https;
+  if (!match) return null;
+  return `${match[1]}/${match[2].replace(/\.git$/, "")}`;
+}
 
 // ---------- signing (minisign / Ed25519 updater artifacts) ----------
 // Only inspects tauri.conf.json fields and whether TAURI_SIGNING_PRIVATE_KEY is
@@ -529,8 +541,8 @@ function artifactPlan() {
   const parts = [];
   if (buildSteps.includes("tauri")) {
     let tauriPart = `src-tauri/target/release/bundle/** installer files (.exe/.msi/.dmg/.deb/.rpm/.AppImage) for ${version}`;
-    if (signingInfo.active) tauriPart += " plus matching .sig files for updater artifacts";
-    else if (skipSigning && signingInfo.enabled) tauriPart += "; no .sig files (updater signing skipped)";
+    if (signingInfo.active) tauriPart += " plus matching .sig files for updater artifacts and latest.json";
+    else if (skipSigning && signingInfo.enabled) tauriPart += "; no .sig files or latest.json (updater signing skipped)";
     parts.push(tauriPart);
   }
   if (buildSteps.includes("pack")) {
@@ -551,6 +563,12 @@ function printPlan() {
   }
   lines.push(`  signing : ${signingPlanText}`);
   if (signingFailure) lines.push(`  ! signing preflight: ${signingFailure}`);
+  if (buildSteps.includes("tauri") && signingInfo.active) {
+    const repo = githubRepoFromOrigin() ?? "<owner>/<repo>";
+    lines.push(`  updater : latest.json (windows-x86_64) for https://github.com/${repo}/releases/latest/download/latest.json`);
+  } else if (buildSteps.includes("tauri")) {
+    lines.push("  updater : no latest.json (updater signing is not active)");
+  }
   lines.push(`  checks  : ${checks.length ? checks.map((c) => `npm run ${c}`).join(", ") : "(none)"}`);
   lines.push(
     `  build   : ${
@@ -581,7 +599,8 @@ if (dryRun) {
 if (signingFailure) fail(signingFailure);
 if (signingInfo.active) console.log("[release] signing: minisign key present (.sig files will be collected)");
 if (skipSigning && signingInfo.enabled) {
-  console.warn("[release] warning: --skip-signing set; bundle.createUpdaterArtifacts is disabled for this build and no .sig files will be collected");
+  console.warn("[release] warning: --skip-signing set; bundle.createUpdaterArtifacts is disabled for this build and no .sig files or latest.json will be collected");
+  console.warn("[release] warning: in-app updates will not see this release until a signed release with latest.json is published");
 }
 
 // ---------- artifacts ----------
@@ -680,6 +699,52 @@ function collectArtifacts(buildStart) {
   return [...new Set(artifacts)].sort();
 }
 
+function findWindowsUpdaterArtifact(artifacts) {
+  const installers = artifacts.filter((file) => /\.(exe|msi)$/i.test(file));
+  return (
+    installers.find((file) => /setup\.exe$/i.test(file)) ??
+    installers.find((file) => /\.exe$/i.test(file)) ??
+    installers[0] ??
+    null
+  );
+}
+
+function prepareUpdaterManifest(artifacts) {
+  if (!buildSteps.includes("tauri") || !signingInfo.active) return null;
+  const artifact = findWindowsUpdaterArtifact(artifacts);
+  if (!artifact) {
+    throw new Error("no Windows installer artifact found; cannot generate latest.json");
+  }
+  const signaturePath = `${artifact}.sig`;
+  if (!fs.existsSync(signaturePath)) {
+    throw new Error(`updater signature not found: ${path.relative(root, signaturePath)}`);
+  }
+  const repo = githubRepoFromOrigin();
+  if (!repo) {
+    throw new Error("could not determine the GitHub repository from git remote 'origin'");
+  }
+
+  const assetName = path.basename(artifact);
+  const downloadUrl = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(assetName)}`;
+  const manifest = {
+    version,
+    notes: fs.readFileSync(notesFile, "utf8"),
+    pub_date: new Date().toISOString(),
+    platforms: {
+      "windows-x86_64": {
+        signature: fs.readFileSync(signaturePath, "utf8").trim(),
+        url: downloadUrl,
+      },
+    },
+  };
+
+  updaterManifestDir = fs.mkdtempSync(path.join(os.tmpdir(), "live-recorder-updater-manifest-"));
+  const manifestPath = path.join(updaterManifestDir, "latest.json");
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+  console.log(`[release] wrote latest.json for windows-x86_64 -> ${downloadUrl}`);
+  return manifestPath;
+}
+
 // ---------- execution ----------
 
 function quoteShellArg(value) {
@@ -704,6 +769,7 @@ function runNpm(name, args = []) {
 }
 
 let signingOverrideDir = null;
+let updaterManifestDir = null;
 
 function createSkipSigningOverride() {
   signingOverrideDir = fs.mkdtempSync(path.join(os.tmpdir(), "github-release-signing-"));
@@ -720,6 +786,16 @@ function cleanupSigningOverride() {
     // best effort cleanup
   }
   signingOverrideDir = null;
+}
+
+function cleanupUpdaterManifest() {
+  if (!updaterManifestDir) return;
+  try {
+    fs.rmSync(updaterManifestDir, { recursive: true, force: true });
+  } catch {
+    // best effort cleanup
+  }
+  updaterManifestDir = null;
 }
 
 const written = [];
@@ -766,6 +842,8 @@ try {
   if (buildSteps.includes("pack") && artifacts.length === 0) {
     throw new Error("npm run pack completed but no fresh archive artifacts were found");
   }
+  const updaterManifest = prepareUpdaterManifest(artifacts);
+  if (updaterManifest) artifacts.push(updaterManifest);
 
   if (written.length > 0) {
     mustGit(["add", "--", ...written]);
@@ -814,4 +892,5 @@ try {
   process.exitCode = 1;
 } finally {
   cleanupSigningOverride();
+  cleanupUpdaterManifest();
 }

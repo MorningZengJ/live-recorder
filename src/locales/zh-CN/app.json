@@ -23,7 +23,8 @@
     "unknownError": "未知错误",
     "jobSucceeded": "「{{title}}」已导出并加入资料库",
     "jobReplaced": "「{{title}}」已替换原录制",
-    "jobFailed": "「{{title}}」导出失败：{{error}}"
+    "jobFailed": "「{{title}}」导出失败：{{error}}",
+    "updateAvailable": "发现新版本 {{version}}，可在 设置 → 应用更新 中安装"
   },
   "nav": {
     "record": "录制",

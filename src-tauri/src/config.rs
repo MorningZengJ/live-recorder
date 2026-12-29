@@ -79,6 +79,7 @@ pub struct Settings {
     pub segment_seconds: u32,
     pub proxy: String,
     pub language: String,
+    pub auto_install_updates: bool,
 }
 
 impl Default for Settings {
@@ -100,6 +101,7 @@ impl Default for Settings {
             segment_seconds: 4,
             proxy: String::new(),
             language: crate::i18n::PREFERENCE_SYSTEM.to_string(),
+            auto_install_updates: false,
         }
     }
 }

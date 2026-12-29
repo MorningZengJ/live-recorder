@@ -102,6 +102,26 @@ app:
     en: "Could not determine the application data directory: %{error}"
     zh-CN: "无法确定应用数据目录: %{error}"
 
+app_update:
+  check_failed:
+    en: "Could not check for updates: %{error}"
+    zh-CN: "检查更新失败：%{error}"
+  install_failed:
+    en: "Could not install the update: %{error}"
+    zh-CN: "安装更新失败：%{error}"
+  not_found:
+    en: "No update is available"
+    zh-CN: "当前没有可用的更新"
+  busy:
+    en: "An update is already being downloaded or installed"
+    zh-CN: "已有更新正在下载或安装中"
+  recording_active:
+    en: "Stop all recordings before installing an update"
+    zh-CN: "请先停止所有录制再安装更新"
+  editor_active:
+    en: "Wait for running export jobs to finish before installing an update"
+    zh-CN: "请等待剪辑导出任务结束后再安装更新"
+
 commands:
   file_missing:
     en: "The file does not exist or its drive is not connected"

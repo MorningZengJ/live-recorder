@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import type {
+  AppUpdateInfo,
   Bootstrap,
   MediaInfo,
   Recording,
@@ -256,6 +257,7 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     segmentSeconds: 4,
     proxy: "",
     language: "zh-CN",
+    autoInstallUpdates: false,
   };
 
   return {
@@ -296,11 +298,13 @@ export interface MockAppOptions {
   mediaInfo?: Record<string, MediaInfo>;
   /** Mocked plugin store data; omitted commands fall back to empty results. */
   store?: MockStoreOptions;
+  /** Mocked application update returned by `app_update_check`. */
+  appUpdate?: AppUpdateInfo | null;
 }
 
 export async function setupMockApp(page: Page, options: MockAppOptions) {
   await page.addInitScript(
-    ({ bootstrap: initialBootstrap, mediaInfo, store }) => {
+    ({ bootstrap: initialBootstrap, mediaInfo, store, appUpdate }) => {
       const w = window as any;
       const state = {
         bootstrap: JSON.parse(JSON.stringify(initialBootstrap)),
@@ -315,6 +319,8 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         storeSearchCalls: [] as any[],
         storeIconCalls: [] as Array<{ repos: string[]; force: boolean }>,
         storeCheckUpdateCalls: [] as boolean[],
+        appUpdateCheckCalls: [] as boolean[],
+        appUpdateInstallCalls: 0,
         openedUrls: [] as string[],
       };
       w.__E2E_STATE__ = state;
@@ -483,6 +489,12 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
             case "store_check_updates":
               state.storeCheckUpdateCalls.push(Boolean(args.force));
               return clone(store?.updates ?? []);
+            case "app_update_check":
+              state.appUpdateCheckCalls.push(Boolean(args.force));
+              return appUpdate ? clone(appUpdate) : null;
+            case "app_update_install":
+              state.appUpdateInstallCalls += 1;
+              return null;
             case "open_external_url":
               state.openedUrls.push(String(args.url));
               return null;
@@ -512,7 +524,7 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
         unregisterListener() {},
       };
     },
-    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {}, store: options.store ?? null },
+    { bootstrap: options.bootstrap, mediaInfo: options.mediaInfo ?? {}, store: options.store ?? null, appUpdate: options.appUpdate ?? null },
   );
   page.on("pageerror", (error) => {
     throw error;

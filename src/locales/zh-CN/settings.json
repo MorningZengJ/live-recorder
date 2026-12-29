@@ -87,6 +87,42 @@
       "description": "有活动录制时阻止系统进入睡眠，避免直播源中断。"
     }
   },
+  "updates": {
+    "title": "应用更新",
+    "description": "检查并安装 Live Recorder 的新版本。",
+    "currentVersion": "当前版本 v{{version}}",
+    "availableBadge": "可更新 {{version}}",
+    "latestBadge": "最新",
+    "notChecked": "未检查",
+    "latestHint": "当前已是最新版本；进入此页面时会自动检查一次。",
+    "checkingHint": "正在检查是否有新版本…",
+    "availableHint": "发现新版本 {{version}}，下载安装后应用会自动重启。",
+    "check": "检查更新",
+    "availableTitle": "Live Recorder {{version}} 已发布",
+    "publishedAt": "发布时间 {{date}}",
+    "install": "下载并安装",
+    "recordingActive_other": "有 {{count}} 个录制任务进行中，请先停止后再安装更新。",
+    "progress": {
+      "starting": "正在准备更新…",
+      "downloading": "正在下载更新…",
+      "ready": "更新已下载",
+      "waiting": "等待任务结束（录制 {{recordings}}，导出 {{jobs}}）",
+      "installing": "正在安装更新，应用即将重启…",
+      "done": "更新完成",
+      "error": "更新失败"
+    },
+    "autoInstall": {
+      "title": "自动安装更新",
+      "description": "默认关闭。开启后，发现更新会先在后台下载，并在所有录制与导出任务结束后自动安装并重启。"
+    },
+    "toasts": {
+      "available": "发现新版本 {{version}}",
+      "upToDate": "当前已是最新版本"
+    },
+    "errors": {
+      "installFailed": "安装更新失败"
+    }
+  },
   "ffmpeg": {
     "title": "录制引擎 · ffmpeg",
     "description": "应用不内置 ffmpeg。可检测系统安装，或下载由应用管理的版本。",

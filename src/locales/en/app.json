@@ -23,7 +23,8 @@
     "unknownError": "Unknown error",
     "jobSucceeded": "“{{title}}” was exported and added to the library",
     "jobReplaced": "“{{title}}” replaced the original recording",
-    "jobFailed": "“{{title}}” export failed: {{error}}"
+    "jobFailed": "“{{title}}” export failed: {{error}}",
+    "updateAvailable": "Version {{version}} is available in Settings → Application updates"
   },
   "nav": {
     "record": "Record",

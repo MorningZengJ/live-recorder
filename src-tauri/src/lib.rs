@@ -19,6 +19,7 @@ pub mod plugins;
 pub mod recorder;
 pub mod state;
 pub mod store;
+pub mod update;
 pub mod util;
 
 use state::{request_quit, setup_tray, show_main_window, wire_callbacks, AppState};
@@ -42,6 +43,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -55,6 +57,7 @@ pub fn run() {
             state.recorder.start_orphan_recovery();
             crate::follows::spawn_scheduler(handle.clone(), state.clone());
             state::spawn_store_update_scheduler(handle.clone(), state.clone());
+            crate::update::spawn_startup_check(handle.clone(), state.clone());
             let warm_state = state.clone();
             let _ = std::thread::Builder::new()
                 .name("store-cache-warmup".into())
@@ -148,6 +151,8 @@ pub fn run() {
             commands::ffmpeg_use_version,
             commands::ffmpeg_redetect,
             commands::pick_ffmpeg_file,
+            commands::app_update_check,
+            commands::app_update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Live Recorder");

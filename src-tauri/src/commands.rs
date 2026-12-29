@@ -563,6 +563,12 @@ pub async fn save_settings(
     crate::net::set_proxy(Some(settings.proxy.clone()));
     crate::state::sync_keep_awake(&app);
     let _ = crate::state::rebuild_tray_menu(&app);
+    if settings.auto_install_updates {
+        let cached = state.updates.cached_info();
+        state
+            .updates
+            .maybe_schedule_auto_install(&app, &state, cached.as_ref());
+    }
     Ok(settings)
 }
 
@@ -1043,6 +1049,28 @@ pub async fn pick_ffmpeg_file(app: AppHandle) -> AppResult<Option<String>> {
         }
     })
     .await
+}
+
+#[tauri::command]
+pub async fn app_update_check(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> AppResult<Option<crate::update::AppUpdateInfo>> {
+    let state = state.inner().clone();
+    let info = state.updates.check(&app, force.unwrap_or(false)).await?;
+    if state.settings.read().auto_install_updates {
+        state
+            .updates
+            .maybe_schedule_auto_install(&app, &state, info.as_ref());
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn app_update_install(app: AppHandle, state: State<'_, Arc<AppState>>) -> AppResult<()> {
+    let state = state.inner().clone();
+    state.updates.install_now(&app, &state).await
 }
 
 #[cfg(test)]

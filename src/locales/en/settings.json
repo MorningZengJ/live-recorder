@@ -89,6 +89,43 @@
       "description": "Block sleep while recordings are active so the live source is not interrupted."
     }
   },
+  "updates": {
+    "title": "Application updates",
+    "description": "Check for and install new versions of Live Recorder.",
+    "currentVersion": "Current version v{{version}}",
+    "availableBadge": "Update {{version}}",
+    "latestBadge": "Latest",
+    "notChecked": "Not checked",
+    "latestHint": "You are up to date. Entering this page triggers an automatic check.",
+    "checkingHint": "Checking for a new version…",
+    "availableHint": "Version {{version}} is available; the app restarts automatically after installation.",
+    "check": "Check for updates",
+    "availableTitle": "Live Recorder {{version}} is available",
+    "publishedAt": "Published {{date}}",
+    "install": "Download and install",
+    "recordingActive_one": "{{count}} recording is in progress. Stop it before installing the update.",
+    "recordingActive_other": "{{count}} recordings are in progress. Stop them before installing the update.",
+    "progress": {
+      "starting": "Preparing update…",
+      "downloading": "Downloading update…",
+      "ready": "Update downloaded",
+      "waiting": "Waiting for tasks to finish (recordings {{recordings}}, exports {{jobs}})",
+      "installing": "Installing update; the app will restart shortly…",
+      "done": "Update complete",
+      "error": "Update failed"
+    },
+    "autoInstall": {
+      "title": "Automatically install updates",
+      "description": "Off by default. When enabled, updates download in the background and install automatically after all recordings and export jobs finish."
+    },
+    "toasts": {
+      "available": "Version {{version}} is available",
+      "upToDate": "You are already on the latest version"
+    },
+    "errors": {
+      "installFailed": "Could not install the update"
+    }
+  },
   "ffmpeg": {
     "title": "Recording engine · ffmpeg",
     "description": "ffmpeg is not bundled with the app. Detect a system installation or download a version managed by the app.",

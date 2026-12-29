@@ -9,6 +9,7 @@ use crate::plugins::manager::PluginManager;
 use crate::recorder::auto_record::AutoRecordService;
 use crate::recorder::manager::RecorderManager;
 use crate::store::github::StoreService;
+use crate::update::UpdateService;
 use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub recorder: Arc<RecorderManager>,
     pub auto_record: Arc<AutoRecordService>,
     pub editor: Arc<EditorManager>,
+    pub updates: Arc<UpdateService>,
     pub quitting: AtomicBool,
 }
 
@@ -90,6 +92,7 @@ impl AppState {
             recorder,
             auto_record,
             editor,
+            updates: Arc::new(UpdateService::new()),
             quitting: AtomicBool::new(false),
         }))
     }

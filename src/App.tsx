@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Trans, useTranslation } from "react-i18next";
 import { AlertTriangle, Loader2, Radio, RotateCw } from "lucide-react";
-import type { Bootstrap, EditJobView, PageKey, SessionView, SettingsTab } from "./lib/types";
+import type { AppUpdateInfo, Bootstrap, EditJobView, PageKey, SessionView, SettingsTab } from "./lib/types";
 import { api, normalizeError } from "./lib/ipc";
 import { Sidebar } from "./components/Sidebar";
 import { RecordPage } from "./pages/RecordPage";
@@ -199,6 +199,9 @@ export default function App() {
         }
       }),
       add<void>("app://confirm-quit", () => setConfirmQuitOpen(true)),
+      add<AppUpdateInfo>("app://update-available", (info) => {
+        notify("info", t("app:toasts.updateAvailable", { version: info.version }));
+      }),
     ];
 
     void Promise.all(setups);

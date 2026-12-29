@@ -29,6 +29,7 @@ export interface Settings {
   segmentSeconds: number;
   proxy: string;
   language: LanguagePreference;
+  autoInstallUpdates: boolean;
 }
 
 export interface PluginSource {
@@ -220,6 +221,23 @@ export interface FfmpegDownloadEvent {
   total: number;
   tag?: string;
   error?: string;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  version: string;
+  date?: string | null;
+  body?: string | null;
+}
+
+export interface AppUpdateProgress {
+  phase: "starting" | "downloading" | "ready" | "waiting" | "installing" | "done" | "cancelled" | "error";
+  downloaded: number;
+  total?: number | null;
+  version?: string | null;
+  recordings?: number;
+  editorJobs?: number;
+  error?: string | null;
 }
 
 export type FollowStatus = "live" | "offline" | "unknown";
