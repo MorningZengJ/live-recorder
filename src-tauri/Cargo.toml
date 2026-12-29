@@ -1,6 +1,6 @@
 [package]
 name = "live-recorder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Plugin-driven live stream recorder"
 authors = ["Live Recorder"]
 edition = "2021"
