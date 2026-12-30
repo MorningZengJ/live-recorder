@@ -36,6 +36,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { buildUpdaterDownloadUrl, githubAssetName } from "./release-assets.mjs";
+
 function fail(message) {
   console.error(`[release] ${message}`);
   process.exit(1);
@@ -620,6 +622,55 @@ function isUpdaterArtifact(file) {
   return name.endsWith(".app.tar.gz") && path.basename(path.dirname(file)) === "macos";
 }
 
+/**
+ * GitHub normalizes spaces in release asset file names to periods on upload.
+ * Rename local artifacts before upload so the file names stored on GitHub, the
+ * paths in latest.json, and the actual artifacts all agree; otherwise the
+ * in-app updater downloads a URL that GitHub does not have and fails with 404.
+ */
+function normalizeReleaseAssetNames(artifacts) {
+  return artifacts.map((file) => {
+    const name = path.basename(file);
+    const normalized = githubAssetName(name);
+    if (normalized === name) return file;
+    const target = path.join(path.dirname(file), normalized);
+    if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+    fs.renameSync(file, target);
+    console.log(`[release] renamed artifact ${name} -> ${normalized}`);
+    return target;
+  });
+}
+
+/** Fail loudly if GitHub stored an asset under a different name than expected. */
+function verifyReleaseAssets(tag, artifacts, manifestPath) {
+  const view = run("gh", ["release", "view", tag, "--json", "assets"], { cwd: root });
+  if (!view.ok) {
+    throw new Error(`gh release view ${tag} failed: ${(view.stderr || view.stdout).trim()}`);
+  }
+  const assets = JSON.parse(view.stdout).assets ?? [];
+  const storedNames = new Set(assets.map((asset) => asset.name));
+
+  for (const file of [...artifacts, ...(manifestPath ? [manifestPath] : [])]) {
+    const name = path.basename(file);
+    if (!storedNames.has(name)) {
+      throw new Error(
+        `release ${tag} asset mismatch: expected "${name}" but the release contains [${[...storedNames].join(", ")}]`,
+      );
+    }
+  }
+
+  if (manifestPath) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const url = manifest.platforms["windows-x86_64"]?.url;
+    const assetName = decodeURIComponent(String(url ?? "").split("/").pop() ?? "");
+    if (assetName && !storedNames.has(assetName)) {
+      throw new Error(
+        `release ${tag} updater URL asset mismatch: latest.json references "${assetName}" but the release contains [${[...storedNames].join(", ")}]`,
+      );
+    }
+  }
+}
+
 function walkFiles(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -724,8 +775,14 @@ function prepareUpdaterManifest(artifacts) {
     throw new Error("could not determine the GitHub repository from git remote 'origin'");
   }
 
-  const assetName = path.basename(artifact);
-  const downloadUrl = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(assetName)}`;
+  const rawAssetName = path.basename(artifact);
+  if (/\s/.test(rawAssetName)) {
+    throw new Error(
+      `updater artifact name still contains whitespace after normalization: ${path.relative(root, artifact)}`,
+    );
+  }
+  const assetName = githubAssetName(rawAssetName);
+  const downloadUrl = buildUpdaterDownloadUrl(repo, tag, assetName);
   const manifest = {
     version,
     notes: fs.readFileSync(notesFile, "utf8"),
@@ -835,13 +892,14 @@ try {
     }
   }
 
-  const artifacts = collectArtifacts(buildStart);
+  let artifacts = collectArtifacts(buildStart);
   if (buildSteps.includes("tauri") && artifacts.length === 0) {
     throw new Error("tauri build completed but no installer artifacts were found under src-tauri/target/release/bundle");
   }
   if (buildSteps.includes("pack") && artifacts.length === 0) {
     throw new Error("npm run pack completed but no fresh archive artifacts were found");
   }
+  artifacts = normalizeReleaseAssetNames(artifacts);
   const updaterManifest = prepareUpdaterManifest(artifacts);
   if (updaterManifest) artifacts.push(updaterManifest);
 
@@ -871,6 +929,7 @@ try {
         `  gh release create ${tag}${artifacts.length ? " " + artifacts.map((a) => path.relative(root, a)).join(" ") : ""} --title "${title}" --verify-tag --notes-file "${notesFile}"`,
     );
   }
+  if (updaterManifest) verifyReleaseAssets(tag, artifacts, updaterManifest);
   const releaseUrl = result.stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
   console.log(`[release] released ${tag}${releaseUrl ? `: ${releaseUrl}` : ""}`);
   if (artifacts.length) {
