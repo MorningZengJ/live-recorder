@@ -5,7 +5,7 @@ import { AlertTriangle, Check, Info, Loader2, X, XCircle } from "lucide-react";
 import { cx } from "../lib/format";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "outline-danger";
-type ButtonSize = "sm" | "md" | "lg" | "icon";
+type ButtonSize = "xs" | "sm" | "md" | "lg" | "icon";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -37,6 +37,7 @@ export function Button({
       "border border-rec-500/40 text-rec-400 hover:bg-rec-500/10 hover:border-rec-500/60",
   };
   const sizes: Record<ButtonSize, string> = {
+    xs: "h-7 px-2.5 text-[11px]",
     sm: "h-8 px-3 text-xs",
     md: "h-10 px-4 text-[13px]",
     lg: "h-11 px-5 text-sm",

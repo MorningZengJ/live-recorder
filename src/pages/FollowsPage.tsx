@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
+  ChevronDown,
   Clock3,
   Heart,
   Puzzle,
@@ -544,7 +545,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                       <Puzzle size={13} className="shrink-0 text-paper/45" />
                     )}
                     <h2
-                      className="truncate font-display text-[13px] font-semibold text-paper/85"
+                      className="min-w-0 truncate font-display text-[13px] font-semibold text-paper/85"
                       title={group.plugin?.id ?? group.key}
                     >
                       {group.name}
@@ -557,7 +558,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                         {t("common:disabled")}
                       </span>
                     )}
-                    <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5">
                       <IntervalControl
                         groupName={group.name}
                         seconds={group.refreshIntervalSeconds}
@@ -574,7 +575,6 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                         icon={
                           groupRefreshingKey !== group.key ? <RefreshCw size={12} /> : undefined
                         }
-                        className="h-7"
                       >
                         {t("group.refresh")}
                       </Button>
@@ -624,7 +624,15 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
   );
 }
 
-/** Per-plugin-group refresh interval selector (presets + custom minutes). */
+/** Initial/fallback minute text for the custom interval editor. */
+function intervalMinutesInput(seconds: number): string {
+  return String(Math.max(1, Math.round((seconds > 0 ? seconds : DEFAULT_REFRESH_SECONDS) / 60)));
+}
+
+/**
+ * Per-plugin-group refresh interval selector: a pill-styled native select (presets + custom)
+ * that swaps to a single-line inline editor for custom minutes so the group header keeps one row.
+ */
 function IntervalControl({
   groupName,
   seconds,
@@ -641,48 +649,102 @@ function IntervalControl({
   const { t } = useTranslation(["follows", "common"]);
   const isPreset = INTERVAL_PRESETS.some((p) => p.value === seconds);
   const [customOpen, setCustomOpen] = useState(!isPreset);
-  const [customMinutes, setCustomMinutes] = useState(() =>
-    String(Math.max(1, Math.round((seconds > 0 ? seconds : DEFAULT_REFRESH_SECONDS) / 60))),
-  );
+  const [customMinutes, setCustomMinutes] = useState(() => intervalMinutesInput(seconds));
+  const [customInvalid, setCustomInvalid] = useState(false);
 
   useEffect(() => {
     setCustomOpen(!INTERVAL_PRESETS.some((p) => p.value === seconds));
+    setCustomMinutes(intervalMinutesInput(seconds));
+    setCustomInvalid(false);
   }, [seconds]);
+
+  const closeCustom = () => {
+    setCustomOpen(false);
+    setCustomInvalid(false);
+    setCustomMinutes(intervalMinutesInput(seconds));
+  };
 
   const applyCustom = () => {
     const minutes = Number(customMinutes);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 10080) {
+      setCustomInvalid(true);
       onInvalid();
       return;
     }
+    setCustomInvalid(false);
     onChange(Math.round(minutes * 60));
   };
 
-  const selectValue = customOpen || !isPreset ? "custom" : String(seconds);
-  const intervalLabel = formatInterval(seconds, t);
+  if (customOpen) {
+    return (
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy) applyCustom();
+        }}
+        className={cx(
+          "flex h-8 items-center gap-1.5 rounded-xl border bg-black/30 pl-2.5 pr-1 transition-[border-color,box-shadow] duration-150 focus-within:shadow-[0_0_0_3px_rgba(255,75,62,0.14)]",
+          customInvalid
+            ? "border-rec-400/60 focus-within:border-rec-400/70"
+            : "border-white/[0.09] focus-within:border-rec-400/60",
+        )}
+      >
+        <Clock3 size={12} className="shrink-0 text-paper/45" aria-hidden="true" />
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={10080}
+          value={customMinutes}
+          disabled={busy}
+          aria-invalid={customInvalid || undefined}
+          onChange={(e) => {
+            setCustomMinutes(e.target.value);
+            setCustomInvalid(false);
+          }}
+          className="h-7 w-[44px] shrink-0 appearance-none bg-transparent px-1 text-right font-mono text-[12px] tabular-nums text-paper outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none disabled:opacity-55"
+          aria-label={t("interval.customMinutesAria")}
+        />
+        <span className="shrink-0 text-[11px] text-muted">{t("interval.minutesUnit")}</span>
+        <Button type="submit" size="xs" variant="secondary" loading={busy}>
+          {t("common:actions.apply")}
+        </Button>
+        <button
+          type="button"
+          onClick={closeCustom}
+          disabled={busy}
+          aria-label={t("common:actions.cancel")}
+          title={t("common:actions.cancel")}
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-muted/80 transition-colors hover:bg-white/[0.07] hover:text-paper disabled:opacity-45"
+        >
+          <X size={12} />
+        </button>
+      </form>
+    );
+  }
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="inline-flex shrink-0 items-center gap-1 text-muted" title={intervalLabel}>
-        <Clock3 size={11} />
-        <span className="sr-only">{intervalLabel}</span>
-      </span>
+    <div className="relative inline-flex h-8 shrink-0 items-center">
+      <Clock3
+        size={12}
+        className="pointer-events-none absolute left-2.5 text-paper/45"
+        aria-hidden="true"
+      />
       <select
-        value={selectValue}
+        value={isPreset ? String(seconds) : "custom"}
         disabled={busy}
         onChange={(e) => {
           const value = e.target.value;
           if (value === "custom") {
-            if (seconds > 0) {
-              setCustomMinutes(String(Math.max(1, Math.round(seconds / 60))));
-            }
+            setCustomMinutes(intervalMinutesInput(seconds));
+            setCustomInvalid(false);
             setCustomOpen(true);
             return;
           }
-          setCustomOpen(false);
           onChange(Number(value));
         }}
-        className="input-base h-7 min-w-[110px] py-0 text-[11px]"
+        className="input-base h-8 w-auto appearance-none py-0 pl-8 pr-7 text-[12px]"
         aria-label={t("group.intervalAria", { group: groupName })}
       >
         {INTERVAL_PRESETS.map((preset) => (
@@ -694,33 +756,11 @@ function IntervalControl({
         ))}
         <option value="custom">{t("interval.custom")}</option>
       </select>
-      {customOpen && (
-        <>
-          <input
-            type="number"
-            min={1}
-            max={10080}
-            value={customMinutes}
-            disabled={busy}
-            onChange={(e) => setCustomMinutes(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !busy) applyCustom();
-            }}
-            className="input-base h-7 w-[64px] py-0 font-mono text-[11px]"
-            aria-label={t("interval.customMinutesAria")}
-          />
-          <span className="text-[10.5px] text-muted">{t("interval.minutesUnit")}</span>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={busy}
-            onClick={applyCustom}
-            className="h-7"
-          >
-            {t("common:actions.apply")}
-          </Button>
-        </>
-      )}
+      <ChevronDown
+        size={12}
+        className="pointer-events-none absolute right-2.5 text-paper/45"
+        aria-hidden="true"
+      />
     </div>
   );
 }

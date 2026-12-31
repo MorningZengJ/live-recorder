@@ -190,3 +190,75 @@ test("关注：按插件分组统一设置刷新间隔、分组刷新与刷新�
   await page.getByRole("button", { name: "刷新全部" }).click();
   await expect(page.getByText("已刷新 3 个关注项")).toBeVisible();
 });
+
+test("关注：分组自定义刷新间隔在单行内编辑", async ({ page }) => {
+  const bootstrap = buildBootstrap("http://127.0.0.1:9", []);
+  bootstrap.plugins = [
+    {
+      id: "dev.test.follows",
+      name: "Follows Test",
+      version: "1.0.0",
+      apiVersion: 1,
+      matchPatterns: [],
+      networkPermissions: [],
+      approvedNetwork: [],
+      enabled: true,
+      order: 0,
+      source: { kind: "local" },
+      generation: 1,
+      loaded: true,
+      issue: null,
+    },
+  ];
+  bootstrap.follows = [
+    followFixture({ id: "follow-1", title: "主播放手", pluginId: "dev.test.follows", pluginName: "Follows Test" }) as any,
+  ];
+  bootstrap.followGroupSettings = [{ pluginId: "dev.test.follows", refreshIntervalSeconds: 1800 }];
+  await setupMockApp(page, { bootstrap });
+  await page.goto("/");
+
+  await page.locator("nav button").filter({ hasText: "关注" }).click();
+  const section = page.locator("section").filter({ hasText: "Follows Test" }).first();
+  const header = section.locator("div").first();
+  const intervalSelect = section.getByLabel("「Follows Test」分组刷新间隔");
+
+  // Selecting "custom" swaps the select for a single-line editor without growing the header.
+  const headerHeightBefore = (await header.boundingBox())!.height;
+  await intervalSelect.selectOption("custom");
+  const minutesInput = section.getByLabel("自定义刷新间隔（分钟）");
+  await expect(minutesInput).toHaveValue("30");
+  await expect(section.getByLabel("「Follows Test」分组刷新间隔")).toHaveCount(0);
+  expect((await header.boundingBox())!.height).toBe(headerHeightBefore);
+
+  // Out-of-range values are rejected and flagged on the input.
+  await minutesInput.fill("0");
+  await section.getByRole("button", { name: "应用" }).click();
+  await expect(page.getByText("自定义刷新间隔需在 1 分钟到 7 天（10080 分钟）之间")).toBeVisible();
+  await expect(minutesInput).toHaveAttribute("aria-invalid", "true");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__E2E_STATE__.bootstrap.followGroupSettings[0].refreshIntervalSeconds,
+      ),
+    )
+    .toBe(1800);
+
+  // Cancel restores the preset select without changing the stored interval.
+  await section.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(section.getByLabel("「Follows Test」分组刷新间隔")).toHaveValue("1800");
+
+  // Entering valid minutes (via Enter) saves the custom interval.
+  await intervalSelect.selectOption("custom");
+  await minutesInput.fill("75");
+  await minutesInput.press("Enter");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).__E2E_STATE__.bootstrap.followGroupSettings[0].refreshIntervalSeconds,
+      ),
+    )
+    .toBe(4500);
+  // A custom (non-preset) interval keeps the inline editor open with the saved value.
+  await expect(minutesInput).toHaveValue("75");
+  await expect(section.locator("article")).toContainText("每 1.3 小时刷新");
+});
