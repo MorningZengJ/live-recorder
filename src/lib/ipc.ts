@@ -8,8 +8,10 @@ import type {
   ExportRequest,
   FfmpegStatus,
   FfmpegUpdateInfo,
+  FollowGroupSetting,
   FollowItem,
   FollowMutationResult,
+  FollowRefreshSummary,
   LanguageView,
   LoadedPluginView,
   MediaInfo,
@@ -78,9 +80,12 @@ export const api = {
   editorListJobs: () => invoke<EditJobView[]>("editor_list_jobs"),
   followAdd: (url: string) => invoke<FollowMutationResult>("follow_add", { url }),
   followRefresh: (id: string) => invoke<FollowMutationResult>("follow_refresh", { id }),
+  followRefreshGroup: (pluginId: string | null) =>
+    invoke<FollowRefreshSummary>("follow_refresh_group", { pluginId }),
+  followRefreshAll: () => invoke<FollowRefreshSummary>("follow_refresh_all"),
   followRemove: (id: string) => invoke<void>("follow_remove", { id }),
-  followSetInterval: (id: string, intervalSeconds: number) =>
-    invoke<FollowItem>("follow_set_interval", { id, intervalSeconds }),
+  followSetGroupInterval: (pluginId: string | null, intervalSeconds: number) =>
+    invoke<FollowGroupSetting>("follow_set_group_interval", { pluginId, intervalSeconds }),
   followSetAutoRecord: (id: string, enabled: boolean) =>
     invoke<FollowItem>("follow_set_auto_record", { id, enabled }),
   followStartRecording: (id: string) => invoke<SessionView>("follow_start_recording", { id }),

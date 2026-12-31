@@ -1,7 +1,8 @@
 {
   "header": {
     "title": "Follows",
-    "description": "Followed channels saved on this device. Covers are cached locally (refreshed every 24 hours), live status is refreshed in the background at each item's configured interval, and each streamer can enable record when live. Resolve a link on the Record page to add a follow."
+    "description": "Followed channels saved on this device. Covers are cached locally (refreshed every 24 hours), live status is refreshed in the background at the interval set for each plugin group, and you can refresh a group or everything at once; record when live stays per streamer. Resolve a link on the Record page to add a follow.",
+    "refreshAll": "Refresh all"
   },
   "counts": {
     "follows_one": "{{count}} follow",
@@ -11,7 +12,7 @@
   },
   "empty": {
     "title": "No followed streamers yet",
-    "description": "Paste a live link on the Record page and resolve it, then click Follow on the result card. If the streamer is offline, you can still follow from the resolution error prompt. Follow links are stored on this device and covers are downloaded and cached; live status can refresh in the background at a per-item interval."
+    "description": "Paste a live link on the Record page and resolve it, then click Follow on the result card. If the streamer is offline, you can still follow from the resolution error prompt. Follow links are stored on this device and covers are downloaded and cached; live status refreshes in the background at the interval set for each plugin group."
   },
   "filters": {
     "pluginFilterAria": "Filter by plugin",
@@ -33,6 +34,10 @@
   "plugin": {
     "unknown": "Unknown plugin"
   },
+  "group": {
+    "intervalAria": "Refresh interval for the “{{group}}” group",
+    "refresh": "Refresh group"
+  },
   "interval": {
     "presets": {
       "off": "Off",
@@ -49,7 +54,6 @@
     "days_one": "Refreshes every day",
     "days_other": "Refreshes every {{count}} days",
     "custom": "Custom…",
-    "intervalAria": "Scheduled refresh interval",
     "customMinutesAria": "Custom refresh interval (minutes)",
     "minutesUnit": "min",
     "customRangeError": "Custom refresh interval must be between 1 minute and 7 days (10080 minutes)"
@@ -62,27 +66,38 @@
     "neverChecked": "Never checked",
     "refresh": "Refresh",
     "record": "Record now",
+    "stop": "Stop",
+    "stopping": "Stopping…",
+    "finalizing": "Finalizing…",
     "unfollowAria": "Unfollow",
     "autoRecord": "Record when live",
-    "autoRecordHint": "Checks live status at the follow's refresh interval; starts recording automatically and merges interruptions or brief offline gaps in the same broadcast.",
-    "autoRecordNeedsInterval": "Choose a refresh interval before enabling record when live.",
+    "autoRecordHint": "Checks live status at the “{{group}}” group's refresh interval; starts recording automatically and merges interruptions or brief offline gaps in the same broadcast.",
+    "autoRecordNeedsInterval": "Set a refresh interval for the plugin group before enabling record when live.",
     "autoRecordSuppressed": "Auto-record was stopped manually for this broadcast; it re-arms after the streamer goes offline.",
     "autoRecordAria": "Record “{{title}}” when live"
   },
   "toasts": {
     "refreshed": "Refreshed “{{title}}”",
     "recordingStarted": "Started recording “{{title}}”",
+    "stopping": "Stopping the recording and merging the video…",
     "autoRecordOn": "Record when live enabled for “{{title}}”",
     "autoRecordOff": "Record when live disabled for “{{title}}”",
-    "intervalSet": {
-      "minutes_one": "Scheduled refresh set to every minute",
-      "minutes_other": "Scheduled refresh set to every {{count}} minutes",
-      "hours_one": "Scheduled refresh set to every hour",
-      "hours_other": "Scheduled refresh set to every {{count}} hours",
-      "days_one": "Scheduled refresh set to every day",
-      "days_other": "Scheduled refresh set to every {{count}} days"
+    "groupIntervalSet": {
+      "minutes_one": "“{{group}}” now refreshes every minute",
+      "minutes_other": "“{{group}}” now refreshes every {{count}} minutes",
+      "hours_one": "“{{group}}” now refreshes every hour",
+      "hours_other": "“{{group}}” now refreshes every {{count}} hours",
+      "days_one": "“{{group}}” now refreshes every day",
+      "days_other": "“{{group}}” now refreshes every {{count}} days"
     },
-    "intervalOff": "Scheduled refresh turned off",
+    "groupIntervalOff": "Scheduled refresh turned off for “{{group}}”",
+    "groupRefreshed_one": "Refreshed {{count}} follow in “{{group}}”",
+    "groupRefreshed_other": "Refreshed {{count}} follows in “{{group}}”",
+    "allRefreshed_one": "Refreshed {{count}} follow",
+    "allRefreshed_other": "Refreshed {{count}} follows",
+    "refreshBusy": "A refresh is already running. Please try again later.",
+    "refreshPartial_one": "Refreshed {{count}} follow, {{failed}} failed",
+    "refreshPartial_other": "Refreshed {{count}} follows, {{failed}} failed",
     "unfollowed": "Unfollowed “{{title}}”"
   },
   "confirmRemove": {

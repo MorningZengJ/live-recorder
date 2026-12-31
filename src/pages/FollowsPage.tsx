@@ -8,13 +8,23 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Square,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
-import type { Bootstrap, FollowItem, FollowStatus, LoadedPluginView } from "../lib/types";
+import type {
+  Bootstrap,
+  FollowGroupSetting,
+  FollowItem,
+  FollowRefreshSummary,
+  FollowStatus,
+  LoadedPluginView,
+  SessionView,
+} from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
-import { cx, formatRelative } from "../lib/format";
+import { cx, formatDuration, formatRelative, isActiveStatus } from "../lib/format";
+import { SessionStatusBadge } from "../components/SessionStatusBadge";
 import {
   Badge,
   Button,
@@ -33,6 +43,7 @@ interface FollowsPageProps {
 type FollowsTFunction = TFunction<readonly ["follows", "common"]>;
 type IntervalPresetKey = "interval.presets.off" | "interval.presets.minutes" | "interval.presets.hours";
 
+const DEFAULT_REFRESH_SECONDS = 1800;
 const INTERVAL_PRESETS: Array<{ value: number; labelKey: IntervalPresetKey; count?: number }> = [
   { value: 0, labelKey: "interval.presets.off" },
   { value: 60, labelKey: "interval.presets.minutes", count: 1 },
@@ -58,6 +69,16 @@ const STATUS_TABS: Array<{
   { key: "offline", labelKey: "status.offline" },
   { key: "unknown", labelKey: "status.unknown" },
 ];
+
+interface FollowGroup {
+  /** `null` is the unknown-plugin group. */
+  pluginId: string | null;
+  key: string;
+  name: string;
+  plugin?: LoadedPluginView;
+  items: FollowItem[];
+  refreshIntervalSeconds: number;
+}
 
 function intervalParts(seconds: number): { unit: "minutes" | "hours" | "days"; count: number } {
   if (seconds < 3600) {
@@ -89,6 +110,16 @@ function pluginNameOf(follow: FollowItem, plugins: LoadedPluginView[], t: Follow
   return follow.pluginName || t("plugin.unknown");
 }
 
+/**
+ * Active session (including finalizing) for a follow. Mirrors the backend's
+ * `active_session_view_for_follow` matching rule: follow id or source URL.
+ */
+function activeSessionForFollow(sessions: SessionView[], follow: FollowItem): SessionView | undefined {
+  return sessions.find(
+    (s) => isActiveStatus(s.status) && (s.followId === follow.id || s.url === follow.url),
+  );
+}
+
 export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) {
   const { t, i18n } = useTranslation(["follows", "common"]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -96,13 +127,18 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
   const [query, setQuery] = useState("");
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [startingId, setStartingId] = useState<string | null>(null);
-  const [intervalBusyId, setIntervalBusyId] = useState<string | null>(null);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [groupIntervalBusyKey, setGroupIntervalBusyKey] = useState<string | null>(null);
+  const [groupRefreshingKey, setGroupRefreshingKey] = useState<string | null>(null);
+  const [refreshAllBusy, setRefreshAllBusy] = useState(false);
   const [autoBusyId, setAutoBusyId] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FollowItem | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const follows = bootstrap.follows;
   const plugins = bootstrap.plugins;
+  const sessions = bootstrap.sessions;
+  const groupSettings = bootstrap.followGroupSettings;
 
   const counts = useMemo(
     () => ({
@@ -152,11 +188,20 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
     return order;
   }, [pluginOptions]);
 
-  const groups = useMemo(() => {
-    const map = new Map<
-      string,
-      { id: string; name: string; plugin?: LoadedPluginView; items: FollowItem[] }
-    >();
+  const groupIntervalOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const setting of groupSettings) {
+      map.set(setting.pluginId ?? UNKNOWN_PLUGIN_KEY, setting.refreshIntervalSeconds);
+    }
+    return (pluginId: string | null, items: FollowItem[]): number => {
+      const stored = map.get(pluginId ?? UNKNOWN_PLUGIN_KEY);
+      if (stored !== undefined) return stored;
+      return items[0]?.refreshIntervalSeconds ?? DEFAULT_REFRESH_SECONDS;
+    };
+  }, [groupSettings]);
+
+  const groups = useMemo<FollowGroup[]>(() => {
+    const map = new Map<string, FollowGroup>();
     for (const follow of filtered) {
       const id = pluginKeyOf(follow);
       const existing = map.get(id);
@@ -165,18 +210,29 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
         continue;
       }
       const plugin = follow.pluginId ? plugins.find((p) => p.id === follow.pluginId) : undefined;
-      map.set(id, { id, name: pluginNameOf(follow, plugins, t), plugin, items: [follow] });
+      map.set(id, {
+        pluginId: follow.pluginId ?? null,
+        key: id,
+        name: pluginNameOf(follow, plugins, t),
+        plugin,
+        items: [follow],
+        refreshIntervalSeconds: 0,
+      });
     }
-    return [...map.values()].sort((a, b) => {
-      const aUnknown = a.id === UNKNOWN_PLUGIN_KEY;
-      const bUnknown = b.id === UNKNOWN_PLUGIN_KEY;
+    const list = [...map.values()].map((group) => ({
+      ...group,
+      refreshIntervalSeconds: groupIntervalOf(group.pluginId, group.items),
+    }));
+    return list.sort((a, b) => {
+      const aUnknown = a.key === UNKNOWN_PLUGIN_KEY;
+      const bUnknown = b.key === UNKNOWN_PLUGIN_KEY;
       if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
       return (
-        (pluginOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-        (pluginOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+        (pluginOrder.get(a.key) ?? Number.MAX_SAFE_INTEGER) -
+        (pluginOrder.get(b.key) ?? Number.MAX_SAFE_INTEGER)
       );
     });
-  }, [filtered, plugins, t, pluginOrder]);
+  }, [filtered, plugins, t, pluginOrder, groupIntervalOf]);
 
   const filtersActive = statusFilter !== "all" || pluginFilter !== "all" || query.trim() !== "";
 
@@ -184,6 +240,30 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
     setStatusFilter("all");
     setPluginFilter("all");
     setQuery("");
+  };
+
+  const notifyRefreshSummary = (
+    summary: FollowRefreshSummary,
+    successKey: "toasts.groupRefreshed" | "toasts.allRefreshed",
+    successValues: Record<string, unknown>,
+  ) => {
+    if (summary.total === 0) return;
+    if (summary.refreshed === 0 && summary.skipped > 0) {
+      notify("info", t("toasts.refreshBusy"));
+      return;
+    }
+    if (summary.failed > 0) {
+      notify(
+        "info",
+        t("toasts.refreshPartial", {
+          ...successValues,
+          count: summary.refreshed,
+          failed: summary.failed,
+        }),
+      );
+      return;
+    }
+    notify("success", t(successKey, { ...successValues, count: summary.refreshed }));
   };
 
   const refreshFollow = async (follow: FollowItem) => {
@@ -203,6 +283,32 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
     }
   };
 
+  const refreshGroup = async (group: FollowGroup) => {
+    setGroupRefreshingKey(group.key);
+    try {
+      const summary = await api.followRefreshGroup(group.pluginId);
+      notifyRefreshSummary(summary, "toasts.groupRefreshed", { group: group.name });
+      onRefresh();
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+    } finally {
+      setGroupRefreshingKey(null);
+    }
+  };
+
+  const refreshAll = async () => {
+    setRefreshAllBusy(true);
+    try {
+      const summary = await api.followRefreshAll();
+      notifyRefreshSummary(summary, "toasts.allRefreshed", {});
+      onRefresh();
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+    } finally {
+      setRefreshAllBusy(false);
+    }
+  };
+
   const startRecording = async (follow: FollowItem) => {
     if (startingId !== null) return;
     setStartingId(follow.id);
@@ -218,21 +324,36 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
     }
   };
 
-  const setIntervalFor = async (follow: FollowItem, seconds: number) => {
-    setIntervalBusyId(follow.id);
+  const stopSession = async (session: SessionView) => {
+    setStoppingId(session.id);
     try {
-      await api.followSetInterval(follow.id, seconds);
+      await api.stopRecording(session.id);
+      notify("info", t("toasts.stopping"));
+    } catch (e) {
+      notify("error", normalizeError(e).message);
+    } finally {
+      setStoppingId(null);
+    }
+  };
+
+  const setGroupInterval = async (group: FollowGroup, seconds: number) => {
+    setGroupIntervalBusyKey(group.key);
+    try {
+      await api.followSetGroupInterval(group.pluginId, seconds);
       if (seconds === 0) {
-        notify("success", t("toasts.intervalOff"));
+        notify("success", t("toasts.groupIntervalOff", { group: group.name }));
       } else {
         const { unit, count } = intervalParts(seconds);
-        notify("success", t(`toasts.intervalSet.${unit}`, { count }));
+        notify(
+          "success",
+          t(`toasts.groupIntervalSet.${unit}`, { group: group.name, count }),
+        );
       }
       onRefresh();
     } catch (e) {
       notify("error", normalizeError(e).message);
     } finally {
-      setIntervalBusyId(null);
+      setGroupIntervalBusyKey(null);
     }
   };
 
@@ -277,12 +398,23 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
         title={t("header.title")}
         description={t("header.description")}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone="outline">{t("counts.follows", { count: follows.length })}</Badge>
             {counts.live > 0 && (
               <Badge tone="rec" dot>
                 {t("counts.live", { count: counts.live })}
               </Badge>
+            )}
+            {follows.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={refreshAllBusy}
+                onClick={refreshAll}
+                icon={!refreshAllBusy ? <RefreshCw size={13} /> : undefined}
+              >
+                {t("header.refreshAll")}
+              </Button>
             )}
           </div>
         }
@@ -400,8 +532,8 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
           ) : (
             <div className="mt-4 flex flex-col gap-5">
               {groups.map((group) => (
-                <section key={group.id}>
-                  <div className="mb-2 flex items-center gap-2 px-0.5">
+                <section key={group.key}>
+                  <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 px-0.5">
                     {group.plugin?.iconDataUrl ? (
                       <img
                         src={group.plugin.iconDataUrl}
@@ -413,7 +545,7 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                     )}
                     <h2
                       className="truncate font-display text-[13px] font-semibold text-paper/85"
-                      title={group.plugin?.id ?? group.id}
+                      title={group.plugin?.id ?? group.key}
                     >
                       {group.name}
                     </h2>
@@ -425,25 +557,51 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
                         {t("common:disabled")}
                       </span>
                     )}
+                    <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                      <IntervalControl
+                        groupName={group.name}
+                        seconds={group.refreshIntervalSeconds}
+                        busy={groupIntervalBusyKey === group.key}
+                        onChange={(seconds) => setGroupInterval(group, seconds)}
+                        onInvalid={() => notify("error", t("interval.customRangeError"))}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={groupRefreshingKey === group.key}
+                        disabled={groupRefreshingKey !== null}
+                        onClick={() => refreshGroup(group)}
+                        icon={
+                          groupRefreshingKey !== group.key ? <RefreshCw size={12} /> : undefined
+                        }
+                        className="h-7"
+                      >
+                        {t("group.refresh")}
+                      </Button>
+                    </div>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {group.items.map((follow) => (
-                      <FollowCard
-                        key={follow.id}
-                        follow={follow}
-                        refreshing={refreshingId === follow.id}
-                        starting={startingId === follow.id}
-                        recordBusy={startingId !== null}
-                        intervalBusy={intervalBusyId === follow.id}
-                        autoBusy={autoBusyId === follow.id}
-                        onRefresh={refreshFollow}
-                        onSetInterval={setIntervalFor}
-                        onSetAutoRecord={setAutoRecordFor}
-                        onRemove={setRemoveTarget}
-                        onRecord={startRecording}
-                        notify={notify}
-                      />
-                    ))}
+                    {group.items.map((follow) => {
+                      const session = activeSessionForFollow(sessions, follow);
+                      return (
+                        <FollowCard
+                          key={follow.id}
+                          follow={follow}
+                          groupName={group.name}
+                          session={session}
+                          stopping={session !== undefined && stoppingId === session.id}
+                          refreshing={refreshingId === follow.id}
+                          starting={startingId === follow.id}
+                          recordBusy={startingId !== null}
+                          autoBusy={autoBusyId === follow.id}
+                          onRefresh={refreshFollow}
+                          onSetAutoRecord={setAutoRecordFor}
+                          onRemove={setRemoveTarget}
+                          onRecord={startRecording}
+                          onStop={stopSession}
+                        />
+                      );
+                    })}
                   </div>
                 </section>
               ))}
@@ -466,50 +624,144 @@ export function FollowsPage({ bootstrap, onRefresh, notify }: FollowsPageProps) 
   );
 }
 
+/** Per-plugin-group refresh interval selector (presets + custom minutes). */
+function IntervalControl({
+  groupName,
+  seconds,
+  busy,
+  onChange,
+  onInvalid,
+}: {
+  groupName: string;
+  seconds: number;
+  busy: boolean;
+  onChange: (seconds: number) => void;
+  onInvalid: () => void;
+}) {
+  const { t } = useTranslation(["follows", "common"]);
+  const isPreset = INTERVAL_PRESETS.some((p) => p.value === seconds);
+  const [customOpen, setCustomOpen] = useState(!isPreset);
+  const [customMinutes, setCustomMinutes] = useState(() =>
+    String(Math.max(1, Math.round((seconds > 0 ? seconds : DEFAULT_REFRESH_SECONDS) / 60))),
+  );
+
+  useEffect(() => {
+    setCustomOpen(!INTERVAL_PRESETS.some((p) => p.value === seconds));
+  }, [seconds]);
+
+  const applyCustom = () => {
+    const minutes = Number(customMinutes);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 10080) {
+      onInvalid();
+      return;
+    }
+    onChange(Math.round(minutes * 60));
+  };
+
+  const selectValue = customOpen || !isPreset ? "custom" : String(seconds);
+  const intervalLabel = formatInterval(seconds, t);
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="inline-flex shrink-0 items-center gap-1 text-muted" title={intervalLabel}>
+        <Clock3 size={11} />
+        <span className="sr-only">{intervalLabel}</span>
+      </span>
+      <select
+        value={selectValue}
+        disabled={busy}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (value === "custom") {
+            if (seconds > 0) {
+              setCustomMinutes(String(Math.max(1, Math.round(seconds / 60))));
+            }
+            setCustomOpen(true);
+            return;
+          }
+          setCustomOpen(false);
+          onChange(Number(value));
+        }}
+        className="input-base h-7 min-w-[110px] py-0 text-[11px]"
+        aria-label={t("group.intervalAria", { group: groupName })}
+      >
+        {INTERVAL_PRESETS.map((preset) => (
+          <option key={preset.value} value={preset.value}>
+            {preset.count === undefined
+              ? t(preset.labelKey)
+              : t(preset.labelKey, { count: preset.count })}
+          </option>
+        ))}
+        <option value="custom">{t("interval.custom")}</option>
+      </select>
+      {customOpen && (
+        <>
+          <input
+            type="number"
+            min={1}
+            max={10080}
+            value={customMinutes}
+            disabled={busy}
+            onChange={(e) => setCustomMinutes(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !busy) applyCustom();
+            }}
+            className="input-base h-7 w-[64px] py-0 font-mono text-[11px]"
+            aria-label={t("interval.customMinutesAria")}
+          />
+          <span className="text-[10.5px] text-muted">{t("interval.minutesUnit")}</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={busy}
+            onClick={applyCustom}
+            className="h-7"
+          >
+            {t("common:actions.apply")}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function FollowCard({
   follow,
+  groupName,
+  session,
+  stopping,
   refreshing,
   starting,
   recordBusy,
-  intervalBusy,
   autoBusy,
   onRefresh,
-  onSetInterval,
   onSetAutoRecord,
   onRemove,
   onRecord,
-  notify,
+  onStop,
 }: {
   follow: FollowItem;
+  groupName: string;
+  session?: SessionView;
+  stopping: boolean;
   refreshing: boolean;
   starting: boolean;
   recordBusy: boolean;
-  intervalBusy: boolean;
   autoBusy: boolean;
   onRefresh: (follow: FollowItem) => void;
-  onSetInterval: (follow: FollowItem, seconds: number) => void;
   onSetAutoRecord: (follow: FollowItem, enabled: boolean) => void;
   onRemove: (follow: FollowItem) => void;
   onRecord: (follow: FollowItem) => void;
-  notify: (kind: "success" | "error" | "info", message: string) => void;
+  onStop: (session: SessionView) => void;
 }) {
   const { t } = useTranslation(["follows", "common"]);
   const [coverFailed, setCoverFailed] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const isPreset = INTERVAL_PRESETS.some((p) => p.value === follow.refreshIntervalSeconds);
-  const [customOpen, setCustomOpen] = useState(!isPreset);
-  const [customMinutes, setCustomMinutes] = useState(() =>
-    String(Math.max(1, Math.round((follow.refreshIntervalSeconds > 0 ? follow.refreshIntervalSeconds : 1800) / 60))),
-  );
 
   useEffect(() => {
     setCoverFailed(false);
     setAvatarFailed(false);
   }, [follow.coverUrl, follow.avatarUrl]);
-
-  useEffect(() => {
-    setCustomOpen(!INTERVAL_PRESETS.some((p) => p.value === follow.refreshIntervalSeconds));
-  }, [follow.refreshIntervalSeconds]);
 
   const avatarSrc =
     follow.avatarUrl && !avatarFailed
@@ -518,20 +770,14 @@ function FollowCard({
         ? follow.coverUrl
         : null;
 
-  const applyCustom = () => {
-    const minutes = Number(customMinutes);
-    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 10080) {
-      notify("error", t("interval.customRangeError"));
-      return;
-    }
-    onSetInterval(follow, Math.round(minutes * 60));
-  };
-
-  const selectValue = customOpen || !isPreset ? "custom" : String(follow.refreshIntervalSeconds);
   const autoRecordHint =
     follow.refreshIntervalSeconds <= 0 && !follow.autoRecord
       ? t("card.autoRecordNeedsInterval")
-      : t("card.autoRecordHint");
+      : t("card.autoRecordHint", { group: groupName });
+  const recordingSession = session && session.status !== "finalizing" ? session : undefined;
+  const finalizingSession = session?.status === "finalizing" ? session : undefined;
+  const stopRequested =
+    stopping || recordingSession?.finalizeProgress?.phase === "stopping";
 
   return (
     <article className="panel group flex gap-3 p-3 transition-colors hover:border-white/[0.13]">
@@ -565,7 +811,7 @@ function FollowCard({
           >
             {follow.title || t("card.untitled")}
           </h3>
-          <StatusBadge follow={follow} />
+          {session ? <SessionStatusBadge status={session.status} /> : <StatusBadge follow={follow} />}
         </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
           <span className="max-w-[45%] shrink-0 truncate">
@@ -586,68 +832,15 @@ function FollowCard({
         )}
 
         <div className="mt-2 flex flex-col gap-1.5 border-t border-white/[0.055] pt-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-muted/70">
             <span
-              className="inline-flex shrink-0 items-center text-muted"
+              className="inline-flex min-w-0 items-center gap-1 truncate"
               title={formatInterval(follow.refreshIntervalSeconds, t)}
             >
-              <Clock3 size={11} />
+              <Clock3 size={11} className="shrink-0" />
+              <span className="truncate">{formatInterval(follow.refreshIntervalSeconds, t)}</span>
             </span>
-            <select
-              value={selectValue}
-              disabled={intervalBusy}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === "custom") {
-                  if (follow.refreshIntervalSeconds > 0) {
-                    setCustomMinutes(
-                      String(Math.max(1, Math.round(follow.refreshIntervalSeconds / 60))),
-                    );
-                  }
-                  setCustomOpen(true);
-                  return;
-                }
-                setCustomOpen(false);
-                onSetInterval(follow, Number(value));
-              }}
-              className="input-base h-7 min-w-0 flex-1 py-0 text-[11px]"
-              aria-label={t("interval.intervalAria")}
-            >
-              {INTERVAL_PRESETS.map((preset) => (
-                <option key={preset.value} value={preset.value}>
-                  {preset.count === undefined ? t(preset.labelKey) : t(preset.labelKey, { count: preset.count })}
-                </option>
-              ))}
-              <option value="custom">{t("interval.custom")}</option>
-            </select>
-            {customOpen && (
-              <>
-                <input
-                  type="number"
-                  min={1}
-                  max={10080}
-                  value={customMinutes}
-                  disabled={intervalBusy}
-                  onChange={(e) => setCustomMinutes(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !intervalBusy) applyCustom();
-                  }}
-                  className="input-base h-7 w-[64px] py-0 font-mono text-[11px]"
-                  aria-label={t("interval.customMinutesAria")}
-                />
-                <span className="text-[10.5px] text-muted">{t("interval.minutesUnit")}</span>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={intervalBusy}
-                  onClick={applyCustom}
-                  className="h-7"
-                >
-                  {t("common:actions.apply")}
-                </Button>
-              </>
-            )}
-            <span className="ml-auto shrink-0 text-[10px] text-muted/70">
+            <span className="shrink-0">
               {follow.lastCheckedAt
                 ? t("card.lastChecked", { time: formatRelative(follow.lastCheckedAt) })
                 : t("card.neverChecked")}
@@ -663,7 +856,11 @@ function FollowCard({
             </div>
             <Toggle
               checked={follow.autoRecord}
-              disabled={intervalBusy || autoBusy || (!follow.autoRecord && follow.refreshIntervalSeconds <= 0)}
+              disabled={
+                autoBusy ||
+                session !== undefined ||
+                (!follow.autoRecord && follow.refreshIntervalSeconds <= 0)
+              }
               onChange={(next) => onSetAutoRecord(follow, next)}
               label={t("card.autoRecordAria", { title: follow.title })}
             />
@@ -680,27 +877,49 @@ function FollowCard({
             size="sm"
             variant="ghost"
             loading={refreshing}
-            disabled={intervalBusy || refreshing}
+            disabled={refreshing || recordingSession !== undefined}
             onClick={() => onRefresh(follow)}
             icon={!refreshing ? <RefreshCw size={12} /> : undefined}
             className="text-paper/70 hover:text-paper"
           >
             {t("card.refresh")}
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={starting}
-            disabled={refreshing || recordBusy}
-            onClick={() => onRecord(follow)}
-            icon={!starting ? <Radio size={12} /> : undefined}
-          >
-            {t("card.record")}
-          </Button>
+          {recordingSession ? (
+            <Button
+              size="sm"
+              variant="outline-danger"
+              loading={stopRequested}
+              disabled={stopRequested}
+              onClick={() => onStop(recordingSession)}
+              icon={!stopRequested ? <Square size={11} fill="currentColor" /> : undefined}
+            >
+              {stopRequested ? t("card.stopping") : t("card.stop")}
+            </Button>
+          ) : finalizingSession ? (
+            <Button size="sm" variant="secondary" loading disabled>
+              {t("card.finalizing")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={starting}
+              disabled={refreshing || recordBusy}
+              onClick={() => onRecord(follow)}
+              icon={!starting ? <Radio size={12} /> : undefined}
+            >
+              {t("card.record")}
+            </Button>
+          )}
+          {recordingSession && (
+            <span className="font-mono text-[10.5px] tabular-nums text-rec-400/90">
+              {formatDuration(recordingSession.elapsedMs)}
+            </span>
+          )}
           <Button
             size="sm"
             variant="ghost"
-            disabled={refreshing || intervalBusy}
+            disabled={refreshing || session !== undefined}
             onClick={() => onRemove(follow)}
             icon={<Trash2 size={12} />}
             aria-label={t("card.unfollowAria")}

@@ -3,6 +3,7 @@ use crate::util;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -66,7 +67,23 @@ pub struct Follow {
     pub cover_url: Option<String>,
 }
 
-const FOLLOW_COLUMNS: &str = "id, url, title, author, avatar_url, cover_path, cover_updated_ms, cover_checked_ms, plugin_id, plugin_name, status, last_error, refresh_interval_seconds, last_checked_ms, last_checked_at, added_at, updated_at, auto_record, auto_record_suppressed";
+/// Columns selected for follow rows. `refresh_interval_seconds` is the effective interval
+/// from the row's plugin group (`follow_group_settings`), not stored per follow.
+const FOLLOW_SELECT: &str = "f.id, f.url, f.title, f.author, f.avatar_url, f.cover_path, f.cover_updated_ms, f.cover_checked_ms, f.plugin_id, f.plugin_name, f.status, f.last_error, COALESCE(g.refresh_interval_seconds, 1800), f.last_checked_ms, f.last_checked_at, f.added_at, f.updated_at, f.auto_record, f.auto_record_suppressed";
+const FOLLOW_FROM: &str =
+    "follows f LEFT JOIN follow_group_settings g ON g.plugin_id = COALESCE(f.plugin_id, '')";
+
+/// Default live-status refresh interval for a plugin group with no stored setting.
+pub const DEFAULT_FOLLOW_REFRESH_SECONDS: i64 = 30 * 60;
+
+/// Per-plugin-group refresh settings. The watchlist sets the refresh interval once per
+/// plugin group (`plugin_id` is `None` for follows that have no resolved plugin yet).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowGroupSetting {
+    pub plugin_id: Option<String>,
+    pub refresh_interval_seconds: i64,
+}
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -119,7 +136,6 @@ impl Library {
                 plugin_name TEXT,
                 status TEXT NOT NULL DEFAULT 'unknown',
                 last_error TEXT,
-                refresh_interval_seconds INTEGER NOT NULL DEFAULT 1800,
                 last_checked_ms INTEGER NOT NULL DEFAULT 0,
                 last_checked_at TEXT,
                 added_at TEXT NOT NULL DEFAULT '',
@@ -128,6 +144,11 @@ impl Library {
                 auto_record_suppressed INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_follows_last_checked ON follows(last_checked_ms);
+            CREATE TABLE IF NOT EXISTS follow_group_settings (
+                plugin_id TEXT PRIMARY KEY,
+                refresh_interval_seconds INTEGER NOT NULL DEFAULT 1800,
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
             "#,
         )
         .map_err(|e| {
@@ -145,6 +166,7 @@ impl Library {
             "auto_record_suppressed",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+        migrate_follow_intervals_to_groups(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             thumbnails_dir,
@@ -298,8 +320,9 @@ impl Library {
 
     pub fn follow_list(&self) -> AppResult<Vec<Follow>> {
         let conn = self.conn.lock();
-        let sql =
-            format!("SELECT {FOLLOW_COLUMNS} FROM follows ORDER BY added_at DESC, rowid DESC");
+        let sql = format!(
+            "SELECT {FOLLOW_SELECT} FROM {FOLLOW_FROM} ORDER BY f.added_at DESC, f.rowid DESC"
+        );
         let mut stmt = conn.prepare(&sql).map_err(|e| {
             AppError::internal(t!("library.follow_list_failed", error = e.to_string()).to_string())
         })?;
@@ -315,7 +338,7 @@ impl Library {
 
     pub fn follow_get(&self, id: &str) -> AppResult<Option<Follow>> {
         let conn = self.conn.lock();
-        let sql = format!("SELECT {FOLLOW_COLUMNS} FROM follows WHERE id = ?1");
+        let sql = format!("SELECT {FOLLOW_SELECT} FROM {FOLLOW_FROM} WHERE f.id = ?1");
         conn.query_row(&sql, params![id], row_to_follow)
             .optional()
             .map_err(|e| {
@@ -327,7 +350,7 @@ impl Library {
 
     pub fn follow_get_by_url(&self, url: &str) -> AppResult<Option<Follow>> {
         let conn = self.conn.lock();
-        let sql = format!("SELECT {FOLLOW_COLUMNS} FROM follows WHERE url = ?1");
+        let sql = format!("SELECT {FOLLOW_SELECT} FROM {FOLLOW_FROM} WHERE f.url = ?1");
         conn.query_row(&sql, params![url], row_to_follow)
             .optional()
             .map_err(|e| {
@@ -342,9 +365,9 @@ impl Library {
         conn.execute(
             r#"INSERT OR IGNORE INTO follows
                (id, url, title, author, avatar_url, cover_path, cover_updated_ms, cover_checked_ms,
-                plugin_id, plugin_name, status, last_error, refresh_interval_seconds, last_checked_ms,
+                plugin_id, plugin_name, status, last_error, last_checked_ms,
                 last_checked_at, added_at, updated_at, auto_record, auto_record_suppressed)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"#,
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
             params![
                 follow.id,
                 follow.url,
@@ -358,7 +381,6 @@ impl Library {
                 follow.plugin_name,
                 follow.status,
                 follow.last_error,
-                follow.refresh_interval_seconds,
                 follow.last_checked_ms,
                 follow.last_checked_at,
                 follow.added_at,
@@ -442,19 +464,93 @@ impl Library {
         Ok(())
     }
 
-    pub fn follow_set_interval(&self, id: &str, seconds: i64, updated_at: &str) -> AppResult<()> {
+    /// All stored per-plugin refresh settings. Groups without a row use the default interval.
+    pub fn follow_group_settings(&self) -> AppResult<Vec<FollowGroupSetting>> {
         let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE follows SET refresh_interval_seconds = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, seconds, updated_at],
+        let mut stmt = conn
+            .prepare("SELECT plugin_id, refresh_interval_seconds FROM follow_group_settings")
+            .map_err(|e| {
+                AppError::internal(t!("library.follow_read_failed", error = e.to_string()).to_string())
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                let key: String = row.get(0)?;
+                Ok(FollowGroupSetting {
+                    plugin_id: group_key_to_plugin_id(key),
+                    refresh_interval_seconds: row.get(1)?,
+                })
+            })
+            .map_err(|e| {
+                AppError::internal(t!("library.follow_read_failed", error = e.to_string()).to_string())
+            })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| {
+                AppError::internal(t!("library.follow_read_failed", error = e.to_string()).to_string())
+            })?);
+        }
+        Ok(out)
+    }
+
+    /// Effective refresh interval for a plugin group, or `None` when no setting was stored.
+    pub fn follow_group_interval(&self, plugin_id: Option<&str>) -> AppResult<Option<i64>> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT refresh_interval_seconds FROM follow_group_settings WHERE plugin_id = ?1",
+            params![plugin_id_key(plugin_id)],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| {
+            AppError::internal(t!("library.follow_read_failed", error = e.to_string()).to_string())
+        })
+    }
+
+    /// Store the refresh interval for a plugin group. Setting it to 0 (off) also disarms
+    /// auto-record for every follow in the group, matching the old per-follow invariant
+    /// that automatic recording requires scheduled checks.
+    pub fn follow_group_set_interval(
+        &self,
+        plugin_id: Option<&str>,
+        seconds: i64,
+        updated_at: &str,
+    ) -> AppResult<()> {
+        let key = plugin_id_key(plugin_id);
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction().map_err(|e| {
+            AppError::internal(
+                t!("library.follow_interval_update_failed", error = e.to_string()).to_string(),
+            )
+        })?;
+        tx.execute(
+            r#"INSERT INTO follow_group_settings (plugin_id, refresh_interval_seconds, updated_at)
+               VALUES (?1, ?2, ?3)
+               ON CONFLICT(plugin_id) DO UPDATE SET
+                 refresh_interval_seconds = excluded.refresh_interval_seconds,
+                 updated_at = excluded.updated_at"#,
+            params![key, seconds, updated_at],
         )
         .map_err(|e| {
             AppError::internal(
-                t!(
-                    "library.follow_interval_update_failed",
-                    error = e.to_string()
+                t!("library.follow_interval_update_failed", error = e.to_string()).to_string(),
+            )
+        })?;
+        if seconds == 0 {
+            tx.execute(
+                r#"UPDATE follows SET auto_record = 0, auto_record_suppressed = 0, updated_at = ?2
+                   WHERE COALESCE(plugin_id, '') = ?1"#,
+                params![key, updated_at],
+            )
+            .map_err(|e| {
+                AppError::internal(
+                    t!("library.follow_auto_record_update_failed", error = e.to_string())
+                        .to_string(),
                 )
-                .to_string(),
+            })?;
+        }
+        tx.commit().map_err(|e| {
+            AppError::internal(
+                t!("library.follow_interval_update_failed", error = e.to_string()).to_string(),
             )
         })?;
         Ok(())
@@ -589,6 +685,109 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> App
             })?;
     }
     Ok(())
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    Ok(exists)
+}
+
+/// `follow_group_settings.plugin_id` stores an empty string for the unknown-plugin group
+/// because SQLite primary keys cannot be NULL.
+fn plugin_id_key(plugin_id: Option<&str>) -> &str {
+    plugin_id.unwrap_or("")
+}
+
+fn group_key_to_plugin_id(key: String) -> Option<String> {
+    if key.is_empty() {
+        None
+    } else {
+        Some(key)
+    }
+}
+
+/// One-time migration from per-follow `refresh_interval_seconds` to per-plugin-group settings.
+///
+/// Each plugin group takes the most common interval among its follows; ties prefer an
+/// enabled interval over 0 (off), then the shorter interval. A group whose follows are all
+/// off stays off. After collapsing the intervals into `follow_group_settings`, the legacy
+/// column is dropped so per-follow intervals can no longer diverge from the group setting.
+fn migrate_follow_intervals_to_groups(conn: &Connection) -> AppResult<()> {
+    if !column_exists(conn, "follows", "refresh_interval_seconds")? {
+        return Ok(());
+    }
+    let conn_tx = conn.unchecked_transaction().map_err(|e| {
+        AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+    })?;
+    // Deterministic order: highest count first, nonzero before 0, then shortest interval.
+    let mut stmt = conn_tx
+        .prepare(
+            r#"SELECT COALESCE(plugin_id, '') AS grp, refresh_interval_seconds, COUNT(*) AS cnt
+               FROM follows
+               GROUP BY grp, refresh_interval_seconds
+               ORDER BY grp ASC, cnt DESC,
+                        CASE WHEN refresh_interval_seconds = 0 THEN 1 ELSE 0 END ASC,
+                        refresh_interval_seconds ASC"#,
+        )
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?;
+    let rows: Vec<(String, i64)> = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    drop(stmt);
+    let mut seen = HashSet::new();
+    let now = util::now_iso();
+    for (group_key, seconds) in rows {
+        if !seen.insert(group_key.clone()) {
+            continue;
+        }
+        conn_tx
+            .execute(
+                r#"INSERT OR IGNORE INTO follow_group_settings
+                   (plugin_id, refresh_interval_seconds, updated_at) VALUES (?1, ?2, ?3)"#,
+                params![group_key, seconds, now],
+            )
+            .map_err(|e| {
+                AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+            })?;
+        if seconds == 0 {
+            conn_tx
+                .execute(
+                    r#"UPDATE follows SET auto_record = 0, auto_record_suppressed = 0
+                       WHERE COALESCE(plugin_id, '') = ?1"#,
+                    params![group_key],
+                )
+                .map_err(|e| {
+                    AppError::internal(
+                        t!("library.db_init_failed", error = e.to_string()).to_string(),
+                    )
+                })?;
+        }
+    }
+    conn_tx
+        .execute_batch("ALTER TABLE follows DROP COLUMN refresh_interval_seconds")
+        .map_err(|e| {
+            AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+        })?;
+    conn_tx.commit().map_err(|e| {
+        AppError::internal(t!("library.db_init_failed", error = e.to_string()).to_string())
+    })
 }
 
 /// Create a JPEG thumbnail from a finished video, ignoring audio-only files.
@@ -727,13 +926,22 @@ mod tests {
             "2026-01-01T00:00:02.000Z",
         )
         .unwrap();
-        lib.follow_set_interval("f1", 300, "2026-01-01T00:00:03.000Z")
+        lib.follow_group_set_interval(Some("plugin.a"), 300, "2026-01-01T00:00:03.000Z")
             .unwrap();
         let with_cover = lib.follow_get("f1").unwrap().unwrap();
         assert_eq!(with_cover.cover_path.as_deref(), Some("C:/tmp/f1.webp"));
         assert_eq!(with_cover.cover_updated_ms, 2000);
-        assert_eq!(with_cover.refresh_interval_seconds, 300);
+        assert_eq!(with_cover.refresh_interval_seconds, DEFAULT_FOLLOW_REFRESH_SECONDS);
         assert!(!with_cover.auto_record);
+
+        // The effective interval comes from the follow's plugin group once it is resolved.
+        let mut resolved = with_cover.clone();
+        resolved.plugin_id = Some("plugin.a".into());
+        lib.follow_update_status(&resolved).unwrap();
+        assert_eq!(
+            lib.follow_get("f1").unwrap().unwrap().refresh_interval_seconds,
+            300
+        );
 
         lib.follow_set_auto_record("f1", true, "2026-01-01T00:00:04.000Z")
             .unwrap();
@@ -800,8 +1008,139 @@ mod tests {
         assert_eq!(follow.title, "Old");
         assert!(!follow.auto_record);
         assert!(!follow.auto_record_suppressed);
+        assert_eq!(follow.refresh_interval_seconds, DEFAULT_FOLLOW_REFRESH_SECONDS);
         lib.follow_set_auto_record("old", true, "2026-01-01T00:00:00.000Z")
             .unwrap();
         assert!(lib.follow_get("old").unwrap().unwrap().auto_record);
+    }
+
+    #[test]
+    fn migrates_per_follow_intervals_into_group_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("legacy_intervals.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE follows (
+                    id TEXT PRIMARY KEY,
+                    url TEXT NOT NULL UNIQUE,
+                    title TEXT NOT NULL DEFAULT '',
+                    author TEXT,
+                    avatar_url TEXT,
+                    cover_path TEXT,
+                    cover_updated_ms INTEGER NOT NULL DEFAULT 0,
+                    cover_checked_ms INTEGER NOT NULL DEFAULT 0,
+                    plugin_id TEXT,
+                    plugin_name TEXT,
+                    status TEXT NOT NULL DEFAULT 'unknown',
+                    last_error TEXT,
+                    refresh_interval_seconds INTEGER NOT NULL DEFAULT 1800,
+                    last_checked_ms INTEGER NOT NULL DEFAULT 0,
+                    last_checked_at TEXT,
+                    added_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    auto_record INTEGER NOT NULL DEFAULT 0,
+                    auto_record_suppressed INTEGER NOT NULL DEFAULT 0
+                );
+                -- plugin.a: 300 wins by majority over 600 and 0; both nonzero and 0 tie-count break.
+                INSERT INTO follows (id, url, plugin_id, refresh_interval_seconds, auto_record) VALUES
+                    ('a1', 'https://example.com/a1', 'plugin.a', 300, 1),
+                    ('a2', 'https://example.com/a2', 'plugin.a', 300, 1),
+                    ('a3', 'https://example.com/a3', 'plugin.a', 600, 0),
+                    ('a4', 'https://example.com/a4', 'plugin.a', 0, 0);
+                -- plugin.b: tie between 0 and 900 with one each -> nonzero 900 wins.
+                INSERT INTO follows (id, url, plugin_id, refresh_interval_seconds, auto_record) VALUES
+                    ('b1', 'https://example.com/b1', 'plugin.b', 0, 0),
+                    ('b2', 'https://example.com/b2', 'plugin.b', 900, 1);
+                -- plugin.c: all off -> group stays off and auto-record is disarmed.
+                INSERT INTO follows (id, url, plugin_id, refresh_interval_seconds, auto_record, auto_record_suppressed) VALUES
+                    ('c1', 'https://example.com/c1', 'plugin.c', 0, 1, 1);
+                -- unknown plugin group (NULL plugin_id).
+                INSERT INTO follows (id, url, plugin_id, refresh_interval_seconds, auto_record) VALUES
+                    ('u1', 'https://example.com/u1', NULL, 1200, 1);
+                "#,
+            )
+            .unwrap();
+        }
+        let lib = Library::new(&db_path, tmp.path().join("thumbs")).unwrap();
+
+        let settings = lib.follow_group_settings().unwrap();
+        let interval = |plugin: &str| {
+            settings
+                .iter()
+                .find(|s| s.plugin_id.as_deref() == Some(plugin))
+                .map(|s| s.refresh_interval_seconds)
+        };
+        assert_eq!(interval("plugin.a"), Some(300));
+        assert_eq!(interval("plugin.b"), Some(900));
+        assert_eq!(interval("plugin.c"), Some(0));
+        assert!(settings
+            .iter()
+            .any(|s| s.plugin_id.is_none() && s.refresh_interval_seconds == 1200));
+
+        // Effective intervals now come from the group setting.
+        assert_eq!(lib.follow_get("a3").unwrap().unwrap().refresh_interval_seconds, 300);
+        assert_eq!(lib.follow_get("b2").unwrap().unwrap().refresh_interval_seconds, 900);
+        assert_eq!(lib.follow_get("u1").unwrap().unwrap().refresh_interval_seconds, 1200);
+
+        // Auto-record in the off group is disarmed; other groups keep it.
+        let c1 = lib.follow_get("c1").unwrap().unwrap();
+        assert!(!c1.auto_record);
+        assert!(!c1.auto_record_suppressed);
+        assert_eq!(c1.refresh_interval_seconds, 0);
+        assert!(lib.follow_get("a1").unwrap().unwrap().auto_record);
+        assert!(lib.follow_get("u1").unwrap().unwrap().auto_record);
+
+        // The legacy column is dropped and a second open is a no-op.
+        let conn = Connection::open(&db_path).unwrap();
+        assert!(!column_exists(&conn, "follows", "refresh_interval_seconds").unwrap());
+        drop(conn);
+        let reopened = Library::new(&db_path, tmp.path().join("thumbs")).unwrap();
+        assert_eq!(reopened.follow_group_settings().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn group_interval_applies_to_group_and_disarms_auto_record_when_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::new(&tmp.path().join("lib.db"), tmp.path().join("thumbs")).unwrap();
+        let mut a1 = sample_follow("a1", "https://example.com/a1");
+        a1.plugin_id = Some("plugin.a".into());
+        a1.auto_record = true;
+        let mut a2 = sample_follow("a2", "https://example.com/a2");
+        a2.plugin_id = Some("plugin.a".into());
+        a2.auto_record = true;
+        let mut b1 = sample_follow("b1", "https://example.com/b1");
+        b1.plugin_id = Some("plugin.b".into());
+        b1.auto_record = true;
+        for f in [&a1, &a2, &b1] {
+            lib.follow_insert(f).unwrap();
+        }
+
+        lib.follow_group_set_interval(Some("plugin.a"), 600, "2026-01-01T00:00:01.000Z")
+            .unwrap();
+        assert_eq!(lib.follow_get("a1").unwrap().unwrap().refresh_interval_seconds, 600);
+        assert_eq!(lib.follow_get("a2").unwrap().unwrap().refresh_interval_seconds, 600);
+        assert_eq!(
+            lib.follow_get("b1").unwrap().unwrap().refresh_interval_seconds,
+            DEFAULT_FOLLOW_REFRESH_SECONDS
+        );
+
+        lib.follow_group_set_interval(Some("plugin.a"), 0, "2026-01-01T00:00:02.000Z")
+            .unwrap();
+        assert_eq!(lib.follow_get("a1").unwrap().unwrap().refresh_interval_seconds, 0);
+        assert!(!lib.follow_get("a1").unwrap().unwrap().auto_record);
+        assert!(!lib.follow_get("a2").unwrap().unwrap().auto_record);
+        // Another plugin group is untouched.
+        let b = lib.follow_get("b1").unwrap().unwrap();
+        assert!(b.auto_record);
+        assert_eq!(b.refresh_interval_seconds, DEFAULT_FOLLOW_REFRESH_SECONDS);
+
+        // Unknown plugin group uses its own key.
+        lib.follow_group_set_interval(None, 900, "2026-01-01T00:00:03.000Z")
+            .unwrap();
+        let u = sample_follow("u1", "https://example.com/u1");
+        lib.follow_insert(&u).unwrap();
+        assert_eq!(lib.follow_get("u1").unwrap().unwrap().refresh_interval_seconds, 900);
     }
 }

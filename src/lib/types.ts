@@ -321,6 +321,21 @@ export interface AppUpdateProgress {
 
 export type FollowStatus = "live" | "offline" | "unknown";
 
+/** Refresh settings shared by every follow that belongs to the same plugin group. */
+export interface FollowGroupSetting {
+  /** `null` is the unknown-plugin group (follows with no resolved plugin yet). */
+  pluginId: string | null;
+  refreshIntervalSeconds: number;
+}
+
+export interface FollowRefreshSummary {
+  total: number;
+  refreshed: number;
+  live: number;
+  failed: number;
+  skipped: number;
+}
+
 export interface FollowItem {
   id: string;
   url: string;
@@ -332,6 +347,7 @@ export interface FollowItem {
   pluginName?: string | null;
   status: FollowStatus;
   lastError?: string | null;
+  /** Effective interval from the follow's plugin group setting; not stored per follow. */
   refreshIntervalSeconds: number;
   autoRecord: boolean;
   autoRecordSuppressed: boolean;
@@ -376,6 +392,7 @@ export interface Bootstrap {
   ffmpeg: FfmpegStatus;
   library: Recording[];
   follows: FollowItem[];
+  followGroupSettings: FollowGroupSetting[];
   mediaBase: string;
   githubTokenSet: boolean;
   appVersion: string;

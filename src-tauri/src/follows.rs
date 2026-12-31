@@ -1,6 +1,6 @@
 use crate::covers::{cover_due, fetch_cover};
 use crate::error::{AppError, AppResult};
-use crate::library::{Follow, Library};
+use crate::library::{Follow, FollowGroupSetting, Library, DEFAULT_FOLLOW_REFRESH_SECONDS};
 use crate::net::{NetworkConfig, ProxyScope};
 use crate::plugins::manager::PluginManager;
 use crate::state::AppState;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-pub const DEFAULT_REFRESH_SECONDS: i64 = 30 * 60;
+pub const DEFAULT_REFRESH_SECONDS: i64 = DEFAULT_FOLLOW_REFRESH_SECONDS;
 pub const MIN_REFRESH_SECONDS: i64 = 60;
 pub const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 60 * 60;
 
@@ -25,6 +25,24 @@ pub struct FollowMutationResult {
     pub follow: Follow,
     pub created: bool,
     pub warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowRefreshSummary {
+    pub total: usize,
+    pub refreshed: usize,
+    pub live: usize,
+    pub failed: usize,
+    /// Follows skipped because another refresh for the same follow was already running.
+    pub skipped: usize,
+}
+
+/// Result of a group/all refresh: the refreshed rows (for auto-record evaluation) plus
+/// counters for the UI toast.
+pub struct FollowRefreshOutcome {
+    pub summary: FollowRefreshSummary,
+    pub refreshed: Vec<Follow>,
 }
 
 pub struct FollowService {
@@ -164,24 +182,72 @@ impl FollowService {
         })
     }
 
-    pub fn set_interval(&self, id: &str, seconds: i64) -> AppResult<Follow> {
+    /// Manually refresh every follow in a plugin group (`None` = the unknown-plugin group).
+    pub fn refresh_group(&self, plugin_id: Option<&str>) -> AppResult<FollowRefreshOutcome> {
+        let follows: Vec<Follow> = self
+            .library
+            .follow_list()?
+            .into_iter()
+            .filter(|f| f.plugin_id.as_deref() == plugin_id)
+            .collect();
+        Ok(self.refresh_many(follows))
+    }
+
+    /// Manually refresh the entire watchlist.
+    pub fn refresh_all(&self) -> AppResult<FollowRefreshOutcome> {
+        let follows = self.library.follow_list()?;
+        Ok(self.refresh_many(follows))
+    }
+
+    fn refresh_many(&self, follows: Vec<Follow>) -> FollowRefreshOutcome {
+        let mut outcome = FollowRefreshOutcome {
+            summary: FollowRefreshSummary {
+                total: follows.len(),
+                ..FollowRefreshSummary::default()
+            },
+            refreshed: Vec::new(),
+        };
+        for follow in follows {
+            if !self.begin_inflight(&follow.id) {
+                outcome.summary.skipped += 1;
+                continue;
+            }
+            let id = follow.id.clone();
+            let result = self.refresh_inner(follow, true);
+            self.end_inflight(&id);
+            match result {
+                Ok((follow, _)) => {
+                    if follow.status == "live" {
+                        outcome.summary.live += 1;
+                    }
+                    outcome.summary.refreshed += 1;
+                    outcome.refreshed.push(follow);
+                }
+                Err(_) => {
+                    outcome.summary.failed += 1;
+                }
+            }
+        }
+        outcome
+    }
+
+    pub fn set_group_interval(
+        &self,
+        plugin_id: Option<&str>,
+        seconds: i64,
+    ) -> AppResult<FollowGroupSetting> {
         if seconds != 0 && !(MIN_REFRESH_SECONDS..=MAX_REFRESH_SECONDS).contains(&seconds) {
             return Err(AppError::invalid_input(
                 t!("follows.invalid_interval").to_string(),
             ));
         }
-        if self.library.follow_get(id)?.is_none() {
-            return Err(AppError::not_found(t!("nouns.follow_item")));
-        }
         let now = util::now_iso();
-        self.library.follow_set_interval(id, seconds, &now)?;
-        if seconds == 0 {
-            // Automatic recording needs periodic checks; turning checks off also disarms it.
-            self.library.follow_set_auto_record(id, false, &now)?;
-        }
         self.library
-            .follow_get(id)?
-            .ok_or_else(|| AppError::not_found(t!("nouns.follow_item")))
+            .follow_group_set_interval(plugin_id, seconds, &now)?;
+        Ok(FollowGroupSetting {
+            plugin_id: plugin_id.map(str::to_string),
+            refresh_interval_seconds: seconds,
+        })
     }
 
     pub fn set_auto_record(&self, id: &str, enabled: bool) -> AppResult<Follow> {
@@ -273,6 +339,7 @@ impl FollowService {
         let now_iso = util::now_iso();
         let previous_avatar = follow.avatar_url.clone();
         let previous_cover = follow.cover_path.clone();
+        let previous_plugin_id = follow.plugin_id.clone();
         let mut approved_network: Vec<String> = Vec::new();
         let mut warning: Option<String> = None;
 
@@ -320,6 +387,23 @@ impl FollowService {
         follow.last_checked_at = Some(now_iso.clone());
         follow.updated_at = now_iso.clone();
         self.library.follow_update_status(&follow)?;
+
+        // The effective refresh interval belongs to the plugin group. When resolution attaches
+        // a follow to a different group, adopt that group's interval; if automatic checks are
+        // off for the new group, disarm auto-record so it cannot sit enabled with no checks.
+        if follow.plugin_id != previous_plugin_id {
+            let interval = self
+                .library
+                .follow_group_interval(follow.plugin_id.as_deref())?
+                .unwrap_or(DEFAULT_FOLLOW_REFRESH_SECONDS);
+            follow.refresh_interval_seconds = interval;
+            if interval == 0 && follow.auto_record {
+                self.library
+                    .follow_set_auto_record(&follow.id, false, &now_iso)?;
+                follow.auto_record = false;
+                follow.auto_record_suppressed = false;
+            }
+        }
 
         // Covers are cached for offline/private channels too: offline pages still carry the
         // channel avatar in the plugin's metadata-only result.
@@ -495,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn set_auto_record_requires_interval_and_disables_when_interval_off() {
+    fn set_auto_record_requires_group_interval_and_disarms_when_group_interval_off() {
         let tmp = tempfile::tempdir().unwrap();
         let library = Arc::new(
             crate::library::Library::new(&tmp.path().join("lib.db"), tmp.path().join("thumbs"))
@@ -522,7 +606,7 @@ mod tests {
             cover_path: None,
             cover_updated_ms: 0,
             cover_checked_ms: 0,
-            plugin_id: None,
+            plugin_id: Some("plugin.a".into()),
             plugin_name: None,
             status: "unknown".into(),
             last_error: None,
@@ -536,13 +620,23 @@ mod tests {
             cover_url: None,
         };
         library.follow_insert(&follow).unwrap();
-        assert!(service.set_auto_record("f1", true).is_err());
-
-        service.set_interval("f1", 60).unwrap();
+        // Default group interval is 30 minutes, so auto-record is allowed.
         assert!(service.set_auto_record("f1", true).unwrap().auto_record);
-        let disabled = service.set_interval("f1", 0).unwrap();
+
+        let setting = service.set_group_interval(Some("plugin.a"), 60).unwrap();
+        assert_eq!(setting.plugin_id.as_deref(), Some("plugin.a"));
+        assert_eq!(setting.refresh_interval_seconds, 60);
+        assert_eq!(
+            library.follow_get("f1").unwrap().unwrap().refresh_interval_seconds,
+            60
+        );
+
+        service.set_group_interval(Some("plugin.a"), 0).unwrap();
+        let disabled = library.follow_get("f1").unwrap().unwrap();
         assert!(!disabled.auto_record);
         assert_eq!(disabled.refresh_interval_seconds, 0);
+        assert!(service.set_auto_record("f1", true).is_err());
+        assert!(service.set_group_interval(Some("plugin.a"), 30).is_err());
     }
 
     #[test]

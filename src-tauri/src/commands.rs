@@ -4,8 +4,8 @@ use crate::error::{AppError, AppResult};
 use crate::ffmpeg::download::{fetch_latest_release, install_release};
 use crate::ffmpeg::manager::FfmpegStatus;
 use crate::ffmpeg::probe::probe_media;
-use crate::follows::FollowMutationResult;
-use crate::library::{Follow, Recording};
+use crate::follows::{FollowMutationResult, FollowRefreshSummary};
+use crate::library::{Follow, FollowGroupSetting, Recording};
 use crate::plugins::models::{LoadedPluginView, PluginReloadResult, StagedPluginInfo};
 use crate::recorder::models::{RecoveryAction, RecoveryItem, SessionView};
 use crate::state::{request_quit, AppState};
@@ -39,6 +39,7 @@ pub struct Bootstrap {
     pub ffmpeg: FfmpegStatus,
     pub library: Vec<Recording>,
     pub follows: Vec<Follow>,
+    pub follow_group_settings: Vec<FollowGroupSetting>,
     pub media_base: String,
     pub github_token_set: bool,
     pub app_version: String,
@@ -91,6 +92,7 @@ pub async fn get_bootstrap(state: State<'_, Arc<AppState>>) -> AppResult<Bootstr
         let ffmpeg = state.ffmpeg.status();
         let library = library_with_urls(&state, None)?;
         let follows = follows_with_urls(&state)?;
+        let follow_group_settings = state.library.follow_group_settings()?;
         Ok(Bootstrap {
             settings: state.settings.read().clone(),
             plugins: state.plugins.list_views(),
@@ -99,6 +101,7 @@ pub async fn get_bootstrap(state: State<'_, Arc<AppState>>) -> AppResult<Bootstr
             ffmpeg,
             library,
             follows,
+            follow_group_settings,
             media_base: state.media.base_url(),
             github_token_set: state.store.has_token(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -355,23 +358,69 @@ pub async fn follow_remove(
 }
 
 #[tauri::command]
-pub async fn follow_set_interval(
+pub async fn follow_refresh_group(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
-    id: String,
-    interval_seconds: i64,
-) -> AppResult<Follow> {
-    let app_state = state.inner().clone();
-    let task_state = app_state.clone();
-    let follow = run_blocking(move || {
-        let follow = task_state.follows.set_interval(&id, interval_seconds)?;
-        task_state.auto_record.on_follow_refreshed(&follow);
-        Ok(follow)
+    plugin_id: Option<String>,
+) -> AppResult<FollowRefreshSummary> {
+    let task_state = state.inner().clone();
+    let outcome = run_blocking(move || {
+        let outcome = task_state.follows.refresh_group(plugin_id.as_deref())?;
+        for follow in &outcome.refreshed {
+            task_state.auto_record.on_follow_refreshed(follow);
+        }
+        Ok(outcome)
     })
     .await?;
-    let follow = decorate_follow(&app_state, follow);
     let _ = app.emit("follows://changed", ());
-    Ok(follow)
+    Ok(outcome.summary)
+}
+
+#[tauri::command]
+pub async fn follow_refresh_all(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> AppResult<FollowRefreshSummary> {
+    let task_state = state.inner().clone();
+    let outcome = run_blocking(move || {
+        let outcome = task_state.follows.refresh_all()?;
+        for follow in &outcome.refreshed {
+            task_state.auto_record.on_follow_refreshed(follow);
+        }
+        Ok(outcome)
+    })
+    .await?;
+    let _ = app.emit("follows://changed", ());
+    Ok(outcome.summary)
+}
+
+#[tauri::command]
+pub async fn follow_set_group_interval(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    plugin_id: Option<String>,
+    interval_seconds: i64,
+) -> AppResult<FollowGroupSetting> {
+    let task_state = state.inner().clone();
+    let setting = run_blocking(move || {
+        let setting = task_state
+            .follows
+            .set_group_interval(plugin_id.as_deref(), interval_seconds)?;
+        // Turning the interval off disarms auto-record for the group; turning it on should
+        // let the scheduler evaluate the group's follows again.
+        if let Ok(follows) = task_state.library.follow_list() {
+            for follow in follows
+                .into_iter()
+                .filter(|f| f.plugin_id == setting.plugin_id)
+            {
+                task_state.auto_record.on_follow_refreshed(&follow);
+            }
+        }
+        Ok(setting)
+    })
+    .await?;
+    let _ = app.emit("follows://changed", ());
+    Ok(setting)
 }
 
 #[tauri::command]

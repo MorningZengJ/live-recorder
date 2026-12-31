@@ -204,10 +204,20 @@ fn follows_pipeline_with_mock_plugin() {
         .contains("mock upstream failure"));
     assert!(library.follow_get(&broken.follow.id).unwrap().is_some());
 
-    // 4. Interval validation and scheduled due refresh.
-    assert!(follows.set_interval(&offline.follow.id, 30).is_err());
-    let scheduled = follows.set_interval(&offline.follow.id, 60).unwrap();
+    // 4. Interval validation and scheduled due refresh (interval is per plugin group).
+    assert!(follows.set_group_interval(Some("dev.test.follows"), 30).is_err());
+    let scheduled = follows
+        .set_group_interval(Some("dev.test.follows"), 60)
+        .unwrap();
     assert_eq!(scheduled.refresh_interval_seconds, 60);
+    assert_eq!(
+        library
+            .follow_get(&offline.follow.id)
+            .unwrap()
+            .unwrap()
+            .refresh_interval_seconds,
+        60
+    );
     let mut due = library.follow_get(&offline.follow.id).unwrap().unwrap();
     let old_ms = util::now_ms() - 61_000;
     due.last_checked_ms = old_ms;
@@ -221,8 +231,28 @@ fn follows_pipeline_with_mock_plugin() {
     let checked = library.follow_get(&offline.follow.id).unwrap().unwrap();
     assert!(checked.last_checked_ms > old_ms);
 
+    // Manual group refresh touches every follow in the group and reports a summary.
+    let mut stale = library.follow_get(&added.follow.id).unwrap().unwrap();
+    stale.last_checked_ms = old_ms;
+    library.follow_update_status(&stale).unwrap();
+    let group = follows.refresh_group(Some("dev.test.follows")).unwrap();
+    assert_eq!(group.summary.total, 2);
+    assert_eq!(group.summary.refreshed, 2);
+    assert_eq!(group.summary.live, 1);
+    assert_eq!(group.summary.failed, 0);
+    assert_eq!(group.summary.skipped, 0);
+    assert!(library.follow_get(&added.follow.id).unwrap().unwrap().last_checked_ms > old_ms);
+    // The broken link never resolved a plugin, so it belongs to the unknown-plugin group.
+    let unknown = follows.refresh_group(None).unwrap();
+    assert_eq!(unknown.summary.total, 1);
+    assert_eq!(unknown.summary.refreshed, 1);
+    assert_eq!(unknown.summary.failed, 0);
+    let all = follows.refresh_all().unwrap();
+    assert_eq!(all.summary.total, 3);
+    assert_eq!(all.summary.refreshed, 3);
+
     // Disabled interval is not refreshed.
-    follows.set_interval(&offline.follow.id, 0).unwrap();
+    follows.set_group_interval(Some("dev.test.follows"), 0).unwrap();
     let mut disabled = library.follow_get(&offline.follow.id).unwrap().unwrap();
     disabled.last_checked_ms = old_ms;
     library.follow_update_status(&disabled).unwrap();

@@ -287,6 +287,7 @@ export function buildBootstrap(baseUrl: string, library: Recording[]): Bootstrap
     },
     library,
     follows: [],
+    followGroupSettings: [],
     mediaBase: baseUrl,
     githubTokenSet: false,
     appVersion: "0.1.0-e2e",
@@ -455,26 +456,126 @@ export async function setupMockApp(page: Page, options: MockAppOptions) {
               state.bootstrap.resolvedLanguage = resolved;
               return { preference, resolved };
             }
+            case "follow_start_recording": {
+              const follow = state.bootstrap.follows.find(
+                (f: { id: string }) => f.id === String(args.id),
+              );
+              if (!follow) throw new Error("follow not found");
+              const { sessions } = state.bootstrap;
+              const existing = sessions.find(
+                (s: any) =>
+                  ["starting", "recording", "reconnecting", "waiting", "finalizing"].includes(
+                    s.status,
+                  ) && (s.followId === follow.id || s.url === follow.url),
+              );
+              if (existing) return clone(existing);
+              const now = new Date().toISOString();
+              const session = {
+                id: `session-e2e-${sessions.length + 1}`,
+                url: follow.url,
+                title: follow.title,
+                author: follow.author ?? null,
+                pluginId: follow.pluginId ?? "dev.test.follows",
+                pluginName: follow.pluginName ?? "Follows Test",
+                pluginVersion: "1.0.0",
+                qualityId: "source",
+                qualityLabel: "Source",
+                status: "recording",
+                startedAt: now,
+                startedAtMs: Date.now(),
+                elapsedMs: 0,
+                sizeBytes: 0,
+                speed: null,
+                bitrateKbps: null,
+                runs: 1,
+                reconnectAttempt: 0,
+                previewUrl: null,
+                outputPath: null,
+                recordingId: null,
+                playbackUrl: null,
+                error: null,
+                errorDetails: null,
+                endedAt: null,
+                followId: follow.id,
+                autoStarted: false,
+                stopReason: null,
+                finalizeProgress: null,
+              };
+              sessions.unshift(session);
+              w.__E2E_EMIT__("sessions://changed", null);
+              return clone(session);
+            }
+            case "stop_recording": {
+              const session = state.bootstrap.sessions.find(
+                (s: any) => s.id === String(args.id),
+              );
+              if (!session) throw new Error("session not found");
+              session.stopReason = "user";
+              session.finalizeProgress = { phase: "stopping", progress: 0, attempt: 1 };
+              w.__E2E_EMIT__("sessions://tick", clone(session));
+              return null;
+            }
             case "follow_set_auto_record": {
               const follow = state.bootstrap.follows.find(
                 (f: { id: string }) => f.id === String(args.id),
               );
               if (!follow) throw new Error("follow not found");
+              if (
+                Boolean(args.enabled) &&
+                Number(follow.refreshIntervalSeconds) <= 0
+              ) {
+                throw {
+                  code: "INVALID_INPUT",
+                  message: "请先为该插件分组设置刷新间隔，再开启「开播就录制」",
+                };
+              }
               follow.autoRecord = Boolean(args.enabled);
               follow.autoRecordSuppressed = false;
               return clone(follow);
             }
-            case "follow_set_interval": {
-              const follow = state.bootstrap.follows.find(
-                (f: { id: string }) => f.id === String(args.id),
-              );
-              if (!follow) throw new Error("follow not found");
-              follow.refreshIntervalSeconds = Number(args.intervalSeconds);
-              if (follow.refreshIntervalSeconds === 0) {
-                follow.autoRecord = false;
-                follow.autoRecordSuppressed = false;
+            case "follow_set_group_interval": {
+              const pluginId = args.pluginId == null ? null : String(args.pluginId);
+              const seconds = Number(args.intervalSeconds);
+              const settings = state.bootstrap.followGroupSettings as Array<{
+                pluginId: string | null;
+                refreshIntervalSeconds: number;
+              }>;
+              const existing = settings.find((s) => s.pluginId === pluginId);
+              if (existing) existing.refreshIntervalSeconds = seconds;
+              else settings.push({ pluginId, refreshIntervalSeconds: seconds });
+              for (const follow of state.bootstrap.follows) {
+                if ((follow.pluginId ?? null) === pluginId) {
+                  follow.refreshIntervalSeconds = seconds;
+                  if (seconds === 0) {
+                    follow.autoRecord = false;
+                    follow.autoRecordSuppressed = false;
+                  }
+                }
               }
-              return clone(follow);
+              return { pluginId, refreshIntervalSeconds: seconds };
+            }
+            case "follow_refresh_group": {
+              const pluginId = args.pluginId == null ? null : String(args.pluginId);
+              const targets = state.bootstrap.follows.filter(
+                (f: { pluginId?: string | null }) => (f.pluginId ?? null) === pluginId,
+              );
+              return {
+                total: targets.length,
+                refreshed: targets.length,
+                live: targets.filter((f: { status: string }) => f.status === "live").length,
+                failed: 0,
+                skipped: 0,
+              };
+            }
+            case "follow_refresh_all": {
+              const targets = state.bootstrap.follows;
+              return {
+                total: targets.length,
+                refreshed: targets.length,
+                live: targets.filter((f: { status: string }) => f.status === "live").length,
+                failed: 0,
+                skipped: 0,
+              };
             }
             case "follow_refresh": {
               const follow = state.bootstrap.follows.find(
