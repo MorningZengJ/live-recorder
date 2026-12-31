@@ -29,11 +29,13 @@ npm install
 npm run tauri dev
 ```
 
-生产构建：
+正式发布由 GitHub Actions 在推送 `v*` tag 时完成（`.github/workflows/release.yml`）：在 Windows / macOS（arm64 + x64）/ Linux 上原生构建，先创建草稿 Release，全部平台构建成功后用 tag 注释作为更新说明发布正式版。仓库需配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets 用于 updater 签名。
+
+本地构建（仅当前平台）：
 
 ```bash
 npm run build
-npm run tauri build     # 产出 NSIS 安装包
+npm run tauri build
 ```
 
 前端 E2E / 视觉验收（不启动 Tauri、不读写真实资料库与录制文件）：
