@@ -65,6 +65,8 @@ export interface StreamQuality {
   protocol?: "hls" | "flv" | "auto";
   headers?: Record<string, string>;
   segmentDecrypt?: SegmentDecryptSpec;
+  /** True for finite-length media (e.g. a replay); the app finalizes on EOF. */
+  finite?: boolean;
 }
 
 export interface StreamInfo {

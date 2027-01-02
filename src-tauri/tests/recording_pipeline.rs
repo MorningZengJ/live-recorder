@@ -128,6 +128,39 @@ fn generate_hls(ffmpeg: &Path, dir: &Path) {
     );
 }
 
+/// Generate a short ADTS AAC audio-only fixture.
+fn generate_adts(ffmpeg: &Path, path: &Path) {
+    let output = hidden_command(ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100",
+            "-t",
+            "8",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "64k",
+            "-f",
+            "adts",
+        ])
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run ffmpeg");
+    assert!(
+        output.status.success(),
+        "fixture ffmpeg failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn write_test_plugin(dir: &Path) {
     fs::create_dir_all(dir.join("dist")).unwrap();
     fs::write(
@@ -152,7 +185,10 @@ fn write_test_plugin(dir: &Path) {
                     title: "Integration Live",
                     author: "Test Runner",
                     live: true,
-                    qualities: [{ id: "source", label: "Source", url: input.url, protocol: "hls" }],
+                    qualities: [
+                        { id: "source", label: "Source", url: input.url, protocol: "hls" },
+                        { id: "replay", label: "Replay", url: input.url, protocol: "hls", finite: true }
+                    ],
                     defaultQualityId: "source"
                 };
             }
@@ -174,10 +210,20 @@ struct ControllableHlsServer {
     port: u16,
     state: Arc<Mutex<HlsStageState>>,
     segment_requests: Arc<AtomicUsize>,
+    stage_segment_requests: Arc<Vec<AtomicUsize>>,
 }
 
 impl ControllableHlsServer {
     fn start(dirs: Vec<PathBuf>) -> Self {
+        Self::start_inner(dirs, None)
+    }
+
+    /// Like `start`, but the given segment path (e.g. `s0/seg_000001.ts`) always returns 404.
+    fn start_with_failing_segment(dirs: Vec<PathBuf>, fail_segment: &str) -> Self {
+        Self::start_inner(dirs, Some(fail_segment.to_string()))
+    }
+
+    fn start_inner(dirs: Vec<PathBuf>, fail_segment: Option<String>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(Mutex::new(HlsStageState {
@@ -186,8 +232,14 @@ impl ControllableHlsServer {
             next: None,
         }));
         let segment_requests = Arc::new(AtomicUsize::new(0));
+        let stage_segment_requests: Arc<Vec<AtomicUsize>> = Arc::new(
+            (0..dirs.len())
+                .map(|_| AtomicUsize::new(0))
+                .collect::<Vec<_>>(),
+        );
         let shared_state = state.clone();
         let shared_segments = segment_requests.clone();
+        let shared_stage_segments = stage_segment_requests.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(mut stream) = conn else { continue };
@@ -242,17 +294,24 @@ impl ControllableHlsServer {
                     let mut parts = rest.splitn(2, '/');
                     let idx = parts.next().and_then(|v| v.parse::<usize>().ok());
                     let file = parts.next().unwrap_or("");
-                    match idx.and_then(|i| dirs.get(i).map(|d| (i, d))) {
-                        Some((i, dir)) if path.starts_with(&format!("/s{i}/")) => {
-                            let file_path = dir.join(file);
-                            if file_path.is_file() {
-                                shared_segments.fetch_add(1, Ordering::SeqCst);
-                                (fs::read(&file_path).unwrap_or_default(), "video/mp2t")
-                            } else {
-                                (Vec::new(), "")
+                    if fail_segment.as_deref() == Some(path.trim_start_matches('/')) {
+                        (Vec::new(), "")
+                    } else {
+                        match idx.and_then(|i| dirs.get(i).map(|d| (i, d))) {
+                            Some((i, dir)) if path.starts_with(&format!("/s{i}/")) => {
+                                let file_path = dir.join(file);
+                                if file_path.is_file() {
+                                    shared_segments.fetch_add(1, Ordering::SeqCst);
+                                    if let Some(counter) = shared_stage_segments.get(i) {
+                                        counter.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                    (fs::read(&file_path).unwrap_or_default(), "video/mp2t")
+                                } else {
+                                    (Vec::new(), "")
+                                }
                             }
+                            _ => (Vec::new(), ""),
                         }
-                        _ => (Vec::new(), ""),
                     }
                 } else {
                     (Vec::new(), "")
@@ -275,7 +334,17 @@ impl ControllableHlsServer {
             port,
             state,
             segment_requests,
+            stage_segment_requests,
         }
+    }
+
+    /// Segment requests served for one stage. The pre-spawn resume-index fetch only reads the
+    /// playlist, so a stage's segment requests come from the capture run's ffmpeg process.
+    fn stage_segment_requests(&self, stage: usize) -> usize {
+        self.stage_segment_requests
+            .get(stage)
+            .map(|counter| counter.load(Ordering::SeqCst))
+            .unwrap_or(0)
     }
 
     fn end_current(&self, next: Option<usize>) {
@@ -283,6 +352,50 @@ impl ControllableHlsServer {
         st.end_requested = true;
         st.next = next;
     }
+}
+
+/// Serves one file in a few slow chunks so a finite download stays in the recording state long
+/// enough for the test to inspect the run directory.
+fn start_slow_file_server(path: PathBuf, chunks: usize, delay: Duration) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut stream) = conn else { continue };
+            let mut buffer = [0u8; 4096];
+            let Ok(n) = stream.read(&mut buffer) else {
+                continue;
+            };
+            let req = String::from_utf8_lossy(&buffer[..n]);
+            let wants_file = req
+                .lines()
+                .next()
+                .map(|line| line.contains("/replay.ts"))
+                .unwrap_or(false);
+            let bytes = fs::read(&path).unwrap_or_default();
+            if !wants_file || bytes.is_empty() {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let count = chunks.max(1);
+            let chunk_len = (bytes.len() + count - 1) / count;
+            for part in bytes.chunks(chunk_len.max(1)) {
+                if stream.write_all(part).is_err() {
+                    break;
+                }
+                let _ = stream.flush();
+                std::thread::sleep(delay);
+            }
+        }
+    });
+    port
 }
 
 fn setup_recorder(
@@ -544,8 +657,13 @@ fn merges_resumed_runs_into_one_recording() {
         v.status == SessionStatus::Recording && server.segment_requests.load(Ordering::SeqCst) > 0
     });
     server.end_current(Some(1));
+    // Wait until the resumed run has pulled its first segment from stage 1 before ending the
+    // stage: the recorder reads the playlist itself to pick the resume start index, so ending
+    // the stage too early would leave the resumed ffmpeg with nothing to capture.
     wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
-        v.status == SessionStatus::Recording && v.runs >= 2
+        v.status == SessionStatus::Recording
+            && v.runs >= 2
+            && server.stage_segment_requests(1) > 0
     });
     // End the resumed run; the next resolve gets a 404 and times out into finalization.
     server.end_current(None);
@@ -563,12 +681,58 @@ fn merges_resumed_runs_into_one_recording() {
     );
     let recordings = library.list(None).unwrap();
     assert_eq!(recordings.len(), 1, "expected one merged recording");
+    // One full fixture is 8s; the resumed run starts near the live edge by design, so the
+    // merged duration must exceed a single fixture to prove both runs were included.
     assert!(
-        recordings[0].duration_ms > 10_000,
+        recordings[0].duration_ms > 8_000,
         "merged duration should cover both runs: {}",
         recordings[0].duration_ms
     );
     assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn reports_source_segments_skipped_during_capture() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("hls-flaky");
+    generate_hls(&ffmpeg, &media_dir);
+    let server =
+        ControllableHlsServer::start_with_failing_segment(vec![media_dir], "s0/seg_000001.ts");
+    let stream_url = format!("http://127.0.0.1:{}/live.m3u8", server.port);
+    let (recorder, library, _paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "flaky-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 1,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let started = recorder
+        .start_recording(&stream_url, "dev.test.integration", Some("source"))
+        .expect("start recording");
+    let skipped = wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording && v.skipped_segments > 0
+    });
+    assert_eq!(skipped.skipped_segments, 1);
+    // End the live playlist; the next resolve 404s and the session finalizes.
+    server.end_current(None);
+    let final_view = wait_terminal(&recorder, &started.id, Duration::from_secs(60));
+    assert_eq!(
+        final_view.status,
+        SessionStatus::Completed,
+        "recording failed: {:?} / {:?}",
+        final_view.error,
+        final_view.error_details
+    );
+    assert_eq!(final_view.skipped_segments, 1);
+    let recordings = library.list(None).unwrap();
+    assert_eq!(recordings.len(), 1);
+    assert_eq!(recordings[0].skipped_segments, 1);
 }
 
 #[test]
@@ -612,6 +776,174 @@ fn finalizes_automatically_when_stream_does_not_resume() {
         recorder.list_recoveries().is_empty(),
         "timed-out sessions must not be left for manual recovery"
     );
+}
+
+#[test]
+fn finite_quality_downloads_one_file_and_finalizes_immediately() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let media_dir = tmp.path().join("finite-source");
+    generate_hls(&ffmpeg, &media_dir);
+    let port = start_slow_file_server(
+        media_dir.join("seg_000000.ts"),
+        8,
+        Duration::from_millis(150),
+    );
+    let stream_url = format!("http://127.0.0.1:{port}/replay.ts");
+    let (recorder, library, paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "finite-{title}".to_string(),
+            auto_reconnect: true,
+            // Long enough that a session which waits for a resume would fail this test.
+            resume_wait_seconds: 30,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let started = recorder
+        .start_recording(&stream_url, "dev.test.integration", Some("replay"))
+        .expect("start recording");
+    assert_eq!(started.quality_id, "replay");
+    assert!(
+        started.preview_url.is_none(),
+        "finite streams have no live preview"
+    );
+    let work_dir = paths.data_dir.join("work").join(&started.id);
+    let run_dir = work_dir.join("runs").join("0001");
+    // While the slow download is running, the run must contain one growing TS file instead of
+    // ffmpeg-generated HLS segments.
+    wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording
+            && fs::metadata(run_dir.join("seg_000000.ts"))
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+    });
+    let entries: Vec<String> = fs::read_dir(&run_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(entries.contains(&"seg_000000.ts".to_string()));
+    assert!(
+        !entries.iter().any(|name| name == "seg_000001.ts"),
+        "finite download must not be segmented: {entries:?}"
+    );
+    let playlist = fs::read_to_string(run_dir.join("live.m3u8")).unwrap();
+    assert!(playlist.contains("seg_000000.ts"));
+    let persisted = fs::read_to_string(work_dir.join("session.json")).unwrap();
+    let session: SessionFile = serde_json::from_str(&persisted).unwrap();
+    assert!(session.quality_finite, "finite flag must be persisted");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut saw_waiting = false;
+    let final_view = loop {
+        let view = recorder
+            .sessions_snapshot()
+            .into_iter()
+            .find(|s| s.id == started.id)
+            .expect("session present");
+        if view.status == SessionStatus::Waiting {
+            saw_waiting = true;
+        }
+        if view.status.is_terminal() {
+            break view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "finite recording did not finalize immediately: status={:?}",
+            view.status
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(!saw_waiting, "finite recording must not wait for a resume");
+    assert_eq!(
+        final_view.status,
+        SessionStatus::Completed,
+        "recording failed: {:?} / {:?}",
+        final_view.error,
+        final_view.error_details
+    );
+    assert_eq!(final_view.runs, 1, "finite stream must be downloaded once");
+    assert_eq!(final_view.stop_reason, Some(StopReason::Natural));
+    let recordings = library.list(None).unwrap();
+    assert_eq!(recordings.len(), 1);
+    assert_eq!(recordings[0].container, "mp4");
+    assert!(
+        recordings[0].duration_ms >= 1500,
+        "recorded duration too short: {}",
+        recordings[0].duration_ms
+    );
+    assert!(recorder.list_recoveries().is_empty());
+}
+
+#[test]
+fn finite_audio_quality_downloads_directly_as_audio_container() {
+    let Some((ffmpeg, _)) = require_ffmpeg() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let audio_path = tmp.path().join("replay.aac");
+    generate_adts(&ffmpeg, &audio_path);
+    let port = start_slow_file_server(audio_path, 8, Duration::from_millis(150));
+    let stream_url = format!("http://127.0.0.1:{port}/replay.ts");
+    let (recorder, library, paths, _plugins) = setup_recorder(
+        &tmp,
+        Settings {
+            filename_template: "finite-audio-{title}".to_string(),
+            auto_reconnect: true,
+            resume_wait_seconds: 30,
+            max_concurrent: 3,
+            ..Settings::default()
+        },
+    );
+    let started = recorder
+        .start_recording(&stream_url, "dev.test.integration", Some("replay"))
+        .expect("start recording");
+    let work_dir = paths.data_dir.join("work").join(&started.id);
+    let run_dir = work_dir.join("runs").join("0001");
+    // Audio-only finite streams are saved straight into an audio container while downloading.
+    wait_session(&recorder, &started.id, Duration::from_secs(30), |v| {
+        v.status == SessionStatus::Recording
+            && fs::metadata(run_dir.join("seg_000000.m4a"))
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+    });
+    let entries: Vec<String> = fs::read_dir(&run_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        entries.contains(&"seg_000000.m4a".to_string()),
+        "expected audio capture file: {entries:?}"
+    );
+    assert!(
+        !entries.iter().any(|name| name.ends_with(".ts")),
+        "audio download must not be wrapped into MPEG-TS: {entries:?}"
+    );
+    let playlist = fs::read_to_string(run_dir.join("live.m3u8")).unwrap();
+    assert!(playlist.contains("seg_000000.m4a"));
+    let final_view = wait_terminal(&recorder, &started.id, Duration::from_secs(20));
+    assert_eq!(
+        final_view.status,
+        SessionStatus::Completed,
+        "recording failed: {:?} / {:?}",
+        final_view.error,
+        final_view.error_details
+    );
+    assert_eq!(final_view.runs, 1);
+    assert_eq!(final_view.stop_reason, Some(StopReason::Natural));
+    let recordings = library.list(None).unwrap();
+    assert_eq!(recordings.len(), 1);
+    assert_eq!(recordings[0].container, "m4a");
+    assert!(recordings[0].output_path.ends_with(".m4a"));
+    assert!(
+        recordings[0].duration_ms >= 7000,
+        "recorded duration too short: {}",
+        recordings[0].duration_ms
+    );
+    assert!(recorder.list_recoveries().is_empty());
 }
 
 #[test]
@@ -674,6 +1006,8 @@ fn finalizes_orphaned_work_directory_on_startup() {
         follow_id: None,
         auto_started: false,
         stop_reason: None,
+        quality_finite: false,
+        skipped_segments: 0,
     };
     fs::write(
         work_dir.join("session.json"),
@@ -767,6 +1101,8 @@ fn manual_recovery_finalize_runs_asynchronously() {
         follow_id: None,
         auto_started: false,
         stop_reason: None,
+        quality_finite: false,
+        skipped_segments: 0,
     };
     fs::write(
         work_dir.join("session.json"),

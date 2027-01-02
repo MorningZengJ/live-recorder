@@ -279,6 +279,11 @@ impl MouflonInputWorker {
     pub fn last_error(&self) -> Option<String> {
         self.shared.last_error.lock().clone()
     }
+
+    /// Latest rewritten playlist served to ffmpeg for this run.
+    pub fn current_playlist(&self) -> Option<String> {
+        self.media.hls_rewrite_playlist(&self.token)
+    }
 }
 
 impl Drop for MouflonInputWorker {
@@ -291,7 +296,7 @@ impl Drop for MouflonInputWorker {
     }
 }
 
-fn build_client(proxy: &crate::net::ProxyConfig) -> AppResult<Client> {
+pub(crate) fn build_client(proxy: &crate::net::ProxyConfig) -> AppResult<Client> {
     let builder = Client::builder()
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(6));
@@ -302,6 +307,28 @@ fn build_client(proxy: &crate::net::ProxyConfig) -> AppResult<Client> {
         .map_err(|e| {
             AppError::internal(t!("hls.client_build_failed", error = e.to_string()).to_string())
         })
+}
+
+/// Fetch a source live playlist with the recording headers and proxy, returning its raw text.
+/// Bounded by a short timeout so a reconnect never waits long for this best-effort hint.
+pub(crate) fn fetch_playlist_text(
+    client: &Client,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut request = client.get(url).timeout(Duration::from_secs(5));
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request.send().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().ok()?;
+    if bytes.len() > MAX_PLAYLIST_BYTES {
+        return None;
+    }
+    std::str::from_utf8(&bytes).ok().map(str::to_string)
 }
 
 fn fetch_and_rewrite(

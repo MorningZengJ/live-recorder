@@ -133,7 +133,70 @@ pub fn probe_media(ffprobe: &Path, path: &Path) -> Result<ProbeInfo, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    let parsed: FfprobeOut = serde_json::from_slice(&output.stdout)
+    parse_probe_output(&output.stdout)
+}
+
+/// Probe a remote URL with the same input policy (protocol whitelist, proxy, headers, timeout)
+/// as the capture ffmpeg process. Returns None on any failure so callers can fall back to the
+/// generic capture path.
+pub fn probe_remote_media(
+    ffprobe: &Path,
+    url: &str,
+    headers: &std::collections::BTreeMap<String, String>,
+    proxy: &crate::net::FfmpegProxyPlan,
+) -> Option<ProbeInfo> {
+    let mut cmd = hidden_command(ffprobe);
+    cmd.args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+    ]);
+    let protocol_whitelist = if proxy.allow_httpproxy {
+        "http,https,tcp,tls,crypto,data,httpproxy"
+    } else {
+        "http,https,tcp,tls,crypto,data"
+    };
+    cmd.arg("-protocol_whitelist").arg(protocol_whitelist);
+    if let Some(proxy_url) = &proxy.http_proxy {
+        cmd.arg("-http_proxy").arg(proxy_url);
+    }
+    for name in &proxy.env_remove {
+        cmd.env_remove(name);
+    }
+    for (name, value) in &proxy.env_set {
+        cmd.env(name, value);
+    }
+    if url.starts_with("http://") || url.starts_with("https://") {
+        cmd.arg("-rw_timeout").arg("15000000");
+    }
+    if let Some(ua) = headers.get("User-Agent") {
+        cmd.arg("-user_agent").arg(ua);
+    }
+    let header_arg = crate::recorder::ffmpeg::header_lines(headers);
+    if !header_arg.is_empty() {
+        cmd.arg("-headers").arg(header_arg);
+    }
+    // Keep the pre-download probe cheap: only enough data to identify the streams.
+    cmd.arg("-probesize")
+        .arg("524288")
+        .arg("-analyzeduration")
+        .arg("2000000");
+    cmd.arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_probe_output(&output.stdout).ok()
+}
+
+fn parse_probe_output(stdout: &[u8]) -> Result<ProbeInfo, String> {
+    let parsed: FfprobeOut = serde_json::from_slice(stdout)
         .map_err(|e| t!("ffmpeg.ffprobe_parse_failed", error = e).to_string())?;
     let mut info = ProbeInfo {
         streams: parsed.streams.len(),

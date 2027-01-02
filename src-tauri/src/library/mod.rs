@@ -28,6 +28,9 @@ pub struct Recording {
     pub thumbnail_path: Option<String>,
     pub error: Option<String>,
     pub created_at: String,
+    /// Source HLS segments ffmpeg reported as skipped during capture (0 for a clean recording).
+    #[serde(default)]
+    pub skipped_segments: i64,
     /// Computed by the command layer; not persisted.
     #[serde(default)]
     pub thumbnail_url: Option<String>,
@@ -120,7 +123,8 @@ impl Library {
                 status TEXT NOT NULL DEFAULT 'completed',
                 thumbnail_path TEXT,
                 error TEXT,
-                created_at TEXT NOT NULL DEFAULT ''
+                created_at TEXT NOT NULL DEFAULT '',
+                skipped_segments INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_recordings_started ON recordings(started_at DESC);
             CREATE TABLE IF NOT EXISTS follows (
@@ -166,6 +170,12 @@ impl Library {
             "auto_record_suppressed",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+        ensure_column(
+            &conn,
+            "recordings",
+            "skipped_segments",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
         migrate_follow_intervals_to_groups(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -179,8 +189,8 @@ impl Library {
             r#"INSERT OR REPLACE INTO recordings
                (id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label,
                 output_path, container, duration_ms, size_bytes, started_at, ended_at, status,
-                thumbnail_path, error, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
+                thumbnail_path, error, created_at, skipped_segments)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"#,
             params![
                 rec.id,
                 rec.title,
@@ -200,6 +210,7 @@ impl Library {
                 rec.thumbnail_path,
                 rec.error,
                 rec.created_at,
+                rec.skipped_segments,
             ],
         )
         .map_err(|e| {
@@ -212,7 +223,7 @@ impl Library {
         let conn = self.conn.lock();
         let rec = conn
             .query_row(
-                "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at FROM recordings WHERE id = ?1",
+                "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at, skipped_segments FROM recordings WHERE id = ?1",
                 params![id],
                 row_to_recording,
             )
@@ -257,7 +268,7 @@ impl Library {
                 let pattern = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at
+                        "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at, skipped_segments
                          FROM recordings
                          WHERE title LIKE ?1 ESCAPE '\\' OR IFNULL(author,'') LIKE ?1 ESCAPE '\\' OR plugin_name LIKE ?1 ESCAPE '\\' OR source_url LIKE ?1 ESCAPE '\\'
                          ORDER BY started_at DESC, created_at DESC LIMIT 500",
@@ -273,7 +284,7 @@ impl Library {
             None => {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at
+                        "SELECT id, title, author, source_url, plugin_id, plugin_name, plugin_version, quality_label, output_path, container, duration_ms, size_bytes, started_at, ended_at, status, thumbnail_path, error, created_at, skipped_segments
                          FROM recordings ORDER BY started_at DESC, created_at DESC LIMIT 500",
                     )
                     .map_err(|e| AppError::internal(e.to_string()))?;
@@ -635,6 +646,7 @@ fn row_to_recording(row: &Row<'_>) -> rusqlite::Result<Recording> {
         thumbnail_path: row.get(15)?,
         error: row.get(16)?,
         created_at: row.get(17)?,
+        skipped_segments: row.get(18)?,
         thumbnail_url: None,
     })
 }
@@ -842,6 +854,7 @@ mod tests {
             thumbnail_path: None,
             error: None,
             created_at: "2026-01-01T00:00:05.000Z".into(),
+            skipped_segments: 0,
             thumbnail_url: None,
         }
     }

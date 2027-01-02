@@ -1597,6 +1597,7 @@ fn parse_stream_result(
                 })
             }
         };
+        let finite = qo.get("finite").and_then(|v| v.as_bool()).unwrap_or(false);
         qualities.push(StreamQuality {
             id,
             label,
@@ -1604,6 +1605,7 @@ fn parse_stream_result(
             protocol,
             headers,
             segment_decrypt,
+            finite,
         });
     }
     let default_quality_id = obj

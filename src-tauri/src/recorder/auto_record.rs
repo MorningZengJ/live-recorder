@@ -320,6 +320,7 @@ mod tests {
             follow_id: Some("f1".into()),
             auto_started: true,
             stop_reason: Some(StopReason::User),
+            skipped_segments: 0,
             finalize_progress: None,
         };
         assert!(auto.on_session_finished(&view));

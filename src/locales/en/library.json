@@ -61,7 +61,9 @@
   "card": {
     "playAria": "Play {{title}}",
     "mutedPreview": "2× muted preview",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "sourceGap_one": "Source stream skipped {{count}} segment; playback may jump a few seconds",
+    "sourceGap_other": "Source stream skipped {{count}} segments; playback may jump a few seconds"
   },
   "toasts": {
     "deleted": "Recording and local files deleted"

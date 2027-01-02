@@ -114,6 +114,13 @@ export interface StreamQuality {
    * (`keystream`) for the pkey it selects; the app never sends this field to the frontend.
    */
   segmentDecrypt?: SegmentDecryptSpec;
+  /**
+   * True when this quality is a finite-length file (e.g. a replay / catch-up recording)
+   * instead of a live stream. When ffmpeg reaches the end of the file the app finalizes the
+   * recording immediately instead of waiting for the stream to resume, and it never
+   * re-downloads the whole file after a partial capture. Defaults to false.
+   */
+  finite?: boolean;
 }
 
 export interface StreamInfo {

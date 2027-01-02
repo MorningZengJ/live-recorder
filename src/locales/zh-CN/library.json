@@ -60,7 +60,8 @@
   "card": {
     "playAria": "播放 {{title}}",
     "mutedPreview": "2× 静音预览",
-    "moreActions": "更多操作"
+    "moreActions": "更多操作",
+    "sourceGap_other": "源流缺失 {{count}} 个分片，播放可能跳几秒"
   },
   "toasts": {
     "deleted": "已删除录制与本地文件"

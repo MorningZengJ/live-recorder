@@ -157,6 +157,13 @@ pub struct SessionFile {
     pub auto_started: bool,
     #[serde(default)]
     pub stop_reason: Option<StopReason>,
+    /// True when the selected quality is a finite-length stream (e.g. a replay).
+    #[serde(default)]
+    pub quality_finite: bool,
+    /// Source HLS segments ffmpeg reported as skipped (failed segment fetch or expired from the
+    /// live playlist) across all capture runs of this session.
+    #[serde(default)]
+    pub skipped_segments: u32,
 }
 
 fn default_template() -> String {
@@ -197,6 +204,9 @@ pub struct SessionView {
     pub follow_id: Option<String>,
     pub auto_started: bool,
     pub stop_reason: Option<StopReason>,
+    /// Source HLS segments skipped during capture (0 when the source stream had no gaps).
+    #[serde(default)]
+    pub skipped_segments: u32,
     /// Present while the session is stopping or finalizing; `None` otherwise.
     #[serde(default)]
     pub finalize_progress: Option<FinalizeProgress>,

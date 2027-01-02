@@ -52,9 +52,22 @@ struct StaticHlsServer {
 
 impl StaticHlsServer {
     fn start(root: PathBuf) -> Self {
+        Self::start_inner(root, None)
+    }
+
+    /// Serve `root`, but answer the first `failures` requests for `flaky_name` with HTTP 404.
+    /// Uses HTTP/1.0 so ffmpeg does not pre-open the next segment on a persistent connection,
+    /// which would otherwise retry the failing segment outside the demuxer's retry counter.
+    fn start_flaky(root: PathBuf, flaky_name: &str, failures: usize) -> Self {
+        Self::start_inner(root, Some((flaky_name.to_string(), failures)))
+    }
+
+    fn start_inner(root: PathBuf, flaky: Option<(String, usize)>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let handle = std::thread::spawn(move || {
+            let http_version = if flaky.is_some() { "HTTP/1.0" } else { "HTTP/1.1" };
+            let mut failures_left = flaky;
             for conn in listener.incoming() {
                 let Ok(mut stream) = conn else { continue };
                 let mut buffer = [0u8; 4096];
@@ -68,6 +81,16 @@ impl StaticHlsServer {
                     .and_then(|line| line.split_whitespace().nth(1))
                     .unwrap_or("/");
                 let path = path.split('?').next().unwrap_or("/");
+                if let Some((name, left)) = failures_left.as_mut() {
+                    if *left > 0 && path.trim_start_matches('/') == name {
+                        *left -= 1;
+                        let _ = write!(
+                            stream,
+                            "{http_version} 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        continue;
+                    }
+                }
                 let file = root.join(path.trim_start_matches('/'));
                 if file.is_file() && file.starts_with(&root) {
                     let bytes = fs::read(&file).unwrap_or_default();
@@ -78,13 +101,14 @@ impl StaticHlsServer {
                     };
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        "{http_version} 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                         bytes.len()
                     );
                     let _ = stream.write_all(&bytes);
                 } else {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    let _ = write!(
+                        stream,
+                        "{http_version} 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     );
                 }
             }
@@ -166,9 +190,10 @@ fn record_run(tools: &FfmpegTools, work: &Path, index: u32, stream_url: &str) ->
         protocol: "hls".into(),
         headers: BTreeMap::new(),
         segment_decrypt: None,
+        finite: false,
     };
     let plan = net_ffmpeg::plan(&ProxyConfig::Direct, &quality.url);
-    let output = build_hls_command(tools, &quality, 4, &run_dir, &plan, None)
+    let output = build_hls_command(tools, &quality, 4, &run_dir, &plan, None, None)
         .output()
         .expect("run capture ffmpeg");
     assert!(
@@ -311,6 +336,23 @@ fn finalize_joins_segments_and_runs_without_timestamp_gaps() {
     let runs = vec![run_record(1), run_record(2)];
     let output = finalize(&tools, &work, &runs, &tmp.path().join("out"));
     assert_continuous(&tools.ffprobe, &output, "two runs", 24.0);
+}
+
+#[test]
+fn capture_retries_transient_segment_failure_without_losing_time() {
+    let Some(tools) = require_tools() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let source_dir = tmp.path().join("source");
+    generate_source_hls(&tools.ffmpeg, &source_dir, 12);
+    let server = StaticHlsServer::start_flaky(source_dir, "seg_000001.ts", 5);
+    let stream_url = format!("http://127.0.0.1:{}/live.m3u8", server.port);
+    let work = tmp.path().join("work");
+    record_run(&tools, &work, 1, &stream_url);
+    let runs = vec![run_record(1)];
+    let output = finalize(&tools, &work, &runs, &tmp.path().join("out"));
+    assert_continuous(&tools.ffprobe, &output, "flaky segment", 12.0);
 }
 
 #[test]

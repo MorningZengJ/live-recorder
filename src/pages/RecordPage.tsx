@@ -31,6 +31,7 @@ import type {
   ResolvedStream,
   SessionView,
   SettingsTab,
+  StreamQuality,
 } from "../lib/types";
 import { api, normalizeError } from "../lib/ipc";
 import {
@@ -211,6 +212,25 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
   };
 
   const selectedQuality = resolved?.qualities.find((q) => q.id === qualityId) ?? null;
+  const liveQualities = useMemo(
+    () => resolved?.qualities.filter((q) => !q.finite) ?? [],
+    [resolved],
+  );
+  const replayGroups = useMemo(() => {
+    const groups: Array<{ date: string | null; items: StreamQuality[] }> = [];
+    for (const quality of resolved?.qualities ?? []) {
+      if (!quality.finite) continue;
+      const match = /^(\d{2}-\d{2})\s/.exec(quality.label);
+      const date = match ? match[1] : null;
+      let group = groups.find((g) => g.date === date);
+      if (!group) {
+        group = { date, items: [] };
+        groups.push(group);
+      }
+      group.items.push(quality);
+    }
+    return groups;
+  }, [resolved]);
   const resolvedFollowed = resolved
     ? bootstrap.follows.some((f) => f.url === resolved.sourceUrl)
     : false;
@@ -375,9 +395,13 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
                 </div>
               )}
               <div className="absolute left-2 top-2">
-                <Badge tone="rec" dot>
-                  LIVE
-                </Badge>
+                {selectedQuality?.finite ? (
+                  <Badge tone="info">{t("resolved.badgeReplay")}</Badge>
+                ) : (
+                  <Badge tone="rec" dot>
+                    LIVE
+                  </Badge>
+                )}
               </div>
             </div>
             <div className="min-w-0 flex-1">
@@ -422,12 +446,32 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
                     <select
                       value={qualityId ?? ""}
                       onChange={(e) => setQualityId(e.target.value)}
-                      className="input-base h-9 w-[150px] py-0 pr-8 text-[12.5px]"
+                      className="input-base h-9 w-[240px] max-w-full py-0 pr-8 text-[12.5px]"
                     >
-                      {resolved.qualities.map((q) => (
-                        <option key={q.id} value={q.id}>
-                          {q.label} {q.protocol !== "auto" ? `· ${q.protocol.toUpperCase()}` : ""}
-                        </option>
+                      {liveQualities.length > 0 && (
+                        <optgroup label={t("resolved.groupLive")}>
+                          {liveQualities.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.label} {q.protocol !== "auto" ? `· ${q.protocol.toUpperCase()}` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {replayGroups.map((group, index) => (
+                        <optgroup
+                          key={group.date ?? `replay-${index}`}
+                          label={
+                            group.date
+                              ? t("resolved.groupReplay", { date: group.date })
+                              : t("resolved.badgeReplay")
+                          }
+                        >
+                          {group.items.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.label}
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </label>
@@ -440,7 +484,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
                     variant="secondary"
                     onClick={() => start(true)}
                     loading={startingWatch === "watch"}
-                    disabled={!ffmpegReady || startingWatch !== null}
+                    disabled={!ffmpegReady || startingWatch !== null || selectedQuality?.finite === true}
                     icon={<CirclePlay size={16} />}
                   >
                     {t("actions.watchAndRecord")}
@@ -461,7 +505,7 @@ export function RecordPage({ bootstrap, onRefresh, notify, onNavigate }: RecordP
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] bg-black/15 px-5 py-2.5 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 size={12} className="text-ok-400" />
-              {t("resolved.hlsNote")}
+              {selectedQuality?.finite ? t("resolved.downloadNote") : t("resolved.hlsNote")}
             </span>
             {selectedQuality && <span className="font-mono">quality={selectedQuality.id}</span>}
           </div>
@@ -958,6 +1002,12 @@ function SessionCard({
           )}
         </div>
       </div>
+      {(session.skippedSegments ?? 0) > 0 && (
+        <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-warn-400/85">
+          <AlertTriangle size={12} className="shrink-0" />
+          {t("session.sourceGap", { count: session.skippedSegments })}
+        </div>
+      )}
       {session.error && active && (
         <div className="mt-2 text-[11px] text-warn-400/80">{session.error}</div>
       )}

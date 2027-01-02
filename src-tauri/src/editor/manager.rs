@@ -1148,6 +1148,7 @@ impl EditorManager {
             thumbnail_path: thumb_path.clone(),
             error: None,
             created_at: now,
+            skipped_segments: 0,
             thumbnail_url: None,
         };
         if let Err(err) = self.library.insert(&rec) {

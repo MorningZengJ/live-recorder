@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
   ArrowLeft,
   CalendarDays,
   ChevronDown,
@@ -966,6 +967,14 @@ function RecordingCard({
             <span className="shrink-0 text-muted/40">·</span>
             <span className="shrink-0 font-mono">{formatBytes(recording.sizeBytes)}</span>
           </div>
+          {(recording.skippedSegments ?? 0) > 0 && (
+            <div className="mt-1 inline-flex max-w-full items-center gap-1 text-[10.5px] leading-4 text-warn-400/90">
+              <AlertTriangle size={11} className="shrink-0" />
+              <span className="truncate">
+                {t("card.sourceGap", { count: recording.skippedSegments })}
+              </span>
+            </div>
+          )}
         </div>
       </button>
 

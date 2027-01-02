@@ -160,6 +160,7 @@ fn insert_record(library: &Library, id: &str, title: &str, path: &Path, containe
         thumbnail_path: None,
         error: None,
         created_at: "2026-01-01T00:00:04.000Z".into(),
+        skipped_segments: 0,
         thumbnail_url: None,
     };
     library.insert(&rec).unwrap();

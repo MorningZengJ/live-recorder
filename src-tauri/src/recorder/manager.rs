@@ -1,21 +1,25 @@
 use crate::config::{ensure_output_dir, recording_output_dir, AppPaths, Settings};
 use crate::error::{AppError, AppResult};
 use crate::ffmpeg::manager::{FfmpegManager, FfmpegTools};
+use crate::ffmpeg::probe::{probe_media, probe_remote_media};
 use crate::library::{generate_thumbnail, Library, Recording};
 use crate::media::MediaServer;
 use crate::mouflon::parse_keystream_hex;
-use crate::net::{ffmpeg as net_ffmpeg, NetworkConfig, ProxyScope};
+use crate::net::{ffmpeg as net_ffmpeg, NetworkConfig, ProxyConfig, ProxyScope};
 use crate::plugins::manager::PluginManager;
 use crate::plugins::models::{LoadedPlugin, ResolvedStream, SegmentDecryptPair, StreamQuality};
-use crate::recorder::ffmpeg::build_hls_command;
+use crate::recorder::ffmpeg::{
+    build_download_command, build_hls_command, is_hls_input, DirectCaptureKind,
+};
 use crate::recorder::finalize::{finalize_session, FinalizeMeta};
-use crate::recorder::hls_rewrite::MouflonInputWorker;
+use crate::recorder::hls_rewrite::{self, MouflonInputWorker};
 use crate::recorder::models::{
     FinalizePhase, FinalizeProgress, RecoveryAction, RecoveryItem, RunRecord, SessionFile,
     SessionStatus, SessionView, StopReason,
 };
 use crate::recorder::playlist::{
-    parse_ffmpeg_playlist, segment_count, total_duration_ms, PreviewState,
+    parse_ffmpeg_playlist, parse_live_playlist_durations, resume_live_start_index, segment_count,
+    total_duration_ms, PreviewState,
 };
 use crate::recorder::process_guard::ProcessGuard;
 use crate::util;
@@ -25,7 +29,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdin, ChildStdout};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -35,6 +39,9 @@ pub type TickCallback = Arc<dyn Fn(SessionView) + Send + Sync>;
 pub type FinishedCallback = Arc<dyn Fn(SessionView) + Send + Sync>;
 
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long ffmpeg gets to flush its in-progress HLS segment after a quit request before the
+/// process is killed.
+const GRACEFUL_QUIT_TIMEOUT: Duration = Duration::from_secs(8);
 const WORK_DIR_NAME: &str = "work";
 const MAX_WAIT_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -112,6 +119,8 @@ struct SessionShared {
     work_dir: PathBuf,
     preview_state: Mutex<Option<Arc<PreviewState>>>,
     progress: Mutex<ProgressStats>,
+    /// Source HLS segments ffmpeg reported as skipped across all runs of this session.
+    skipped_segments: AtomicU32,
 }
 
 pub struct RecorderManager {
@@ -312,11 +321,26 @@ impl RecorderManager {
                 t!("recorder.url_required").to_string(),
             ));
         }
-        // Avoid starting a duplicate session for a URL that is already being recorded,
-        // including an automatic follow recording.
+        let plugin = self.plugins.get_loaded(plugin_id).ok_or_else(|| {
+            AppError::new(
+                "PLUGIN_NOT_FOUND",
+                t!("recorder.plugin_not_found").to_string(),
+            )
+        })?;
+        if !plugin.enabled {
+            return Err(AppError::new(
+                "PLUGIN_DISABLED",
+                t!("recorder.plugin_disabled").to_string(),
+            ));
+        }
+        let stream = self.plugins.resolve_with_plugin(&plugin, url)?;
+        let quality = pick_quality(&stream, quality_id, false)?;
+        // Avoid starting a duplicate session for the same source URL and quality. Different
+        // qualities of one page (e.g. live vs. a replay slot) are distinct sessions.
         if let Some(existing) = self.sessions.read().iter().find_map(|s| {
             let view = s.view.read();
-            (view.status.is_active() && view.url == url).then(|| view.clone())
+            (view.status.is_active() && view.url == url && view.quality_id == quality.id)
+                .then(|| view.clone())
         }) {
             return Ok(existing);
         }
@@ -332,20 +356,6 @@ impl RecorderManager {
                 .to_string(),
             ));
         }
-        let plugin = self.plugins.get_loaded(plugin_id).ok_or_else(|| {
-            AppError::new(
-                "PLUGIN_NOT_FOUND",
-                t!("recorder.plugin_not_found").to_string(),
-            )
-        })?;
-        if !plugin.enabled {
-            return Err(AppError::new(
-                "PLUGIN_DISABLED",
-                t!("recorder.plugin_disabled").to_string(),
-            ));
-        }
-        let stream = self.plugins.resolve_with_plugin(&plugin, url)?;
-        let quality = pick_quality(&stream, quality_id, false)?;
         if quality.segment_decrypt.is_some() {
             prepare_mouflon_pair(&quality)?;
         }
@@ -366,9 +376,17 @@ impl RecorderManager {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        let preview_state = Arc::new(PreviewState::new(&id, &token, &work_dir));
-        let preview_token = preview_state.token.clone();
-        let preview_url = self.media.register_preview(preview_state.clone());
+        // Finite streams are downloaded to one file and cannot be previewed as a live HLS
+        // playlist, so they have no preview endpoint.
+        let preview_state = if quality.finite {
+            None
+        } else {
+            Some(Arc::new(PreviewState::new(&id, &token, &work_dir)))
+        };
+        let preview_token = preview_state.as_ref().map(|state| state.token.clone());
+        let preview_url = preview_state
+            .as_ref()
+            .map(|state| self.media.register_preview(state.clone()));
         let started_at = util::now_iso();
         let started_at_ms = util::now_ms();
         let session = SessionFile {
@@ -396,6 +414,8 @@ impl RecorderManager {
             follow_id: follow_id.map(str::to_string),
             auto_started,
             stop_reason: None,
+            quality_finite: quality.finite,
+            skipped_segments: 0,
         };
         persist_session(&work_dir, &session)?;
         let view = SessionView {
@@ -417,7 +437,7 @@ impl RecorderManager {
             bitrate_kbps: None,
             runs: 0,
             reconnect_attempt: 0,
-            preview_url: Some(preview_url),
+            preview_url,
             output_path: None,
             recording_id: None,
             playback_url: None,
@@ -427,19 +447,21 @@ impl RecorderManager {
             follow_id: session.follow_id.clone(),
             auto_started,
             stop_reason: None,
+            skipped_segments: 0,
             finalize_progress: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
             control: SessionControl::new(),
             work_dir: work_dir.clone(),
-            preview_state: Mutex::new(Some(preview_state)),
+            preview_state: Mutex::new(preview_state),
             progress: Mutex::new(ProgressStats {
                 position_ms: 0,
                 speed: None,
                 bitrate_kbps: None,
                 last_advance: Instant::now(),
             }),
+            skipped_segments: AtomicU32::new(0),
         });
         self.sessions.write().push(shared.clone());
         self.emit_change();
@@ -460,7 +482,9 @@ impl RecorderManager {
             })
         {
             self.sessions.write().retain(|s| s.view.read().id != id);
-            self.media.unregister_preview(&preview_token);
+            if let Some(token) = preview_token {
+                self.media.unregister_preview(&token);
+            }
             let _ = fs::remove_dir_all(&work_dir);
             self.emit_change();
             return Err(AppError::internal(
@@ -716,6 +740,7 @@ impl RecorderManager {
                 bitrate_kbps: None,
                 last_advance: Instant::now(),
             }),
+            skipped_segments: AtomicU32::new(session.skipped_segments),
         });
         let mut sessions = self.sessions.write();
         let previous = if let Some(pos) = sessions
@@ -768,17 +793,36 @@ impl RecorderManager {
                 t!("recorder.continue_plugin_disabled").to_string(),
             ));
         }
+        if session.quality_finite {
+            // A finite stream cannot be resumed mid-file: restart the download from scratch so
+            // the final file never contains duplicated audio.
+            let runs_dir = work_dir.join("runs");
+            let _ = fs::remove_dir_all(&runs_dir);
+            fs::create_dir_all(&runs_dir)?;
+            session.runs.clear();
+            session.elapsed_ms = 0;
+        }
         let token = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        let preview_state = Arc::new(PreviewState::new(&session.id, &token, &work_dir));
-        for run in &session.runs {
-            preview_state.add_run(work_dir.join("runs").join(format!("{:04}", run.index)));
-        }
-        let preview_url = self.media.register_preview(preview_state.clone());
-        let base_elapsed = session.elapsed_ms.max(total_duration_ms(&preview_state));
+        let preview_state = if session.quality_finite {
+            None
+        } else {
+            let state = Arc::new(PreviewState::new(&session.id, &token, &work_dir));
+            for run in &session.runs {
+                state.add_run(work_dir.join("runs").join(format!("{:04}", run.index)));
+            }
+            Some(state)
+        };
+        let preview_url = preview_state
+            .as_ref()
+            .map(|state| self.media.register_preview(state.clone()));
+        let base_elapsed = match preview_state.as_ref() {
+            Some(state) => session.elapsed_ms.max(total_duration_ms(state)),
+            None => session.elapsed_ms,
+        };
         session.elapsed_ms = base_elapsed;
         session.status = SessionStatus::Starting;
         session.error = None;
@@ -806,7 +850,7 @@ impl RecorderManager {
             bitrate_kbps: None,
             runs: session.runs.len() as u32,
             reconnect_attempt: 0,
-            preview_url: Some(preview_url),
+            preview_url,
             output_path: None,
             recording_id: None,
             playback_url: None,
@@ -816,19 +860,21 @@ impl RecorderManager {
             follow_id: session.follow_id.clone(),
             auto_started: session.auto_started,
             stop_reason: None,
+            skipped_segments: session.skipped_segments,
             finalize_progress: None,
         };
         let shared = Arc::new(SessionShared {
             view: RwLock::new(view.clone()),
             control: SessionControl::new(),
             work_dir: work_dir.clone(),
-            preview_state: Mutex::new(Some(preview_state)),
+            preview_state: Mutex::new(preview_state),
             progress: Mutex::new(ProgressStats {
                 position_ms: 0,
                 speed: None,
                 bitrate_kbps: None,
                 last_advance: Instant::now(),
             }),
+            skipped_segments: AtomicU32::new(session.skipped_segments),
         });
         {
             let mut sessions = self.sessions.write();
@@ -985,6 +1031,69 @@ fn pick_quality(
         .ok_or_else(|| AppError::new("PLUGIN_RESULT", t!("recorder.no_qualities").to_string()))
 }
 
+/// Write the VOD playlist for a direct-download run: one capture file entry so the finalize,
+/// preview and recovery pipelines handle it like a one-segment run.
+fn write_direct_playlist(
+    run_dir: &Path,
+    file_name: &str,
+    duration_secs: f64,
+) -> std::io::Result<()> {
+    let duration = if duration_secs.is_finite() && duration_secs > 0.0 {
+        duration_secs
+    } else {
+        4.0
+    };
+    let target = duration.ceil().max(1.0) as u64;
+    let playlist = format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:{duration:.3},\n{file_name}\n#EXT-X-ENDLIST\n"
+    );
+    fs::write(run_dir.join("live.m3u8"), playlist)
+}
+
+/// After a direct-download run exits, rewrite the run playlist with the captured file's probed
+/// duration. Returns false (and removes the placeholders) when nothing was downloaded.
+fn refresh_direct_playlist(tools: &FfmpegTools, run_dir: &Path, file_name: &str) -> bool {
+    let capture_path = run_dir.join(file_name);
+    let size = fs::metadata(&capture_path).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        let _ = fs::remove_file(run_dir.join("live.m3u8"));
+        let _ = fs::remove_file(&capture_path);
+        return false;
+    }
+    let duration_secs = probe_media(&tools.ffprobe, &capture_path)
+        .ok()
+        .map(|info| info.duration_ms as f64 / 1000.0)
+        .filter(|secs| secs.is_finite() && *secs > 0.0)
+        .unwrap_or(4.0);
+    write_direct_playlist(run_dir, file_name, duration_secs).is_ok()
+}
+
+/// Decide how a finite quality is captured: audio-only media is saved straight into an audio
+/// container (no video/TS wrapper); video, unprobeable media or Mouflon-rewritten playlists
+/// keep the single-file MPEG-TS path.
+fn choose_direct_capture_kind(
+    tools: &FfmpegTools,
+    quality: &StreamQuality,
+    proxy: &crate::net::FfmpegProxyPlan,
+    input_override: Option<&str>,
+    input_url: &str,
+) -> DirectCaptureKind {
+    if input_override.is_some() {
+        return DirectCaptureKind::VideoTs;
+    }
+    match probe_remote_media(&tools.ffprobe, input_url, &quality.headers, proxy) {
+        Some(info) if info.has_audio && !info.has_video => match info.audio_codec.as_deref() {
+            // Codecs the MP4/M4A muxer can hold without re-encoding.
+            Some("aac") | Some("mp3") | Some("alac") | Some("ac3") | Some("eac3") => {
+                DirectCaptureKind::AudioM4a
+            }
+            // Anything else goes into a permissive Matroska audio container.
+            _ => DirectCaptureKind::AudioMka,
+        },
+        _ => DirectCaptureKind::VideoTs,
+    }
+}
+
 fn persist_session(work_dir: &Path, session: &SessionFile) -> AppResult<()> {
     util::write_json(&work_dir.join("session.json"), session)
 }
@@ -1075,8 +1184,35 @@ fn parse_stderr_reader(stderr: ChildStderr, shared: Arc<SessionShared>) {
         if trimmed.is_empty() {
             continue;
         }
+        let skipped = skipped_segments_in_line(trimmed);
+        if skipped > 0 {
+            let total = shared.skipped_segments.fetch_add(skipped, Ordering::SeqCst) + skipped;
+            shared.view.write().skipped_segments = total;
+        }
         shared.control.push_stderr(trimmed.to_string());
     }
+}
+
+/// Number of source HLS segments ffmpeg reported as skipped on one stderr line. Covers the HLS
+/// demuxer's "Segment N of playlist M failed too many times, skipping" and "skipping N segments
+/// ahead, expired from playlists" warnings.
+fn skipped_segments_in_line(line: &str) -> u32 {
+    if line.contains("failed too many times, skipping") {
+        return 1;
+    }
+    if let Some(pos) = line.find("skipping ") {
+        let rest = &line[pos + "skipping ".len()..];
+        if rest.contains("segments ahead, expired from playlists") {
+            if let Some(count) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                return count;
+            }
+        }
+    }
+    0
 }
 
 /// Pick the first master-declared pair for which the plugin supplied a usable keystream.
@@ -1187,7 +1323,16 @@ fn wait_for_resume(
             .plugins
             .resolve_with_plugin(plugin, &session.url)
             .and_then(|s| {
-                let q = pick_quality(&s, Some(&session.quality_id), true)?;
+                // A finite-quality session (e.g. a replay) must resume into the very same
+                // finite quality; falling back to the default live quality would download a
+                // different stream.
+                let q = pick_quality(&s, Some(&session.quality_id), !session.quality_finite)?;
+                if session.quality_finite && !q.finite {
+                    return Err(AppError::new(
+                        "QUALITY_UNAVAILABLE",
+                        t!("recorder.quality_unavailable").to_string(),
+                    ));
+                }
                 Ok((s, q))
             });
         match outcome {
@@ -1195,6 +1340,7 @@ fn wait_for_resume(
                 if manager.try_acquire_slot(shared) {
                     session.quality_id = quality.id.clone();
                     session.quality_label = quality.label.clone();
+                    session.quality_finite = quality.finite;
                     session.error = None;
                     session.error_details = None;
                     *failures = 0;
@@ -1257,6 +1403,28 @@ fn wait_for_resume(
     }
 }
 
+/// Pick the `-live_start_index` for a resumed live run: start at the source segment that was
+/// live when the previous run last captured media, so a reconnect overlaps slightly instead of
+/// skipping past the live window. Returns None (ffmpeg's default of 3 segments from the end)
+/// when the playlist cannot be read.
+fn resume_start_index_for_run(
+    quality: &StreamQuality,
+    input_worker: Option<&MouflonInputWorker>,
+    proxy_config: &ProxyConfig,
+    previous_last_advance: Option<Instant>,
+) -> Option<i32> {
+    let elapsed = previous_last_advance?.elapsed();
+    let text = match input_worker {
+        Some(worker) => worker.current_playlist()?,
+        None => {
+            let client = hls_rewrite::build_client(proxy_config).ok()?;
+            hls_rewrite::fetch_playlist_text(&client, &quality.url, &quality.headers)?
+        }
+    };
+    let durations = parse_live_playlist_durations(&text);
+    resume_live_start_index(&durations, elapsed)
+}
+
 fn run_session(
     manager: Arc<RecorderManager>,
     shared: Arc<SessionShared>,
@@ -1312,6 +1480,11 @@ fn run_session(
         }
 
         // Start a new capture run.
+        let has_previous_run = !session.runs.is_empty();
+        // Last time the previous run's output timestamp advanced; used to pick the segment a
+        // resumed run should start from. Read before progress is reset for this run.
+        let previous_last_advance =
+            has_previous_run.then(|| shared.progress.lock().last_advance);
         let run_index = session.runs.iter().map(|r| r.index).max().unwrap_or(0) + 1;
         let run_dir = runs_root.join(format!("{run_index:04}"));
         if let Err(e) = fs::create_dir_all(&run_dir) {
@@ -1346,6 +1519,7 @@ fn run_session(
         session.error_details = None;
         session.quality_id = quality.id.clone();
         session.quality_label = quality.label.clone();
+        session.quality_finite = quality.finite;
         {
             let mut view = shared.view.write();
             view.status = SessionStatus::Recording;
@@ -1415,14 +1589,55 @@ fn run_session(
         let input_override = input_worker.as_ref().map(|worker| worker.playlist_url());
         let input_url = input_override.unwrap_or(&quality.url);
         let proxy_plan = net_ffmpeg::plan(&proxy_config, input_url);
-        let mut cmd = build_hls_command(
-            &tools,
-            &quality,
-            session.segment_seconds,
-            &run_dir,
-            &proxy_plan,
-            input_override,
-        );
+        // A finite stream is downloaded into one file; audio-only media goes straight into an
+        // audio container. Pre-create its single-entry playlist so a crash mid-download stays
+        // recoverable, and rewrite it with the real duration once ffmpeg exits.
+        let direct_kind = if quality.finite {
+            Some(choose_direct_capture_kind(
+                &tools,
+                &quality,
+                &proxy_plan,
+                input_override,
+                input_url,
+            ))
+        } else {
+            None
+        };
+        if let Some(kind) = direct_kind {
+            let _ = write_direct_playlist(&run_dir, kind.file_name(), 4.0);
+        }
+        let live_start_index = if direct_kind.is_none()
+            && has_previous_run
+            && is_hls_input(&quality, input_url)
+        {
+            resume_start_index_for_run(
+                &quality,
+                input_worker.as_ref(),
+                &proxy_config,
+                previous_last_advance,
+            )
+        } else {
+            None
+        };
+        let mut cmd = match direct_kind {
+            Some(kind) => build_download_command(
+                &tools,
+                &quality,
+                &run_dir,
+                &proxy_plan,
+                input_override,
+                kind,
+            ),
+            None => build_hls_command(
+                &tools,
+                &quality,
+                session.segment_seconds,
+                &run_dir,
+                &proxy_plan,
+                input_override,
+                live_start_index,
+            ),
+        };
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -1469,8 +1684,22 @@ fn run_session(
                 quit_sent_at = Some(Instant::now());
                 shared.control.send_quit();
             }
+            if quit_sent_at.is_none()
+                && shared.progress.lock().last_advance.elapsed() > STALL_TIMEOUT
+            {
+                // Ask ffmpeg to quit instead of killing it: its HLS muxer then flushes the
+                // in-progress segment to disk and adds it to the playlist. "q" is handled by
+                // ffmpeg's interrupt callback, so it also breaks a blocked input read.
+                killed_by_watchdog = true;
+                quit_sent_at = Some(Instant::now());
+                shared.control.send_quit();
+                let watchdog_line = t!("recorder.watchdog_stalled_detail").to_string();
+                shared
+                    .control
+                    .push_stderr(format!("[watchdog] {watchdog_line}"));
+            }
             if let Some(sent) = quit_sent_at {
-                if sent.elapsed() > Duration::from_secs(8) && !kill_sent {
+                if sent.elapsed() > GRACEFUL_QUIT_TIMEOUT && !kill_sent {
                     kill_sent = true;
                     let _ = child.kill();
                 }
@@ -1482,17 +1711,6 @@ fn run_session(
                     let _ = child.kill();
                     break None;
                 }
-            }
-            let stalled = shared.progress.lock().last_advance.elapsed() > STALL_TIMEOUT;
-            if stalled {
-                killed_by_watchdog = true;
-                let _ = child.kill();
-                let _ = child.wait();
-                let watchdog_line = t!("recorder.watchdog_stalled_detail").to_string();
-                shared
-                    .control
-                    .push_stderr(format!("[watchdog] {watchdog_line}"));
-                break None;
             }
             if last_tick.elapsed() >= Duration::from_secs(1) {
                 last_tick = Instant::now();
@@ -1509,6 +1727,7 @@ fn run_session(
             if last_persist.elapsed() >= Duration::from_secs(5) {
                 last_persist = Instant::now();
                 session.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+                session.skipped_segments = shared.skipped_segments.load(Ordering::SeqCst);
                 let _ = persist_session(&work_dir, &session);
             }
             std::thread::sleep(Duration::from_millis(90));
@@ -1534,13 +1753,16 @@ fn run_session(
         let now_iso = util::now_iso();
         let code = status.and_then(|s| s.code());
         let stop_requested = shared.control.stop.load(Ordering::SeqCst);
-        let run_succeeded = status.map(|s| s.success()).unwrap_or(false);
+        // A graceful "q" after a watchdog stall may exit 0, but the stream still stalled: keep
+        // reconnecting instead of treating it as a natural end.
+        let run_succeeded =
+            !killed_by_watchdog && status.map(|s| s.success()).unwrap_or(false);
         let reason = if stop_requested {
             "stopped"
-        } else if run_succeeded {
-            "ended"
         } else if killed_by_watchdog {
             "stalled"
+        } else if run_succeeded {
+            "ended"
         } else {
             "failed"
         };
@@ -1550,14 +1772,18 @@ fn run_session(
             run.reason = Some(reason.to_string());
         }
         session.elapsed_ms = base_elapsed_ms + started_instant.elapsed().as_millis() as i64;
+        session.skipped_segments = shared.skipped_segments.load(Ordering::SeqCst);
         let _ = persist_session(&work_dir, &session);
 
         // Only a run that actually captured media earns a fresh resume-wait window.
         // Repeated immediate failures keep counting against the original deadline.
-        let captured_segments = parse_ffmpeg_playlist(&run_dir.join("live.m3u8"))
-            .segments
-            .iter()
-            .any(|seg| run_dir.join(&seg.name).is_file());
+        let captured_segments = match direct_kind {
+            Some(kind) => refresh_direct_playlist(&tools, &run_dir, kind.file_name()),
+            None => parse_ffmpeg_playlist(&run_dir.join("live.m3u8"))
+                .segments
+                .iter()
+                .any(|seg| run_dir.join(&seg.name).is_file()),
+        };
         if captured_segments {
             wait_deadline = None;
         }
@@ -1568,10 +1794,20 @@ fn run_session(
                 .unwrap_or(StopReason::User);
         }
         if run_succeeded {
+            if quality.finite {
+                // A finite stream (e.g. a replay) is complete once ffmpeg reaches EOF; there is
+                // nothing to wait for, so finalize right away instead of waiting for a resume.
+                break StopReason::Natural;
+            }
             failures = 0;
             after_natural_end = true;
             pending_error = Some((t!("recorder.waiting_resume").to_string(), None));
             continue 'outer;
+        }
+        if quality.finite && captured_segments {
+            // Re-running a finite stream from the beginning would duplicate audio already
+            // captured, so keep the partial capture and finalize it.
+            break StopReason::Natural;
         }
         if run_started.elapsed() > Duration::from_secs(30) {
             failures = 0;
@@ -1668,6 +1904,7 @@ fn finish_and_finalize(
 ) {
     session.elapsed_ms = final_elapsed_ms;
     session.stop_reason = Some(reason.clone());
+    session.skipped_segments = shared.skipped_segments.load(Ordering::SeqCst);
     if let Some(ps) = shared.preview_state.lock().clone() {
         ps.set_ended();
     }
@@ -1694,6 +1931,10 @@ fn finish_and_finalize(
     match commit_finalized(manager, session, tools, &mut on_progress) {
         Ok(recording) => {
             let ended = session.ended_at.clone().unwrap_or_else(util::now_iso);
+            // Persist the Completed status before publishing the terminal view state so
+            // `list_recoveries` never sees a finished session whose on-disk status is still
+            // Finalizing while the work directory is being removed.
+            let _ = persist_session(work_dir, session);
             let preview_token = shared
                 .preview_state
                 .lock()
@@ -1936,6 +2177,7 @@ fn finalizing_view_from_session(session: &SessionFile, work_dir: &Path) -> Sessi
         follow_id: session.follow_id.clone(),
         auto_started: session.auto_started,
         stop_reason: session.stop_reason.clone(),
+        skipped_segments: session.skipped_segments,
         finalize_progress: Some(FinalizeProgress::new(FinalizePhase::Preparing, 0.0)),
     }
 }
@@ -2006,6 +2248,7 @@ fn commit_finalized(
         error: None,
         created_at: ended_at.clone(),
         thumbnail_url: None,
+        skipped_segments: i64::from(session.skipped_segments),
     };
     progress(FinalizeProgress::new(FinalizePhase::Saving, 0.99));
     manager.library.insert(&recording)?;
@@ -2015,4 +2258,27 @@ fn commit_finalized(
     session.error = None;
     session.error_details = None;
     Ok(recording)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skipped_segments_in_line;
+
+    #[test]
+    fn counts_skipped_source_segments_from_ffmpeg_warnings() {
+        assert_eq!(
+            skipped_segments_in_line(
+                "[hls @ 0000] Segment 12 of playlist 0 failed too many times, skipping"
+            ),
+            1
+        );
+        assert_eq!(
+            skipped_segments_in_line(
+                "[hls @ 0000] skipping 3 segments ahead, expired from playlists"
+            ),
+            3
+        );
+        assert_eq!(skipped_segments_in_line("Failed to reload playlist 0"), 0);
+        assert_eq!(skipped_segments_in_line("frame= 10 fps=0.0"), 0);
+    }
 }

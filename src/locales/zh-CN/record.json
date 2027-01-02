@@ -39,10 +39,14 @@
   },
   "resolved": {
     "badge": "已解析",
+    "badgeReplay": "回听",
     "resolvedAt": "解析于 {{time}}",
     "quality": "画质",
+    "groupLive": "直播",
+    "groupReplay": "回听 · {{date}}",
     "start": "开始录制",
-    "hlsNote": "录制将原样封装为 HLS 分片，停止后优先无损合成；若音轨参数异常，仅重编码音频或保留视频流"
+    "hlsNote": "录制将原样封装为 HLS 分片，停止后优先无损合成；若音轨参数异常，仅重编码音频或保留视频流",
+    "downloadNote": "回听/有限流会直接下载为单个文件，读完自动无损合成进资料库（不支持边看边录）"
   },
   "recoveries": {
     "title": "待恢复的录制",
@@ -116,6 +120,7 @@
     },
     "autoLibrary": "完成后自动加入资料库",
     "recoverable": "可恢复的分片保留在本地",
-    "dismissTitle": "从本次任务列表移除"
+    "dismissTitle": "从本次任务列表移除",
+    "sourceGap_other": "源流缺失 {{count}} 个分片，成片可能跳几秒"
   }
 }

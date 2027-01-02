@@ -171,6 +171,7 @@ new URL("/api/live", u.origin).href; // 支持 base 参数
       scheme: "mouflon-v2";
       pairs: Array<{ psch: string; pkey: string; keystream?: string }>; // 按 master 声明顺序
     };
+    finite?: boolean;        // 可选：该质量是有限长度媒体（回听/点播文件），默认 false
   }>;
   defaultQualityId?: string;
 }
@@ -178,6 +179,7 @@ new URL("/api/live", u.origin).href; // 支持 base 参数
 
 - 应用只接受以上字段，不接受原始 ffmpeg 参数。ffmpeg 输入协议白名单固定为 HTTP(S)/TLS/CRYPTO（启用网络代理时额外允许 `httpproxy` 隧道协议），不允许 `file:`、`concat:` 等本地协议。
 - 流地址无法通过 ffmpeg 拉取时，应用会自动重试并最终提示中断；插件应尽量返回可直接访问的 CDN 地址。
+- `finite` 为 `true` 表示该质量是一次性有限长度媒体（如回听缓存、点播文件），可按普通直播流一起返回，由用户在音质下拉中选择。应用会先用 ffprobe 探测一次输入，再用单条 ffmpeg 命令把整个媒体直接下载为单个文件（不切 HLS 分片、不提供「边看边录」直播预览）：纯音频媒体直接保存为音频容器（AAC/MP3/ALAC/AC3/E-AC3 写入 `m4a`，其他音频编码写入 `mka`，不会封装成视频/TS），带视频的媒体则保存为单个 MPEG-TS 文件；读到文件末尾（成功退出）后直接无损合成进资料库（纯音频输出 `m4a`/`mka`，带视频输出 `mp4`/`mkv`），不会进入「等待复播」；中途失败时只有在尚未抓到任何数据时才重试，已下载部分会直接合成，避免从头重复下载造成音频重复；失败重试时要求重新解析出的同一 `id` 仍为 `finite`，不会回退到默认直播档。前端会把它单独分组为「回听」。
 - `live: false` 的返回在录制解析中仍按 `NOT_LIVE` 处理，但「关注」功能会读取其中的 `title / author / avatarUrl` 来补全主播封面与状态（无需从 `qualities` 提供值），`message` 会作为原因提示（如“主播当前未开播”）。若插件直接 `ctx.fail("NOT_LIVE", ...)`，关注页只保留链接与已缓存的元数据。
 - `avatarUrl` 会用于录制结果卡片；若其主机位于该插件已批准的网络权限内，应用还会把它下载缓存为「关注」页的主播封面（单张 ≤ 2 MB 的 jpg / png / webp / gif），因此需要封面缓存的插件应在 `permissions.network` 中声明头像域名。
 - `segmentDecrypt` 用于 `url` 是不带保护参数的 HLS 变体清单、且媒体清单内分片 URI 由 Mouflon v2 加密的场景：插件返回保护参数（`pairs`）与不含 `psch`/`pkey` 的画质 URL，密钥由插件自行获取并在每个 pair 中通过 `keystream`（十六进制，至少 16 字节）提供（例如插件在 `resolve` 内通过 `ctx.fetch` 拉取密钥同步接口，并用 `ctx.crypto.sha256` 从 pdkey 派生密钥流）；应用只负责应用首个带可用 keystream 的 pair、附加查询参数、通过本地媒体服务提供重写后的清单，再把明文 http(s) 分片地址交给 ffmpeg。应用不内置任何 Mouflon 密钥存储或同步界面；缺少 keystream 时录制会以 `MOULFON_KEY_MISSING` 明确失败。该字段不会序列化给前端，应用也绝不会把 `#EXT-X-MOUFLON-ADVERT` 广告清单当成直播录制。

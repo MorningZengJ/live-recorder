@@ -2,6 +2,7 @@ use parking_lot::Mutex;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 /// Shared state for one live preview. The recorder appends run directories as ffmpeg creates
 /// them; the media server reads them to synthesize a single event playlist.
@@ -132,7 +133,11 @@ pub fn parse_ffmpeg_playlist(path: &Path) -> ParsedRun {
 
 pub fn is_safe_segment_name(name: &str) -> bool {
     if !name.starts_with("seg_")
-        || !(name.ends_with(".ts") || name.ends_with(".m4s") || name.ends_with(".mp4"))
+        || !(name.ends_with(".ts")
+            || name.ends_with(".m4s")
+            || name.ends_with(".mp4")
+            || name.ends_with(".m4a")
+            || name.ends_with(".mka"))
     {
         return false;
     }
@@ -140,6 +145,57 @@ pub fn is_safe_segment_name(name: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
         && !name.contains("..")
         && name.len() <= 80
+}
+
+/// Parse the `#EXTINF` durations of a live media playlist. Unlike `parse_ffmpeg_playlist` this
+/// keeps one entry per `#EXTINF` even when the URI is an absolute URL (source playlists), so the
+/// resulting indices line up with ffmpeg's playlist segment indices. Invalid durations become
+/// 0.0 to preserve that alignment.
+pub fn parse_live_playlist_durations(text: &str) -> Vec<f64> {
+    let mut durations = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            let duration = rest
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .unwrap_or(0.0);
+            durations.push(duration);
+        }
+    }
+    durations
+}
+
+/// Choose the `-live_start_index` for a resumed capture run. Walks back from the live edge over
+/// the playlist's `#EXTINF` durations until the accumulated time covers `elapsed` (the time since
+/// the previous run last captured media), returning the index of the segment that was live at
+/// that moment. The result is relative to the playlist end like ffmpeg's option: negative values
+/// count back from the end, and a value whose magnitude exceeds the window clamps to index 0.
+/// One extra segment of slack is kept because the playlist may advance between this snapshot and
+/// ffmpeg loading it (overlapping a segment is preferred over skipping one).
+/// Returns `None` when the playlist has no usable durations (callers keep ffmpeg's default -3).
+pub fn resume_live_start_index(durations: &[f64], elapsed: Duration) -> Option<i32> {
+    let n = durations.len();
+    if n == 0 || !durations.iter().any(|d| *d > 0.0) {
+        return None;
+    }
+    let target = elapsed.as_secs_f64();
+    let mut accumulated = 0.0;
+    let mut index = 0usize;
+    for i in (0..n).rev() {
+        accumulated += durations[i].max(0.0);
+        index = i;
+        if accumulated >= target {
+            break;
+        }
+    }
+    let guarded = index.saturating_sub(1);
+    Some(guarded as i32 - n as i32)
 }
 
 /// List all currently complete segments across runs for a preview state.
@@ -314,5 +370,40 @@ mod tests {
 
     fn join(dir: &Path, name: &str) -> PathBuf {
         dir.join(name)
+    }
+
+    #[test]
+    fn parses_live_playlist_durations_from_absolute_uris() {
+        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:42\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nhttps://cdn.example.com/a.ts?x=1\n#EXTINF:3.5,\nhttps://cdn.example.com/b.ts\n#EXTINF:bad,\nhttps://cdn.example.com/c.ts\n";
+        assert_eq!(parse_live_playlist_durations(text), vec![4.0, 3.5, 0.0]);
+        assert!(parse_live_playlist_durations("#EXTM3U\n").is_empty());
+    }
+
+    #[test]
+    fn resume_start_index_walks_back_from_live_edge() {
+        let durations = vec![2.0, 2.0, 2.0, 2.0, 2.0, 2.0];
+        // Immediately after progress: start two segments from the edge (one covering the last
+        // progress, one slack segment in case the playlist advanced before ffmpeg loads it).
+        assert_eq!(resume_live_start_index(&durations, Duration::ZERO), Some(-2));
+        assert_eq!(
+            resume_live_start_index(&durations, Duration::from_millis(1500)),
+            Some(-2)
+        );
+        // 3s ago -> the segment covering that moment plus one slack segment.
+        assert_eq!(
+            resume_live_start_index(&durations, Duration::from_secs(3)),
+            Some(-3)
+        );
+        // Window does not reach that far back: clamp to the oldest segment.
+        assert_eq!(
+            resume_live_start_index(&durations, Duration::from_secs(30)),
+            Some(-6)
+        );
+        // No usable durations: caller keeps ffmpeg's default.
+        assert_eq!(
+            resume_live_start_index(&[0.0, 0.0], Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(resume_live_start_index(&[], Duration::from_secs(1)), None);
     }
 }

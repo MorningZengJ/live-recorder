@@ -199,6 +199,10 @@ pub struct StreamQuality {
     /// The recorder selects a pkey and rewrites the media playlist before ffmpeg reads it.
     #[serde(default, skip_serializing)]
     pub segment_decrypt: Option<SegmentDecryptSpec>,
+    /// True when the quality is a finite-length file (e.g. a replay) instead of a live stream.
+    /// Once ffmpeg reaches EOF the session is finalized instead of waiting for a resume.
+    #[serde(default)]
+    pub finite: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -184,6 +184,8 @@ export interface SessionView {
   followId?: string | null;
   autoStarted: boolean;
   stopReason?: StopReason | null;
+  /** Source HLS segments ffmpeg reported as skipped during capture (0 when clean). */
+  skippedSegments?: number;
   /** Present while the session is stopping or finalizing; null otherwise. */
   finalizeProgress?: FinalizeProgress | null;
 }
@@ -212,6 +214,8 @@ export interface StreamQuality {
   id: string;
   label: string;
   protocol: string;
+  /** True for finite-length media (e.g. a replay); recording finalizes on EOF. */
+  finite?: boolean;
 }
 
 export interface ResolvedStream {
@@ -381,6 +385,8 @@ export interface Recording {
   thumbnailPath?: string | null;
   error?: string | null;
   createdAt: string;
+  /** Source HLS segments ffmpeg reported as skipped during capture (0 when clean). */
+  skippedSegments?: number;
   thumbnailUrl?: string | null;
 }
 

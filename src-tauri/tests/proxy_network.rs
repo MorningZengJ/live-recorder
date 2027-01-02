@@ -583,9 +583,10 @@ fn local_playlist_bypasses_proxy_while_remote_segments_use_it() {
         protocol: "hls".into(),
         headers: BTreeMap::new(),
         segment_decrypt: None,
+        finite: false,
     };
     let plan = net_ffmpeg::plan(&custom_config(&proxy.url()), &local_url);
-    let mut cmd = build_hls_command(&tools, &quality, 2, &run_dir, &plan, Some(&local_url));
+    let mut cmd = build_hls_command(&tools, &quality, 2, &run_dir, &plan, Some(&local_url), None);
     let mut child = cmd.spawn().expect("spawn ffmpeg");
     let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {

@@ -39,10 +39,14 @@
   },
   "resolved": {
     "badge": "Resolved",
+    "badgeReplay": "Replay",
     "resolvedAt": "Resolved {{time}}",
     "quality": "Quality",
+    "groupLive": "Live",
+    "groupReplay": "Replay · {{date}}",
     "start": "Start recording",
-    "hlsNote": "Segments are written as HLS without re-encoding; on stop, we finalize losslessly where possible. If the audio track is incompatible, only the audio is re-encoded, or the video stream is kept as-is."
+    "hlsNote": "Segments are written as HLS without re-encoding; on stop, we finalize losslessly where possible. If the audio track is incompatible, only the audio is re-encoded, or the video stream is kept as-is.",
+    "downloadNote": "Replay / finite streams download as a single file and are finalized into the library when complete (watch-while-recording is unavailable)."
   },
   "recoveries": {
     "title": "Recordings to recover",
@@ -118,6 +122,8 @@
     },
     "autoLibrary": "Added to the library automatically when finished",
     "recoverable": "Recoverable segments are kept locally",
-    "dismissTitle": "Remove from this session's tasks"
+    "dismissTitle": "Remove from this session's tasks",
+    "sourceGap_one": "Source stream skipped {{count}} segment; the final video may jump a few seconds",
+    "sourceGap_other": "Source stream skipped {{count}} segments; the final video may jump a few seconds"
   }
 }

@@ -147,6 +147,14 @@ impl MediaServer {
     pub fn unregister_hls_rewrite(&self, token: &str) {
         self.hls_rewrites.write().remove(token);
     }
+
+    /// Current rewritten playlist text for a recording run, used to pick the resume start index.
+    pub fn hls_rewrite_playlist(&self, token: &str) -> Option<String> {
+        self.hls_rewrites
+            .read()
+            .get(token)
+            .map(|state| state.read().clone())
+    }
 }
 
 async fn hls_rewrite_handler(State(ctx): State<MediaCtx>, Path(token): Path<String>) -> Response {
